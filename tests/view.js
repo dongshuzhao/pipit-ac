@@ -52,9 +52,13 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	assert(!acl['luci-app-pipit'].read.ubus.pipit.includes('action'));
 	assert.deepEqual(acl['pipit-settings'].read.uci,['pipit']);
 	admin = false;
+	data.config_reload = {result:'failed'};
 	const monitor = await view.render();
 	assert.equal(fields.length,0);
 	assert(!monitor.button('Manage'));
+	assert([...monitor.walk()].some(n => n.role === 'status' &&
+		n.children.includes('Pipit could not finish reloading settings. Check the system log before retrying.')));
+	delete data.config_reload;
 	const report = [...monitor.walk()].find(n => n.tag === 'details');
 	assert(JSON.stringify(report).includes('Unverified discovery'));
 	assert(JSON.stringify(report).includes('WPA3 No'));

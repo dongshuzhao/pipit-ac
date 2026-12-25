@@ -336,6 +336,10 @@ return view.extend({
 					E('label',{},[E('input',{type:'checkbox',checked:automatic?'checked':null,
 						change:ev=>{automatic=ev.target.checked;}}),text(' '+_('Auto refresh'))])])
 			]));
+			if (data.config_reload?.result === 'failed')
+				summary.append(E('p', {class:'alert-message warning', role:'status'}, [
+					text(_('Pipit could not finish reloading settings. Check the system log before retrying.'))
+				]));
 			for (const item of Object.values(entries)) item.update(data);
 			plan.update(data);
 			await health.update(data);

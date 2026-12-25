@@ -180,7 +180,13 @@ void serve(Config cfg, string file, string dir, string path) {
     try {
       if (reloadFlag) {
         reloadFlag = 0;
-        ac.reload(readConfig(file));
+        try {
+          ac.reload(readConfig(file));
+          ac.configReload = {{"result", "accepted"}, {"time", nowSec()}};
+        } catch (const exception &e) {
+          ac.configReload = {{"result", "failed"}, {"time", nowSec()}};
+          cerr << "Configuration reload failed: " << publicError(e) << "\n";
+        }
       }
       if (tick != nowSec()) {
         tick = nowSec();

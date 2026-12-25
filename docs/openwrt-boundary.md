@@ -66,7 +66,7 @@ A profile definition and its assignment have different owners. Saving UCI change
 ## Integration work still needed
 
 1. **Address lifecycle.** The optional logical-network setting resolves the active device and IPv4 address through netifd. Interface hotplug reconciles the procd instance after updates. Test delayed assignment, loss, renumbering and recovery on a router. Standalone Linux and literal device configurations still resolve the address on startup.
-2. **Apply and recovery.** Distinguish a committed UCI edit, a successful daemon reload, an acknowledged AP command and verified AP state. Surface busy or failed reloads and stale configuration. UCI rollback alone cannot undo a partially applied AP update.
+2. **Apply and recovery.** Distinguish a committed UCI edit, a successful daemon reload, an acknowledged AP command and verified AP state. Pipit exposes its last reload result through status and LuCI flags failures. Per-AP command results are separate. UCI rollback alone cannot undo a partially applied AP update.
 3. **Router validation.** Test both package variants independently, boot disabled, enable, reload, stop, restart, ACL separation and backup restoration. Verify the web server and unrelated network services stay up. Record results in the [host matrix](compatibility.md#host-and-interface-validation).
 4. **Optional consumers.** Keep any future DHCP policy outside the packet handlers. Start with the read-only [association snapshot](architecture.md#station-ownership). Measure first-packet timing and define stale-event and failure behavior before introducing a policy hook. No DHCP, RADIUS or VLAN changes are implied by adoption.
 

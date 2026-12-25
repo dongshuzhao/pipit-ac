@@ -88,7 +88,7 @@ After editing, run `pipit-ac --uci --check` and `/etc/init.d/pipit reload`. Relo
 pipit-ctl preview 02:00:00:00:00:01 legacy
 ```
 
-Preview displays the full join plan without keys. To apply legacy settings to the isolated AP, run `pipit-ctl driver 02:00:00:00:00:01 legacy`. Verify the result for each slot and test the actual SSID with a client. Keep a rollback path. A successful acknowledgement alone does not prove the settings took effect.
+Preview displays the full join plan without keys. To apply legacy settings to the isolated AP, run `pipit-ctl driver 02:00:00:00:00:01 legacy`. Verify the result for each slot and test the actual SSID with a client. Keep a rollback path. The status API reports the outcome of the most recent daemon reload as `config_reload`. LuCI flags failures and the system log provides details. A failed preflight check is reported by the init command before it signals the daemon. A successful reload or AP acknowledgement alone cannot establish that a WLAN took effect.
 
 ## Operations
 

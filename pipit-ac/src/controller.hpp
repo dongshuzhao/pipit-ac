@@ -38,6 +38,7 @@ struct Controller {
   uint64_t generation = 0;
   int requests = 0, responses = 0;
   string instance;
+  J configReload;
   Controller(Config config, string path, string address)
       : cfg(move(config)), state(path), ip(address) {
     unsigned char nonce[8];
@@ -174,6 +175,7 @@ struct Controller {
     }
     return {{"devices", devices},
             {"discovery_only", cfg.discoveryOnly},
+            {"config_reload", configReload},
             {"instance", instance},
             {"sessions", sessions},
             {"profiles", names},

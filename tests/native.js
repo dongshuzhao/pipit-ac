@@ -160,7 +160,14 @@ async function exercise(){
  discover(report());await delay(200);
  assert.equal((await call('status')).counters.discovery_responses,0);
  assert((await call('reboot',id)).error);
+ fs.writeFileSync(file,malformed);
+ server.kill('SIGHUP');await delay(350);
+ const rejected=await call('status');
+ assert.equal(rejected.config_reload.result,'failed');
+ assert.equal(rejected.discovery_only,true);
+ assert(!JSON.stringify(rejected).includes('private-marker-for-json-test'));
  config(rows);server.kill('SIGHUP');await delay(350);
+ assert.equal((await call('status')).config_reload.result,'accepted');
  assert.equal((await call('status')).discovery_only,false);
  if(driver!=='probe'){
  assert.deepEqual((await call('status')).devices[0].profiles,['default','guest']);
