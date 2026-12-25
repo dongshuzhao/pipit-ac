@@ -30,6 +30,12 @@ CONFIG_OPENSSL_WITH_DTLS=y
 CONFIG_PACKAGE_libopenssl=m
 CONFIG
 make defconfig
+for package in pipit-ac luci-app-pipit; do
+  grep -Eq "^CONFIG_PACKAGE_${package}=(m|y)$" .config || {
+    echo "SDK did not select $package" >&2
+    exit 1
+  }
+done
 grep -qx 'CONFIG_OPENSSL_WITH_DTLS=y' .config
 for package in pipit-ac luci-app-pipit; do
   make -j2 "package/$package/compile" PIPIT_BUNDLE_DTLS=1 V=s
