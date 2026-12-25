@@ -20,6 +20,9 @@ for archive do
   fi
   "${APK:-apk}" extract --no-chown --allow-untrusted --destination "$tmp" "$archive"
 done
+for asset in view/pipit.js pipit/policy.js pipit/dashboard.css pipit/logo.svg; do
+  test -s "$tmp/www/luci-static/resources/$asset"
+done
 licenses=$tmp/usr/share/licenses
 cmp "$root/LICENSE" "$licenses/luci-app-pipit/GPL-3.0.txt"
 cmp "$root/LICENSE" "$licenses/pipit-ac/GPL-3.0.txt"

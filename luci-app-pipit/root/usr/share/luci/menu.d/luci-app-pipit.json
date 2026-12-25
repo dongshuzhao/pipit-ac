@@ -1,6 +1,6 @@
 {
   "admin/network/pipit": {
-    "title": "Pipit AP Controller",
+    "title": "AP Controller",
     "order": 55,
     "action": { "type": "view", "path": "pipit" },
     "depends": { "acl": ["luci-app-pipit"] }

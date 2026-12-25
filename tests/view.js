@@ -5,10 +5,25 @@ const file = 'luci-app-pipit/htdocs/luci-static/resources/view/pipit.js';
 class Element {
 	constructor(tag, attrs, children = []) {
 		this.tag = tag;
-		this.children = children;
+		this.children = [];
+		this.append(...children);
+		this.isConnected = true;
+		if (tag==='select') this.value = (children.find(c=>c.selected)||children[0])?.value||'';
 		Object.assign(this, attrs);
 	}
-	append(...nodes) { this.children.push(...nodes); }
+	append(...nodes) { this.children.push(...nodes); for(const child of nodes) if(child instanceof Element) Object.defineProperty(child,'parentNode',{value:this,configurable:true}); }
+	get firstChild(){return this.children[0];}
+	removeAttribute(k){delete this[k];}
+	addEventListener(){}
+	dispatchEvent(){}
+	contains(el){return [...this.walk()].includes(el);}
+	querySelectorAll(q){
+		const all=[...this.walk()];
+		if(q.startsWith('.'))return all.filter(n=>n.class===q.slice(1));
+		if(q.startsWith('[data-name='))return all.find(n=>n['data-name']===q.split('"')[1])?.children||[];
+		return all.filter(n=>q===n.tag || (q.startsWith('input') && n.tag==='input'));
+	}
+	querySelector(q){return this.querySelectorAll(q)[0];}
 	appendChild(node) { this.append(node); }
 	setAttribute(key, value) { this[key]=value; }
 	focus() { this.focused=true; }
@@ -21,21 +36,44 @@ class Element {
 		return [...this.walk()].find(n => n.tag === 'button' && n.children[0] === label);
 	}
 }
-const fields = [], sections = [];
+const fields = [];
 const E = (...args) => new Element(...args);
+const policy = new Function('baseclass','_',fs.readFileSync(file.replace('view/pipit.js','pipit/policy.js'),'utf8'))({extend:v=>v},s=>s);
+const config = {main:{'.type':'controller','.name':'main', enabled:'0',interface:'br-lan'}};
+let configReads=0, saves=0, applies=0, invalid;
+const uci = {
+	sections() { return Object.values(config).map(v=>({...v})); },
+	get(_,id) { return config[id]; },
+	add(_,type) {
+		const id='cfg'+Object.keys(config).length;
+		config[id]={'.name':id,'.type':type};
+		return id;
+	},
+	remove(_,id) { delete config[id]; },
+	set(_,id,key,v) { config[id][key]=v; },
+	unset(_,id,key) { delete config[id][key]; }
+};
 const form = { Map: class {
+	constructor(){this.data=uci;}
 	section() {
-		const section = {
-			option(type, name) { fields.push(name); return {value() {},depends() {}}; },
-			tab() {},
-			taboption(tab, type, name) { return this.option(type, name); },
-			renderHeaderRows() { return 'original headers'; },
-			cfgsections() { return []; }
+		const rows=[];
+		return this.s={
+			option(type,name,title) {
+				fields.push(name);
+				const input=E('input',{type:'text'});
+				const row=E('div',{'data-name':name},[E('div',{class:'cbi-value-field'},[input])]);
+				rows.push(row);
+				return {rmempty:true,value(){},depends(){},cfgvalue(){return config.main[name]??this.default;},
+					formvalue(){return this.cfgvalue();},isActive(){return true;},isValid(){return invalid!==name;},
+					getValidationError(){return 'invalid '+name;}};
+			},
+			async renderChildren(){return rows;}
 		};
-		sections.push(section);
-		return section;
 	}
-	render() { return E('form'); }
+	checkDepends(){}
+	async render(){ this.node=E('div'); await this.reset(); return this.node; }
+	async reset(){ this.node.children=[await this.s.renderOptions(null,'main')]; }
+	async save(cb){ cb(); saves++; await this.reset(); }
 }};
 let modal, call, admin = true, statusOverride;
 let routerCalls = 0;
@@ -45,6 +83,8 @@ const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slot
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
 const rpc = {declare(spec) {
 	return async (...args) => {
+		if (spec.object === 'uci') { configReads++; return config; }
+		if (spec.object === 'network.interface') return {interface:[{interface:'lan',l3_device:'br-lan'}]};
 		if (spec.object === "system") { routerCalls++; return {uptime:100,load:[65536],memory:{free:1024,total:2048}}; }
 		if (spec.object === "network.device") return {eth0:{up:true,statistics:{rx_bytes:42,tx_bytes:53}}};
 		if (spec.method === 'status') {
@@ -56,10 +96,17 @@ const rpc = {declare(spec) {
 		return {ok: true};
 	};
 }};
-const view = new Function('view','rpc','ui','form','E','document','Node','_','poll','dom','prompt','L',
-	fs.readFileSync(file, 'utf8'))({extend: v => v}, rpc,
-	{tabs:{initTabGroup(){}}, showModal(title, children) { modal = children[0]; }, hideModal(){}, addNotification(){}},
-	form, E, {createTextNode: s => s, createDocumentFragment: () => E('fragment')}, Element, s => s, {add(){}},
+const polls = [], timers = new Set();
+const poll = {add(fn, interval) { polls.push({fn, interval}); }};
+const schedule = (fn, delay) => {
+	const timer = {fn,delay};
+	timers.add(timer);
+	return timer;
+};
+const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui','form','E','document','Node','_','poll','dom','prompt','L',
+	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,{extend: v => v}, rpc,
+	{changes:{apply(checked){assert(checked);applies++;}},tabs:{initTabGroup(){}}, showModal(title, children) { modal = children[0]; }, hideModal(){}, addNotification(){}},
+	form, E, {createTextNode: s => s, createDocumentFragment: () => E('fragment')}, Element, s => s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }}, () => "wrong",
 	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path});
 (async () => {
@@ -71,6 +118,7 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	data.config_reload = {result:'failed'};
 	const monitor = await view.render();
 	assert.equal(fields.length,0);
+	assert.equal(configReads,0);
 	assert(!monitor.button('Manage'));
 	assert([...monitor.walk()].some(n => n.role === 'status' &&
 		n.children.includes('Pipit could not finish reloading settings. Check the system log before retrying.')));
@@ -80,33 +128,54 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	assert(JSON.stringify(report).includes('WPA3 No'));
 	assert(!JSON.stringify(report).includes('11ax'));
 	delete data.devices[0].capabilities;
-	assert(![...monitor.walk()].some(n => n['data-pipit-panel']==='settings'));
+	assert(![...monitor.walk()].some(n => n['data-pipit-panel']==='controller'));
 	admin = true;
 	const tree = await view.render();
 	const panel = key => [...tree.walk()].find(n => n.id === 'pipit-panel-'+key);
 	const tab = key => [...tree.walk()].find(n => n.id === 'pipit-tab-'+key);
-	assert.equal(tab('aps')['aria-selected'],'true');
-	assert.equal(panel('settings').hidden,true);
+	assert.equal(tab('overview')['aria-selected'],'true');
+	assert.equal(panel('controller').hidden,true);
+	assert.equal(panel('overview').firstChild.class,'cbi-section pipit-overview');
+	assert(!panel('controller').textContent.includes('Configured ·'));
+	const deviceHint=()=>panel('controller').querySelector('.cbi-value-description');
+	assert(deviceHint().hidden);
+	config.main.network='lan';
+	await view.handleReset();
+	assert.equal(deviceHint().textContent,'Network device: br-lan');
+	assert.equal(deviceHint().parentNode.parentNode['data-name'],'network');
+	delete config.main.network;
+	await view.handleReset();
+	assert(deviceHint().hidden);
 	assert.equal(routerCalls,0);
-	tab('aps').keydown({key:'ArrowRight',preventDefault() {}});
-	assert.equal(tab('clients')['aria-selected'],'true');
-	assert(tab('clients').focused);
-	tab('settings').click();
-	assert.equal(panel('settings').hidden,false);
-	view.super = method => {
+	assert.equal([...tree.walk()].filter(n=>n.role==='tablist').length,1);
+	assert.equal(tab('overview').parentNode.class,'cbi-tab');
+	assert.equal(tab('aps').parentNode.class,'cbi-tab-disabled');
+	assert.equal(tab('aps').tag,'a');
+	assert(!tree.textContent.includes('Router resources'));
+	assert(!tree.textContent.includes('Interface traffic'));
+	assert.deepEqual(Object.keys(acl['luci-app-pipit'].read.ubus),['pipit']);
+	tab('overview').keydown({key:'ArrowRight',preventDefault() {}});
+	assert.equal(tab('aps')['aria-selected'],'true');
+	assert(tab('aps').focused);
+	tab('controller').click();
+	assert.equal(panel('controller').hidden,false);
+	let footers=0;
+	view.super = (method,args) => {
 		assert.equal(method,'addFooter');
+		assert.deepEqual(args,[]);
+		footers++;
 		return E('div',{},[E('button',{},['Save & Apply'])]);
 	};
 	view.addFooter();
-	assert(panel('settings').button('Save & Apply'));
+	view.addFooter();
+	assert.equal(footers,1);
+	assert(!view.settingsActions.hidden);
+	tab('wireless').click();
+	assert(!view.settingsActions.hidden);
 	tab('aps').click();
-	assert(panel('settings').hidden && panel('settings').button('Save & Apply'));
+	assert(view.settingsActions.hidden && panel('controller').inert);
 	assert(!panel('aps').button('Download events'));
 	assert(panel('events').button('Download events').disabled);
-	assert.equal(sections[0].addbtntitle,'Add wireless network');
-	assert.equal(sections[0].renderHeaderRows().tag,'fragment');
-	sections[0].cfgsections = () => ['wlan1'];
-	assert.equal(sections[0].renderHeaderRows(),'original headers');
 	const heading = [...tree.walk()].find(n => n.tag === 'h2');
 	const logo = heading.children[0];
 	assert.equal(logo.tag, 'img');
@@ -114,7 +183,7 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	assert.equal(heading.children[1], 'Pipit AP Controller');
 	assert.deepEqual(fs.readFileSync('luci-app-pipit/htdocs' + logo.src),
 		fs.readFileSync('design/pipit/pipit.svg'));
-	assert(fields.includes('twt') && fields.includes("key") && ["max_sta","network","discovery_only","isolate","aps","rekey","warn2","reboot_time","channel"].every(k=>fields.includes(k)));
+	assert(['network','discovery_only','warn2','reboot_time'].every(k=>fields.includes(k)));
 	tree.button('Manage').click();
 	await modal.button('Preview').click();
 	assert.deepEqual(call,['preview','AP1','probe']);
@@ -145,46 +214,329 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	assert(JSON.stringify(modal).includes('1.2.3 Lab'));
 	assert(JSON.stringify(modal).includes('3.0'));
 	const names = [...tree.walk()].filter(e=>e['data-pipit-panel']).map(e=>e['data-pipit-panel']);
-	assert.deepEqual(names,['aps','clients','overview','events','plan','settings']);
-	const finder = [...tree.walk()].find(e=>e.type==='search');
+	assert.deepEqual(names,['overview','aps','wireless','plan','radio','clients','events','controller']);
+	for (const [key,title] of [['overview','Controller status'],['wireless','Wireless networks'],
+		['plan','Channel planner'],['radio','Radio overrides']]) {
+		const section = panel(key).firstChild;
+		assert(section.class.includes('cbi-section'));
+		assert.equal(section.firstChild.tag,'h3');
+		assert.equal(section.firstChild.textContent,title);
+	}
+	const live = polls.at(-1);
+	const finder = [...panel('aps').walk()].find(e=>e.type==='search');
 	finder.value='missing'; finder.oninput();
 	assert.equal(tree.button('Manage'),undefined);
 	finder.value='ap1'; finder.oninput();
 	assert(tree.button('Manage'));
-	assert(tree.button('Calculate preview').disabled);
+	const calc=tree.button('Calculate preview');
+	assert(calc.disabled);
 	data.devices[0].radios=[{radio:1,channel:'11',limit:'16'}];
-	await tree.button('Refresh').click();
+	await live.fn();
+	assert(calc.disabled);
+	data.devices[0].connected=true;
 	tab('plan').click();
-	const channels = [...panel('plan').walk()].find(n => n.type === 'text');
-	channels.value = '99';
-	tree.button('Calculate preview').click();
-	assert(panel('plan').textContent.includes('Check the channel list'));
-	channels.value = '1,6,11';
-	tree.button('Calculate preview').click();
-	assert([...tree.walk()].some(n=>n.children.includes('Suggested')));
+	assert.equal(live.interval,10);
+	await live.fn();
+	assert(!calc.disabled);
+	const expiry = [...timers].at(-1);
+	assert.equal(expiry.delay,30000);
+	await live.fn();
+	assert(!timers.has(expiry));
+	// Pausing LuCI stops network polls. The local preview must still expire.
+	[...timers].at(-1).fn();
+	assert(calc.disabled);
+	assert(panel('plan').textContent.includes('Resume LuCI polling to recalculate.'));
+	await live.fn();
+	assert(!calc.disabled);
+	const inputs=[...panel('plan').walk()].filter(n=>n.name==='pipit-pool-0-false');
+	assert.deepEqual(inputs.filter(n=>n.checked).map(n=>n.value),['1','6','11']);
+	inputs.forEach(el=>{el.checked=false;});
+	inputs[0].change();
+	assert(calc.disabled);
+	tree.button('Restore defaults').click();
+	calc.click();
+	assert(panel('plan').textContent.includes('Preview only'));
+	data.devices[0].stations.push({slot:'radio1_wlan1'});
+	await live.fn();
+	assert(!panel('plan').textContent.includes('Preview only'));
+	assert.equal(saves,0);
 	await modal.button('Save default').click();
 	assert.equal(call[0],'default_led');
-	statusOverride = {error:'No such file or directory'};
 	tab('overview').click();
-	await tree.button('Refresh').click();
-	assert(tree.textContent.includes('Pipit controller is not responding'));
-	assert(!tree.textContent.includes('Access points · 0'));
-	assert(tree.textContent.includes('Technical details'));
-	assert(panel('overview').textContent.includes('RX KiB/s'));
-	const traffic = [...panel('overview').walk()].find(n => n.tag === 'table' && n.textContent.includes('RX KiB/s'));
+	const reportClient = (age,rate,extra={})=>({slot:'radio1_wlan1',ssid:'Lab',metrics_age:age,
+		metrics:{up_kbps:rate,down_kbps:rate*2},...extra});
+	statusOverride={events:[],devices:[
+		{...data.devices[0],name:'Lobby',stations:[reportClient(0,30),reportClient(119,50),reportClient(120,99),
+			reportClient(null,77),reportClient(5,55,{evidence:'left'}),{slot:'radio1_wlan1'}]},
+		{...data.devices[0],name:'Office',connected:false,stations:[reportClient(1,77)]},
+		{...data.devices[0],name:'Study',stations:[reportClient(2,0)]}
+	]};
+	await live.fn();
+	const traffic = [...panel('overview').walk()].find(n => n.tag === 'table' && n.textContent.includes('Upload (Kbps)'));
 	assert.deepEqual(traffic.children.map(n => n.tag), ['thead','tbody']);
 	assert(traffic.children[0].children[0].children.every(n => n.tag === 'th' && n.scope === 'col'));
+	const rates=traffic.children[1].children.map(row=>row.children.map(cell=>cell.textContent));
+	assert.deepEqual(rates,[['Lobby','Online','5','2 / 5','80','160'],['Office','Offline','–','–','–','–'],
+		['Study','Online','1','1 / 1','0','0']]);
+	assert(panel('overview').textContent.includes('Lab'));
+	assert(panel('overview').textContent.includes('No wireless networks assigned.'));
+	const lab={slot:'radio1_wlan1',ssid:'Lab',vlan:0,security:1};
+	const five={...lab,slot:'radio2_wlan1'};
+	const guest={...lab,ssid:'Guest',slot:'radio1_wlan2'};
+	statusOverride.devices[0].networks=[lab,five,guest];
+	statusOverride.devices[1].networks=[lab];
+	statusOverride.devices[2].networks=[five];
+	await live.fn();
+	const matrix=()=>[...panel('overview').walk()].find(n=>n.class==='table valign-middle pipit-matrix');
+	const headerRows=()=>matrix().children.find(n=>n.tag==='thead').children;
+	const headings=()=>headerRows()[1].children.map(c=>c.textContent);
+	assert.deepEqual(headerRows()[0].children.map(c=>c.textContent),['Access point','Guest','Lab']);
+	assert.equal(headerRows()[0].children[2].colspan,2);
+	assert.deepEqual(headings(),['2.4 GHz','2.4 GHz','5 GHz']);
+	const matrixRows=()=>matrix().children.find(n=>n.tag==='tbody').children;
+	assert(matrixRows().every(row=>row.children[0].scope==='row'));
+	assert.deepEqual(matrixRows().map(row=>row.children.map(c=>c.textContent)),[
+		['Lobby','0CH 11','5CH 11','0'],['Office','—','OfflineCH 11','—'],['Study','—','—','0']
+	]);
+	const badge=(row,col)=>matrixRows()[row].children[col].firstChild;
+	assert.equal(badge(0,1).firstChild.class,'pipit-assigned');
+	assert.equal(badge(0,2).firstChild.class,'pipit-assigned pipit-active');
+	assert.equal(badge(0,2).children[1].class,'pipit-channel');
+	assert.deepEqual(badge(0,2).children[1].children,['CH 11']);
+	assert.equal(badge(0,3).children.length,1);
+	assert.equal(badge(1,2).firstChild.class,'pipit-assigned');
+	const lobby=[...panel('overview').walk()].find(n=>n.tag==='details');
+	assert(lobby.textContent.includes('2.4 GHz / 5 GHz'));
+	assert.equal([...lobby.walk()].filter(n=>n.tag==='strong' && n.textContent==='Lab').length,1);
+	assert(lobby.textContent.includes('<test>'));
+	statusOverride.devices[0].radios=[{radio:1,channel:'6'},{radio:2,channel:'44'}];
+	statusOverride.devices[1].driver='legacy';
+	await live.fn();
+	assert.deepEqual(matrixRows()[0].children.map(c=>c.textContent),['Lobby','0CH 6','5CH 6','0CH 44']);
+	assert.equal(matrixRows()[1].children[2].textContent,'Offline');
+	// A second same-band WLAN with the same SSID is a separate assignment.
+	statusOverride.devices[0].networks.push({...lab,slot:'radio1_wlan3',vlan:42});
+	await live.fn();
+	assert.equal(headings().length,4);
+	assert.equal(headerRows()[0].children[2].colspan,3);
+	assert(headings().some(h=>h.includes('radio1_wlan3') && h.includes('VLAN 42')));
+	assert([...panel('overview').walk()].some(n=>n.class==='pipit-topology'));
+	statusOverride = {error:'No such file or directory'};
+	await live.fn();
+	assert(tree.textContent.includes('Controller disabled'));
+	assert(!tree.textContent.includes('Access points · 0'));
+	assert(!tree.textContent.includes('Technical details'));
+	assert(!panel('overview').textContent.includes('Lobby'));
+	assert.equal(matrix(),undefined);
+	tree.button('Open controller settings').click();
+	assert(tree.button('Open controller settings').hidden);
+	assert(!panel('controller').hidden);
+
+	config.main.enabled='1';
+	await view.handleReset();
+	statusOverride={error:'Connection refused'};
+	await live.fn();
+	assert(tree.textContent.includes('Controller is not running'));
+	assert(panel('overview').textContent.includes('Technical details'));
+	assert(!tree.button('Refresh'));
+	assert(!tree.textContent.includes('Auto refresh'));
+	assert(tree.textContent.includes('Manage access points, wireless networks and connected clients.'));
+	config.main.enabled='0';
+	await view.handleReset();
 	assert([...panel('aps').walk()].find(n => n.type === 'search')['aria-label']);
 	statusOverride = new Error('Access denied');
-	await tree.button('Refresh').click();
-	assert(tree.textContent.includes('Pipit status unavailable'));
-	assert(!tree.textContent.includes('Pipit controller is not responding'));
+	await live.fn();
+	assert(tree.textContent.includes('You do not have permission to view controller status.'));
+	assert(!tree.textContent.includes('Controller is not running'));
 	statusOverride = {devices:[],events:[]};
-	await tree.button('Refresh').click();
+	await live.fn();
 	assert(panel('aps').textContent.includes('Access points · 0'));
 	assert(panel('aps').textContent.includes('No access points discovered yet'));
 	statusOverride = {...data, events:[{identity:'AP1',title:'Probe joined',time:1}]};
-	await tree.button('Refresh').click();
+	await live.fn();
 	assert(!panel('events').button('Download events').disabled);
+	for (const key of ['events','clients','aps']) {
+		const table = panel(key).querySelector('table');
+		assert(table.class.includes('cbi-section-table'));
+		assert(table.querySelector('th').class.includes('pipit-index'));
+		assert(table.querySelector('td').class.includes('pipit-index'));
+	}
+	const get = name=>[...modal.walk()].find(n=>n['aria-label']===name);
+	const keep=()=>modal.button('Keep changes').click();
+	const add=ssid=>{
+		tree.button('Add wireless network').click();
+		get('Network name (SSID)').value=ssid;
+		get('Passphrase').value='fixture-only';
+	};
+	const networkSearch=[...panel('wireless').walk()].find(n=>n.type==='search');
+	assert(networkSearch.hidden);
+	for (const [key,title] of [['wireless','Add wireless network'],['radio','Add radio override']]) {
+		const actions = panel(key).button(title).parentNode;
+		assert.equal(actions.class,'cbi-section-create');
+		assert.equal(actions.parentNode.children.at(-1),actions);
+		assert.equal(actions.parentNode.class,'cbi-section pipit-editor');
+	}
+	add('canceled');
+	assert.equal(get('Profile').value,'default');
+	assert.equal(get('Profile').parentNode.parentNode.class,'cbi-value');
+	assert(get('Profile')['aria-describedby']);
+	assert(!modal.textContent.includes('radio1_wlan1'));
+	assert([...modal.walk()].find(n=>n.role==='status').hidden);
+	modal.button('Cancel').click();
+	add('one');
+	keep();
+	assert(!networkSearch.hidden);
+	assert(panel('wireless').button('Edit').class.includes('cbi-button-edit'));
+	assert(panel('wireless').button('Remove').class.includes('cbi-button-remove'));
+	assert(panel('wireless').button('Edit').parentNode.parentNode.class.includes('cbi-section-actions'));
+	add('two');
+	keep();
+	assert.deepEqual(view.editor.lists.rows().wlan.map(r=>r.slot),['radio1_wlan1','radio1_wlan2']);
+	assert(!panel('wireless').textContent.includes('fixture-only'));
+	assert(view.settingsActions.textContent.includes('Wireless networks'));
+	tab('controller').click();
+	tab('radio').click();
+	tree.button('Add radio override').click();
+	assert([...modal.walk()].find(n=>n.role==='status').hidden);
+	assert.equal(get('Applies to')['aria-describedby'],'pipit-help-ap');
+	assert([...modal.walk()].some(n=>n.class==='cbi-value-description' && n.textContent.includes('AP-specific values')));
+	keep();
+	assert(modal.textContent.includes('Choose an access point'));
+	get('Applies to').value='all';
+	get('Band').value='1';
+	modal.onchange();
+	keep();
+	assert(modal.textContent.includes('Choose at least one setting'));
+	get('Airtime fairness').value='0';
+	keep();
+	assert(panel('radio').textContent.includes('Airtime fairness Off'));
+	assert(view.settingsActions.textContent.includes('Radio overrides'));
+	tree.button('Add radio override').click();
+	get('Applies to').value='all';
+	get('Band').value='1';
+	keep();
+	assert(modal.button('Edit existing override'));
+	modal.button('Cancel').click();
+	tab('wireless').click();
+	invalid='grace';
+	await view.handleSaveApply(null,'0');
+	assert.equal(applies,0);
+	assert(!panel('controller').hidden);
+
+	assert.equal(saves,0);
+	invalid=null;
+	config.main.grace='99';
+	assert.equal(await view.handleSave(),false);
+	delete config.main.grace;
+	assert.equal(saves,0);
+	assert.equal(applies,0);
+	await view.handleSaveApply(null,'0');
+	assert.equal(applies,1);
+	assert.equal(saves,1);
+	assert.equal(config.cfg1.slot,'radio1_wlan1');
+	assert.equal(config.cfg2.slot,'radio1_wlan2');
+	assert.equal(config.cfg3.airtime,'0');
+	panel('wireless').button('Edit').click();
+	assert.equal(get('Passphrase').value,'');
+	get('Network name (SSID)').value='renamed';
+	keep();
+	await view.handleSave();
+	assert.equal(config.cfg1.key,'fixture-only');
+	assert.equal(config.cfg1.ssid,'renamed');
+	add('three');
+	keep();
+	await view.handleReset();
+	assert.equal(view.editor.lists.rows().wlan.length,2);
+	const id='02:00:00:00:00:01', id2='02:00:00:00:00:02';
+	const devices=[id,id2].map((identity,i)=>({identity,name:'AP '+i,driver:'modern',status:'adopted',connected:true,
+		profiles:['default','office'],stations:[],radios:[{radio:1,channel:'1'}]}));
+	// Refresh a modal in place. Never broaden an empty or missing selection.
+	statusOverride={error:'unavailable'};
+	await live.fn();
+	add('selected');
+	get('Applies to').value='some';
+	modal.onchange();
+	keep();
+	assert(modal.textContent.includes('Select at least one AP.'));
+	statusOverride={devices,events:[]};
+	await live.fn();
+	assert.equal(get('Network name (SSID)').value,'selected');
+	const pick=()=>[...modal.walk()].find(el=>el.name==='pipit-target' && el.value===id);
+	assert(modal.textContent.includes('AP 0'));
+	pick().checked=true;
+	pick().change();
+	statusOverride={devices:[],events:[]};
+	await live.fn();
+	assert(pick().checked && modal.textContent.includes('Unavailable'));
+	keep();
+	await view.handleSave();
+	assert.deepEqual(config.cfg4.aps,[id]);
+	assert.equal(config.cfg4.slot,'radio1_wlan3');
+	const edits=()=>[...panel('wireless').walk()].filter(el=>el.tag==='button' && el.textContent==='Edit');
+	edits()[2].click();
+	assert(pick().checked);
+	keep();
+	// Delete slot one and save. Slot three remains pinned even after adoption.
+	global.confirm=()=>true;
+	panel('wireless').button('Remove').click();
+	assert(await view.handleSave());
+	global.confirm=()=>false;
+	statusOverride={devices,events:[]};
+	await live.fn();
+	await view.handleReset();
+	assert.deepEqual(view.editor.lists.rows().wlan.map(r=>r.slot),['radio1_wlan2','radio1_wlan3']);
+	tree.button('Add radio override').click();
+	get('Applies to').value='one';
+	modal.onchange();
+	pick().checked=true;
+	pick().change();
+	get('Band').value='1';
+	modal.onchange();
+	get('Channel').value='6';
+	keep();
+	assert.equal(view.editor.lists.rows().radio.length,2);
+	assert.equal(view.editor.lists.rows().radio[1].ap,id);
+	assert.equal(view.editor.lists.rows().radio[0].airtime,'0');
+	await view.handleReset();
+	assert.equal(view.editor.lists.rows().radio.length,1);
+	const w=(i,extra)=>({slot:'radio1_wlan'+i,profile:'default',...extra});
+	const free=(rows,draft={},band='1')=>policy.allocation(rows,{profile:'default',...draft},band,devices);
+	assert.equal(free([w(1,{enabled:'0',aps:[id]}),w(3)],{aps:[id2]}).slot,'radio1_wlan2');
+	const pinned=w(2,{'.name':'slot-two'});
+	assert.equal(free([pinned,w(3)],pinned).slot,'radio1_wlan2');
+	assert.equal(free([w(1,{profile:'office',aps:[id]})],{aps:[id2]}).slot,'radio1_wlan1');
+	assert.equal(free([w(1,{profile:'office',aps:[id]})]).slot,'radio1_wlan2');
+	devices[0].driver='legacy';
+	assert(free([],{},'2').error);
+	assert(free([],w(5)).error);
+	const full=[pinned,w(1),w(3),w(4)];
+	assert(free(full).error);
+	assert(!free(full,pinned).error);
+	const split=full.map((r,i)=>({...r,profile:'office',aps:[i%2?id:id2]}));
+	assert(free(split).error);
+	assert(!free(split,{aps:[id]}).error);
+	devices[0].driver='modern';
+	devices[1].capabilities={radios:[{band_ghz:'2.4',max_ssids:2}]};
+	assert(free([w(1),w(2)]).error);
+	const third={...devices[0],identity:'02:00:00:00:00:03',radios:[{radio:1},{radio:2}]};
+	const {radios}=policy.planRows([third,...devices]);
+	assert.equal(radios[0].id,id);
+	assert.deepEqual(policy.suggest(radios,[[1,6,11],[44]]),[1,6,11,44]);
+	assert.deepEqual(policy.suggest(radios,[[6],[36]]),[6,6,6,36]);
+	radios[0].clients=5;
+	assert.deepEqual(policy.suggest(radios,[[1,6],[36]]),[1,6,6,36]);
 	console.log('LuCI mock render and actions passed');
 })();
+
+// Keep both source modules and both Chinese catalogs in sync.
+const menu=JSON.parse(fs.readFileSync('luci-app-pipit/root/usr/share/luci/menu.d/luci-app-pipit.json'));
+assert.equal(menu['admin/network/pipit'].title,'AP Controller');
+for (const lang of ['zh_Hans','zh_Hant']) {
+	const catalog = fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
+	const translations = new Set([...catalog.matchAll(/^msgid "(.+)"\nmsgstr ".+"$/gm)].map(m=>m[1]));
+	assert(translations.has('AP Controller'));
+	for (const path of [file,file.replace('view/pipit.js','pipit/policy.js')]) {
+		for (const [,key] of fs.readFileSync(path,'utf8').matchAll(/_\('([^']+)'\)/g))
+			assert(translations.has(key),'Missing translation for '+key);
+	}
+}

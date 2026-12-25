@@ -1,7 +1,7 @@
 {
   "luci-app-pipit": {
     "description": "Monitor Pipit devices, clients and events. Write access controls APs.",
-    "read": { "ubus": { "pipit": ["status", "associations"], "system": ["info"], "network.device": ["status"] } },
+    "read": { "ubus": { "pipit": ["status", "associations"] } },
     "write": { "ubus": { "pipit": ["action"] } }
   },
   "pipit-settings": {

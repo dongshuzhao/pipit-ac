@@ -4,7 +4,7 @@ Use a spare AP, an isolated interface with an IPv4 address and a separate manage
 
 ## Start passively
 
-Build and install [the packages](build.md) for your target. The controller runs without LuCI. The optional app appears under **Network → Pipit AP Controller**. If rpcd was already running when you installed the package, restart it to load the plugin.
+Build and install [the packages](build.md) for your target. The controller runs without LuCI. The optional app appears under **Network → AP Controller**. If rpcd was already running when you installed the package, restart it to load the plugin.
 
 The package ships with the service disabled and discovery_only enabled. For an isolated lab bridge named br-lab, the corresponding UCI section in `/etc/config/pipit` is
 
@@ -104,7 +104,7 @@ Pipit uses a new service, configuration namespace and state directory. Stop and 
 
 ## Privacy and permissions
 
-For monitoring, grant only read access to the rpcd group `luci-app-pipit`. It includes station addresses, SSIDs, aliases, events and router telemetry. It grants no UCI access. Administrators need read and write access to both `luci-app-pipit` and `pipit-settings`. Even read access to `pipit-settings` exposes wireless keys. Check other grants including wildcard and generic UCI access before delegating monitoring.
+For monitoring, grant only read access to the rpcd group `luci-app-pipit`. It includes station addresses, SSIDs, aliases, events and wireless traffic reports. It grants no UCI access. Administrators need read and write access to both `luci-app-pipit` and `pipit-settings`. Even read access to `pipit-settings` exposes wireless keys. Check other grants including wildcard and generic UCI access before delegating monitoring.
 
 The packaged service restricts the configuration file to mode 0600 and its state directory to 0700. System upgrade backups can contain Wi-Fi keys, the controller private key, AP identities and client aliases. Store backups encrypted with restricted access. Keep diagnostic databases, status snapshots and event exports out of public reports.
 
@@ -113,3 +113,18 @@ The packaged service restricts the configuration file to mode 0600 and its state
 In LuCI, open **Access points → Manage** or run `pipit-ctl status` to see the model, hardware revision and firmware version last reported by the AP. Missing fields mean the AP did not supply them. Pipit makes no online firmware requests.
 
 Use the manufacturer's supported update procedure for that exact AP model, hardware revision and operating mode. Verify the device label before selecting an image. Pipit cannot upload or install it. OpenWrt sysupgrade updates the router itself and must never receive an AP image. After the AP returns, check a fresh discovery report and confirm client connectivity.
+
+## Editing from LuCI
+
+The topology map shows controller relationships. Expand an AP to see its networks and clients. Matching SSIDs share one band summary. Each client on a dual-band network shows its own band. Physical switches, mesh parents and uplink paths are unknown.
+
+The matrix uses one row per adopted AP. Matching SSIDs share one heading with separate band columns. CH shows the configured channel on Modern APs, which may differ from the live operating channel. Legacy and Probe omit this value. Columns distinguish enabled assignments by effective slot, SSID, VLAN and security code. A network moved to another slot by profile merging can appear in two columns. Counts use connected client reports for each slot. Green highlights any positive count. The client limit applies to the whole radio and may span multiple SSIDs. A dash means unassigned. An offline AP retains its assignments without a live count. Assignments describe controller intent and do not confirm what an AP broadcasts.
+
+Overview opens first. LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. Channel previews expire after 30 seconds without fresh data.
+
+Wireless networks, Radio overrides and Controller share a draft. **Keep changes** closes a dialog without writing UCI. **Save** stages all three panels. **Reset** discards unsaved edits in all three panels. **Save & Apply** also applies unrelated changes already pending in LuCI. Review the global changes indicator first. AP management actions such as assigning profiles remain immediate.
+
+- Each network uses one band. Adding on the other band creates an independent record. Leaving the passphrase blank during an edit preserves the existing key.
+- A profile reserves its slots before AP filtering, including disabled entries. Across profiles the controller can move collisions during merging. LuCI checks known overlapping targets to avoid that relocation. Unknown devices and future profile changes can introduce conflicts. Resolve flagged assignments before saving. A fresh UCI comparison detects intervening edits but cannot lock other writers.
+- Radio overrides inherit individual fields from the shared rule and then the controller template. Explicit Off overrides On. Only Modern sends these settings. The planner uses online Modern APs, configured channels and reported client counts. It performs no RF scan or regulatory check and writes no settings.
+- English is the source language. LuCI selects the installed translation for its current language. The SDK builds Simplified Chinese (`luci-i18n-pipit-zh-cn`) and Traditional Chinese (`luci-i18n-pipit-zh-tw`) separately.

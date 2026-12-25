@@ -34,7 +34,7 @@ The suite creates temporary state and uses a simulated AP on loopback. No hardwa
 | Component | Role |
 | --- | --- |
 | [pipit-ac](pipit-ac/) | Controller, CLI and OpenWrt service integration. Also builds as a standalone Linux executable. |
-| [luci-app-pipit](luci-app-pipit/) | Optional web interface under Network → Pipit AP Controller. |
+| [luci-app-pipit](luci-app-pipit/) | Optional web interface under Network → AP Controller. |
 
 ## Documentation
 

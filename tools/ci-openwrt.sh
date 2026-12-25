@@ -35,6 +35,10 @@ cat > .config <<'CONFIG'
 # CONFIG_SIGNED_PACKAGES is not set
 CONFIG_PACKAGE_pipit-ac=m
 CONFIG_PACKAGE_luci-app-pipit=m
+CONFIG_LUCI_LANG_zh_Hans=m
+CONFIG_PACKAGE_luci-i18n-pipit-zh-cn=m
+CONFIG_LUCI_LANG_zh_Hant=m
+CONFIG_PACKAGE_luci-i18n-pipit-zh-tw=m
 CONFIG_OPENSSL_WITH_DTLS=y
 CONFIG_PACKAGE_libopenssl=m
 CONFIG_PACKAGE_liblzma=m
@@ -52,7 +56,7 @@ for package in pipit-ac luci-app-pipit; do
 done
 archives=()
 mkdir -p "$root/dist"
-for package in pipit-ac luci-app-pipit; do
+for package in pipit-ac luci-app-pipit luci-i18n-pipit-zh-cn luci-i18n-pipit-zh-tw; do
   mapfile -t files < <(find bin/packages -name "$package-*.apk" -type f)
   test "${#files[@]}" -eq 1
   archives+=("${files[0]}")

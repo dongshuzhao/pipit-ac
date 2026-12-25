@@ -1,0 +1,970 @@
+msgid ""
+msgstr ""
+"Language: zh_Hans\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Controller is not running"
+msgstr "控制器未运行"
+
+msgid "You do not have permission for this action."
+msgstr "你没有执行此操作的权限。"
+
+msgid "Wireless traffic by AP"
+msgstr "各 AP 无线流量"
+
+msgid "Rates sum client reports less than two minutes old. Coverage shows reporting clients out of connected clients."
+msgstr "速率为最近两分钟内客户端上报的速率之和。上报比例为已上报的客户端数与已连接的客户端数之比。"
+
+msgid "Unknown network"
+msgstr "未知网络"
+
+msgid "Review discovered devices in Access points."
+msgstr "请在“接入点”中查看已发现的设备。"
+
+msgid "Waiting for access points to announce themselves."
+msgstr "正在等待接入点发送发现请求。"
+
+msgid "Access point"
+msgstr "接入点"
+
+msgid "State"
+msgstr "状态"
+
+msgid "Clients"
+msgstr "客户端"
+
+msgid "Coverage"
+msgstr "上报比例"
+
+msgid "Upload (Kbps)"
+msgstr "上传 (Kbps)"
+
+msgid "Download (Kbps)"
+msgstr "下载 (Kbps)"
+
+msgid "Details"
+msgstr "详情"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Pipit sections"
+msgstr "Pipit 功能区"
+
+msgid "DTLS join"
+msgstr "DTLS 加入"
+
+msgid "Unverified discovery"
+msgstr "未经验证的发现信息"
+
+msgid "SSID count exceeds the reported limit"
+msgstr "SSID 数量超过设备上报的上限"
+
+msgid "Client limit exceeds the reported radio limit"
+msgstr "客户端上限超过射频上报的上限"
+
+msgid "The radio reports no WPA3 support"
+msgstr "该射频上报不支持 WPA3"
+
+msgid "Model"
+msgstr "型号"
+
+msgid "Hardware revision"
+msgstr "硬件版本"
+
+msgid "Reported firmware"
+msgstr "上报的固件版本"
+
+msgid "For manual updates, confirm the hardware revision on the device and use its supported update tool. Pipit does not download or install firmware."
+msgstr "手动更新前，请核对设备上的硬件版本并使用受支持的更新工具。Pipit 不下载或安装固件。"
+
+msgid "Request accepted"
+msgstr "请求已受理"
+
+msgid "Probe · no provisioning"
+msgstr "探测 · 不下发配置"
+
+msgid "Legacy · 2.4 GHz, 4 slots"
+msgstr "旧版 · 2.4 GHz，4 个槽位"
+
+msgid "Modern · dual band"
+msgstr "现代 · 双频"
+
+msgid "Controller mode"
+msgstr "控制器模式"
+
+msgid "Radio overrides"
+msgstr "射频覆盖规则"
+
+msgid "Changing mode closes the session. Managed modes may replace AP settings at the next join. Continue?"
+msgstr "更改模式会关闭会话。管理模式可能在下次加入时覆盖 AP 设置。继续吗？"
+
+msgid "Discovery only. The controller does not reply to access points."
+msgstr "仅发现。控制器不会回复接入点。"
+
+msgid "Preview"
+msgstr "预览"
+
+msgid "Commands at next join"
+msgstr "下次加入时的命令"
+
+msgid "Command"
+msgstr "命令"
+
+msgid "Slot"
+msgstr "槽位"
+
+msgid "Element"
+msgstr "元素"
+
+msgid "Value"
+msgstr "值"
+
+msgid "No provisioning commands."
+msgstr "没有配置下发命令。"
+
+msgid "Back"
+msgstr "返回"
+
+msgid "Adopt AP"
+msgstr "接管 AP"
+
+msgid "Change mode"
+msgstr "更改模式"
+
+msgid "Probe participates in the join handshake. For passive listening use Discovery only under Controller."
+msgstr "探测模式会参与加入握手。如需被动监听，请在“控制器”中启用“仅发现”。"
+
+msgid "Session"
+msgstr "会话"
+
+msgid "Last operation"
+msgstr "上次操作"
+
+msgid "Result"
+msgstr "结果"
+
+msgid "Queued"
+msgstr "排队中"
+
+msgid "Retries"
+msgstr "重试次数"
+
+msgid "Duplicates"
+msgstr "重复次数"
+
+msgid "Rejected elements"
+msgstr "被拒绝的元素"
+
+msgid "Normal"
+msgstr "正常"
+
+msgid "Radio failure"
+msgstr "射频故障"
+
+msgid "Software failure"
+msgstr "软件故障"
+
+msgid "Administrative setting"
+msgstr "管理设置"
+
+msgid "AP-reported radio state at join"
+msgstr "加入时 AP 上报的射频状态"
+
+msgid "Radio ID"
+msgstr "射频编号"
+
+msgid "Cause"
+msgstr "原因"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Received vendor elements (ID × count)"
+msgstr "收到的厂商元素（编号 × 数量）"
+
+msgid "Local name"
+msgstr "本地名称"
+
+msgid "Keep device setting"
+msgstr "保留设备设置"
+
+msgid "On"
+msgstr "开"
+
+msgid "Off"
+msgstr "关"
+
+msgid "LED at next join"
+msgstr "下次加入时的指示灯状态"
+
+msgid "Rename"
+msgstr "重命名"
+
+msgid "Save default"
+msgstr "保存默认值"
+
+msgid "Current LED"
+msgstr "当前指示灯"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Assigned wireless networks"
+msgstr "已分配的无线网络"
+
+msgid "Band"
+msgstr "频段"
+
+msgid "Isolation requested"
+msgstr "已请求隔离"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "No"
+msgstr "否"
+
+msgid "Additional profiles"
+msgstr "附加配置组"
+
+msgid "The default profile always applies. Changes affect this AP immediately."
+msgstr "默认配置组始终生效。更改将立即影响此 AP。"
+
+msgid "Apply profiles"
+msgstr "应用配置组"
+
+msgid "AP controls"
+msgstr "AP 控制"
+
+msgid "Reapply configuration"
+msgstr "重新应用配置"
+
+msgid "Reapply all assigned networks? Wireless clients may disconnect."
+msgstr "重新应用所有已分配的网络吗？无线客户端可能断开连接。"
+
+msgid "Set country"
+msgstr "设置国家或地区"
+
+msgid "Confirm the country matches the installation location. The AP may reconnect."
+msgstr "请确认国家或地区与安装位置一致。AP 可能重新连接。"
+
+msgid "LED on"
+msgstr "开启指示灯"
+
+msgid "LED off"
+msgstr "关闭指示灯"
+
+msgid "Network results"
+msgstr "网络配置结果"
+
+msgid "Operation"
+msgstr "操作"
+
+msgid "Reboot"
+msgstr "重启"
+
+msgid "Factory reset"
+msgstr "恢复出厂设置"
+
+msgid "Type the AP identity to confirm"
+msgstr "请输入 AP 标识以确认"
+
+msgid "Forget"
+msgstr "忘记"
+
+msgid "Type the AP identity to forget it"
+msgstr "请输入 AP 标识以忘记此设备"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Pending"
+msgstr "待接管"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Local name (up to 50 characters)"
+msgstr "本地名称（最多 50 个字符）"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Filter"
+msgstr "筛选"
+
+msgid "Loading…"
+msgstr "加载中…"
+
+msgid "Live data will appear here when the controller is running."
+msgstr "控制器运行后，这里将显示实时数据。"
+
+msgid "No matching entries"
+msgstr "没有匹配项"
+
+msgid "Previous"
+msgstr "上一页"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "Reported capabilities"
+msgstr "上报的能力"
+
+msgid "Model ID"
+msgstr "型号编号"
+
+msgid "Hardware"
+msgstr "硬件"
+
+msgid "Mesh"
+msgstr "Mesh 组网"
+
+msgid "Trunk"
+msgstr "中继链路"
+
+msgid "Cloud upgrade"
+msgstr "云端升级"
+
+msgid "Max SSIDs"
+msgstr "最大 SSID 数"
+
+msgid "Max clients"
+msgstr "最大客户端数"
+
+msgid "TX range"
+msgstr "发射功率范围"
+
+msgid "TX / RX streams"
+msgstr "发送 / 接收空间流"
+
+msgid "Features"
+msgstr "功能"
+
+msgid "Access points"
+msgstr "接入点"
+
+msgid "Name / MAC"
+msgstr "名称 / MAC"
+
+msgid "Band · configured channel · clients / limit"
+msgstr "频段 · 配置信道 · 客户端数 / 上限"
+
+msgid "Profiles"
+msgstr "配置组"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "Name, MAC, IP or model"
+msgstr "名称、MAC、IP 或型号"
+
+msgid "No access points discovered yet"
+msgstr "尚未发现接入点"
+
+msgid "Manage"
+msgstr "管理"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Evidence"
+msgstr "信息来源"
+
+msgid "Link (Mbps)"
+msgstr "链路速率 (Mbps)"
+
+msgid "Up / down (Kbps)"
+msgstr "上行 / 下行 (Kbps)"
+
+msgid "Retry / loss (%)"
+msgstr "重试 / 丢包 (%)"
+
+msgid "First seen on AP"
+msgstr "首次在此 AP 出现"
+
+msgid "Weak signal"
+msgstr "弱信号"
+
+msgid "Name, MAC, AP or SSID"
+msgstr "名称、MAC、AP 或 SSID"
+
+msgid "No clients reported yet"
+msgstr "尚未上报客户端"
+
+msgid "Weak"
+msgstr "弱"
+
+msgid "Download events"
+msgstr "下载事件"
+
+msgid "Events include device identifiers. Keep this file private. Download?"
+msgstr "事件包含设备标识。请妥善保管文件。是否下载？"
+
+msgid "Recent events"
+msgstr "最近事件"
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Device"
+msgstr "设备"
+
+msgid "Event"
+msgstr "事件"
+
+msgid "Roaming"
+msgstr "漫游"
+
+msgid "Reboots"
+msgstr "重启"
+
+msgid "Event or device"
+msgstr "事件或设备"
+
+msgid "No events recorded yet"
+msgstr "尚无事件记录"
+
+msgid "Calculate preview"
+msgstr "计算预览"
+
+msgid "Stagger channels"
+msgstr "错开信道"
+
+msgid "Spread APs across selected channels using reported client counts."
+msgstr "根据上报的客户端数量，将 AP 分散到选定的信道上。"
+
+msgid "Shared channel"
+msgstr "共享信道"
+
+msgid "Use one channel for every participating AP on each band."
+msgstr "每个频段上的所有参与 AP 共用一个信道。"
+
+msgid "No online APs with configurable radios."
+msgstr "没有可配置射频的在线 AP。"
+
+msgid "Select a channel for each participating band."
+msgstr "请为每个参与频段选择信道。"
+
+msgid "No participating radios"
+msgstr "无参与的射频"
+
+msgid "Selected"
+msgstr "已选"
+
+msgid "Changed"
+msgstr "有变化"
+
+msgid "Preview only. No settings have changed."
+msgstr "仅供预览。未更改任何设置。"
+
+msgid "Configured"
+msgstr "已配置"
+
+msgid "Suggested"
+msgstr "建议"
+
+msgid "Suggested channels"
+msgstr "建议信道"
+
+msgid "Load estimate only. No RF scan. Verify device support and local channel rules."
+msgstr "仅估算负载，未扫描射频环境。请核实设备支持情况和当地信道规定。"
+
+msgid "Strategy"
+msgstr "策略"
+
+msgid "Restore defaults"
+msgstr "恢复默认值"
+
+msgid "The planner needs live radio reports."
+msgstr "信道规划需要实时射频报告。"
+
+msgid "Participating"
+msgstr "参与"
+
+msgid "Excluded"
+msgstr "已排除"
+
+msgid "WPA2-PSK / WPA3-SAE (experimental, modern APs only)"
+msgstr "WPA2-PSK / WPA3-SAE（实验性，仅限现代 AP）"
+
+msgid "Airtime fairness"
+msgstr "空口时间公平性"
+
+msgid "Radio isolation"
+msgstr "射频隔离"
+
+msgid "Target wake time"
+msgstr "目标唤醒时间"
+
+msgid "MU beamforming"
+msgstr "多用户波束成形"
+
+msgid "Remove weak clients"
+msgstr "剔除弱信号客户端"
+
+msgid "Restrict weak clients"
+msgstr "限制弱信号客户端接入"
+
+msgid "Client limit"
+msgstr "客户端上限"
+
+msgid "Beacon interval"
+msgstr "信标间隔"
+
+msgid "DTIM period"
+msgstr "DTIM 周期"
+
+msgid "Removal threshold (dBm)"
+msgstr "剔除阈值 (dBm)"
+
+msgid "Admission threshold (dBm)"
+msgstr "接入阈值 (dBm)"
+
+msgid "Channel"
+msgstr "信道"
+
+msgid "SSID must contain 1–32 bytes."
+msgstr "SSID 长度必须为 1–32 字节。"
+
+msgid "Use 8–63 bytes."
+msgstr "请输入 8–63 字节。"
+
+msgid "Use 1–32 letters, digits, underscores or hyphens."
+msgstr "请输入 1–32 个英文字母、数字、下划线或连字符。"
+
+msgid "Invalid AP address"
+msgstr "AP 地址无效"
+
+msgid "Choose a band to repair this assignment."
+msgstr "请选择频段以修复此分配。"
+
+msgid "WPA3 mixed mode requires AES and modern APs."
+msgstr "WPA3 混合模式要求使用 AES 和现代 AP。"
+
+msgid "Use 0–4094."
+msgstr "请输入 0–4094。"
+
+msgid "Use 0–128, or 0–16 for legacy APs."
+msgstr "请输入 0–128，旧版 AP 请输入 0–16。"
+
+msgid "0 disables rotation. Otherwise use at least 30 seconds."
+msgstr "0 表示禁用轮换，否则至少为 30 秒。"
+
+msgid "Choose an access point or All APs."
+msgstr "请选择一个接入点或所有 AP。"
+
+msgid "Choose a band."
+msgstr "请选择频段。"
+
+msgid "An override already exists for this AP and band."
+msgstr "此 AP 和频段已有覆盖规则。"
+
+msgid "Driver does not apply radio overrides"
+msgstr "此驱动不下发射频覆盖设置"
+
+msgid "Check the selected band and channel."
+msgstr "请检查所选频段和信道。"
+
+msgid "Choose at least one setting to override."
+msgstr "请至少选择一项要覆盖的设置。"
+
+msgid "Advanced"
+msgstr "高级"
+
+msgid "Edit existing override"
+msgstr "编辑现有规则"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Keep changes"
+msgstr "保留更改"
+
+msgid "Network name (SSID)"
+msgstr "网络名称 (SSID)"
+
+msgid "Find a network"
+msgstr "查找网络"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Name, MAC or model"
+msgstr "名称、MAC 或型号"
+
+msgid "Search access points"
+msgstr "搜索接入点"
+
+msgid "No access points available"
+msgstr "没有可用的接入点"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Remove"
+msgstr "移除"
+
+msgid "Remove this override and restore inherited settings?"
+msgstr "移除此规则并恢复继承设置吗？"
+
+msgid "Remove this network?"
+msgstr "移除此网络吗？"
+
+msgid "more"
+msgstr "个其他 AP"
+
+msgid "All APs in this profile"
+msgstr "此配置组中的所有 AP"
+
+msgid "Applies to"
+msgstr "适用范围"
+
+msgid "Security"
+msgstr "安全模式"
+
+msgid "Create a Wi-Fi network and choose which access points broadcast it."
+msgstr "创建 Wi-Fi 网络并选择广播该网络的接入点。"
+
+msgid "All APs"
+msgstr "所有 AP"
+
+msgid "Inherit"
+msgstr "继承"
+
+msgid "Changed settings"
+msgstr "更改的设置"
+
+msgid "APs use their default radio settings. Add an override only when a band needs different settings."
+msgstr "AP 使用默认射频设置。仅在某个频段需要不同设置时添加覆盖规则。"
+
+msgid "Edit wireless network"
+msgstr "编辑无线网络"
+
+msgid "Add wireless network"
+msgstr "添加无线网络"
+
+msgid "Select at least one AP."
+msgstr "请至少选择一个 AP。"
+
+msgid "Passphrase"
+msgstr "密码"
+
+msgid "Leave blank to keep the existing passphrase."
+msgstr "留空以保留现有密码。"
+
+msgid "Selected APs"
+msgstr "所选 AP"
+
+msgid "Profile"
+msgstr "配置组"
+
+msgid "Selected APs must also belong to this profile."
+msgstr "所选 AP 还须属于此配置组。"
+
+msgid "0 · Untagged"
+msgstr "0 · 不打标签"
+
+msgid "SSID client limit"
+msgstr "SSID 客户端上限"
+
+msgid "0 · Device default. Legacy supports up to 16 clients."
+msgstr "0 · 设备默认值。旧版 AP 最多支持 16 个客户端。"
+
+msgid "Hidden"
+msgstr "隐藏"
+
+msgid "Client isolation"
+msgstr "客户端隔离"
+
+msgid "Experimental AP setting. Verify isolation before relying on it."
+msgstr "实验性 AP 设置。依赖隔离功能前请先验证效果。"
+
+msgid "Cipher"
+msgstr "加密算法"
+
+msgid "Group key interval (seconds)"
+msgstr "组密钥更新间隔（秒）"
+
+msgid "Device limit unverified"
+msgstr "设备上限未经验证"
+
+msgid "Add on other band"
+msgstr "在另一频段添加"
+
+msgid "Start a separate network from the saved entry? Dialog edits will be discarded."
+msgstr "基于已保存的条目新建独立网络吗？将丢弃对话框中的编辑。"
+
+msgid "Edit radio override"
+msgstr "编辑射频覆盖规则"
+
+msgid "Add radio override"
+msgstr "添加射频覆盖规则"
+
+msgid "Choose a target"
+msgstr "选择目标"
+
+msgid "One access point"
+msgstr "单个接入点"
+
+msgid "AP-specific values take priority over shared values. Unchanged fields inherit their settings."
+msgstr "AP 专属设置优先于共享设置。未更改的字段继承原设置。"
+
+msgid "Experimental. Verify device support and local channel rules."
+msgstr "实验性功能。请核实设备支持情况和当地信道规定。"
+
+msgid "Only effective when the corresponding weak-client control is on."
+msgstr "仅在相应的弱信号控制开启时生效。"
+
+msgid "Enforcement may disconnect clients or prevent association."
+msgstr "执行此规则可能导致客户端断开连接或无法接入。"
+
+msgid "Template"
+msgstr "模板"
+
+msgid "Includes future APs. Only modern drivers apply overrides."
+msgstr "包括未来加入的 AP。仅现代驱动会应用覆盖规则。"
+
+msgid "Wireless networks"
+msgstr "无线网络"
+
+msgid "Controller and binding"
+msgstr "控制器与绑定"
+
+msgid "Client monitoring"
+msgstr "客户端监控"
+
+msgid "Maintenance"
+msgstr "维护"
+
+msgid "Enable controller"
+msgstr "启用控制器"
+
+msgid "Discovery only"
+msgstr "仅发现"
+
+msgid "Listen without replying. Closes active sessions and suspends scheduled operations."
+msgstr "只监听，不回复。关闭活动会话并暂停定时操作。"
+
+msgid "OpenWrt network"
+msgstr "OpenWrt 网络"
+
+msgid "Takes precedence over the direct device. Clear to bind directly."
+msgstr "优先于直接指定的设备。清空以直接绑定设备。"
+
+msgid "Use direct device"
+msgstr "直接指定设备"
+
+msgid "Direct device"
+msgstr "直接绑定的设备"
+
+msgid "Used when OpenWrt network is blank."
+msgstr "OpenWrt 网络为空时使用。"
+
+msgid "Departure grace (seconds)"
+msgstr "离线宽限时间（秒）"
+
+msgid "Client retention (days)"
+msgstr "客户端保留时间（天）"
+
+msgid "Log weak signal events"
+msgstr "记录弱信号事件"
+
+msgid "Logging alone does not disconnect clients."
+msgstr "仅记录日志不会断开客户端连接。"
+
+msgid "warning (dBm)"
+msgstr "告警阈值 (dBm)"
+
+msgid "Weekly AP reboot"
+msgstr "每周重启 AP"
+
+msgid "Interrupts service on managed APs. Offline, busy and Probe APs are skipped. Time is UTC."
+msgstr "会中断被管理 AP 的服务。跳过离线、忙碌及探测模式的 AP。时间为 UTC。"
+
+msgid "Day (UTC)"
+msgstr "星期 (UTC)"
+
+msgid "Sunday"
+msgstr "星期日"
+
+msgid "Monday"
+msgstr "星期一"
+
+msgid "Tuesday"
+msgstr "星期二"
+
+msgid "Wednesday"
+msgstr "星期三"
+
+msgid "Thursday"
+msgstr "星期四"
+
+msgid "Friday"
+msgstr "星期五"
+
+msgid "Saturday"
+msgstr "星期六"
+
+msgid "Reboot time (UTC)"
+msgstr "重启时间 (UTC)"
+
+msgid "Use HH:MM:SS."
+msgstr "请使用 HH:MM:SS 格式。"
+
+msgid "Controller disabled"
+msgstr "控制器已禁用"
+
+msgid "Next occurrence in browser time"
+msgstr "下次执行时间（浏览器时区）"
+
+msgid "Online now"
+msgstr "当前在线"
+
+msgid "Unsaved edits"
+msgstr "未保存的编辑"
+
+msgid "No unsaved edits"
+msgstr "没有未保存的编辑"
+
+msgid "Save & Apply includes all pending LuCI changes."
+msgstr "保存并应用会包含所有待应用的 LuCI 更改。"
+
+msgid "Save in progress"
+msgstr "正在保存"
+
+msgid "Check the highlighted field."
+msgstr "请检查标出的字段。"
+
+msgid "Pipit settings changed elsewhere. Reload before saving."
+msgstr "Pipit 设置已在其他位置更改。请重新加载后再保存。"
+
+msgid "Loading controller status…"
+msgstr "正在加载控制器状态…"
+
+msgid "Status request failed"
+msgstr "状态请求失败"
+
+msgid "Unexpected status response"
+msgstr "状态响应异常"
+
+msgid "You do not have permission to view controller status."
+msgstr "你没有查看控制器状态的权限。"
+
+msgid "Could not read controller status. Try refreshing."
+msgstr "无法读取控制器状态，请刷新重试。"
+
+msgid "Controller running"
+msgstr "控制器运行中"
+
+msgid "APs online"
+msgstr "个 AP 在线"
+
+msgid "clients"
+msgstr "个客户端"
+
+msgid "discovery requests"
+msgstr "个发现请求"
+
+msgid "Open controller settings"
+msgstr "打开控制器设置"
+
+msgid "Technical details"
+msgstr "技术详情"
+
+msgid "Pipit could not finish reloading settings. Check the system log before retrying."
+msgstr "Pipit 未能重新加载设置。请检查系统日志后重试。"
+
+msgid "Unable to load Pipit settings."
+msgstr "无法加载 Pipit 设置。"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Channel planner"
+msgstr "信道规划"
+
+msgid "Events"
+msgstr "事件"
+
+msgid "Controller"
+msgstr "控制器"
+
+msgid "Pipit AP Controller"
+msgstr "Pipit AP 控制器"
+
+msgid "Resume LuCI polling to recalculate."
+msgstr "请恢复 LuCI 自动刷新以重新计算。"
+
+msgid "Unavailable on"
+msgstr "不支持此分配的设备"
+
+msgid "No common free slot"
+msgstr "没有共同空闲槽位"
+
+msgid "Already assigned"
+msgstr "已分配"
+
+msgid "No configured radios"
+msgstr "没有已配置的射频"
+
+msgid "AP Controller"
+msgstr "AP 控制器"
+
+msgid "Zoom in"
+msgstr "放大"
+
+msgid "Zoom out"
+msgstr "缩小"
+
+msgid "No wireless networks assigned."
+msgstr "尚未分配无线网络。"
+
+msgid "Network assignments"
+msgstr "无线网络分配"
+
+msgid "Not assigned"
+msgstr "未分配"
+
+msgid "Wireless topology"
+msgstr "无线拓扑"
+
+msgid "Lines show management relationships. Expand an AP to see networks and clients."
+msgstr "展开 AP 可查看网络和客户端。连线仅表示管理关系，物理上联未知。"
+
+msgid "Green means at least one connected client. CH shows the configured channel. 0 = idle · — = unassigned · Offline = count unknown."
+msgstr "绿色表示至少有一个客户端已连接。信道为设定值。0 = 空闲 · — = 未分配 · 离线 = 数量未知。"
+
+msgid "No live data"
+msgstr "暂无实时数据"
+
+msgid "CH"
+msgstr "信道"
+
+msgid "A profile groups wireless networks. Every AP uses the default profile. Assign additional profiles under Access points."
+msgstr "配置组可将多个无线网络分配给 AP。所有 AP 均使用 default 组。其他组可在“接入点”中分配。"
+
+msgid "Override preview"
+msgstr "覆盖规则预览"
+
+msgid "Manage access points, wireless networks and connected clients."
+msgstr "管理接入点、无线网络和已连接的终端。"
+
+msgid "Controller status"
+msgstr "控制器状态"
+
+msgid "Network device"
+msgstr "网络设备"
+
+msgid "OpenWrt could not identify the device for this network."
+msgstr "OpenWrt 无法确定此网络对应的设备。"

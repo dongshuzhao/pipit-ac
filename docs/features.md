@@ -77,7 +77,7 @@ See [controller specifications](specifications.md) for driver limits and [firmwa
 | Standalone Linux controller | Implemented | C++17, JSON configuration, validation, local CLI and Unix socket. Static musl builds for x86-64 and ARM64. |
 | OpenWrt and ImmortalWrt packages | Implemented | Standard and bundled APK variants. The bundled controller embeds libstdc++ and liblzma. See [build options](build.md#openwrt-runtime-variants). |
 | UCI, procd, ubus, rpcd and upgrade backup integration | Implemented | [Router validation](compatibility.md#host-and-interface-validation) remains pending for installation, service lifecycle and permissions. |
-| LuCI management and monitoring | Implemented | Mock tests cover rendering and actions. Includes separate monitoring permissions, host resources, interface traffic and a logical AP → WLAN → client tree. |
+| LuCI management and monitoring | Implemented | Mock tests cover rendering and actions. Includes separate monitoring permissions, a logical controller → AP → client map, an AP-by-network assignment matrix and per-AP sums of recent client rates. Coverage counts reports under 120 seconds old. These rates exclude wired traffic and clients without fresh reports. |
 | State and history | Partial | Controller identity, adoptions, assignments and aliases persist. Client observations and the last 40 events stay in memory. LuCI can export events. |
 | Build and distribution | Implemented | CI builds source, Linux binaries and APKs. [Publishing](releases.md) is a separate tag workflow. |
 

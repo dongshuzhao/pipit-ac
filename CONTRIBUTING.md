@@ -4,6 +4,12 @@ Keep protocol changes, relevant tests and documentation together. Make runtime c
 
 Branch from `main` and open a pull request back to `main`. See [CI and releases](docs/releases.md) for required checks and versioning.
 
+## LuCI interface
+
+Use native LuCI styles and components whenever possible. Follow the patterns in LuCI’s own views for forms, tabs, tables, row actions, dialogs, polling and Save & Apply. Let the active theme control appearance. Use LuCI’s polling indicator for pause and resume across tabs.
+
+Keep custom markup and CSS scoped to Pipit features that need them, such as the topology map. Check narrow screens, light and dark themes, empty lists and the stopped controller state. Add regression coverage in `tests/view.js` and update both Chinese translation catalogs when changing user-facing text.
+
 ## Reporting device behavior
 
 Use the [hardware test stages](docs/compatibility.md#recording-a-hardware-result) to report progress for each model and firmware build.
