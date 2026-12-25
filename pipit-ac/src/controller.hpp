@@ -5,6 +5,7 @@
 #include "session.hpp"
 struct AP {
   J info, discoveryReport;
+  set<string> managedSlots;
   unsigned invalidReports = 0;
   vector<string> profiles = {"default"};
   bool adopted = false;
@@ -55,6 +56,13 @@ struct Controller {
       require(mac(rawmac(id)) == id);
       auto &a = aps[id];
       a.info = d.at("info");
+      auto known = d.value("managed_slots", set<string>{});
+      for (int radio = 1; radio <= 2; ++radio)
+        for (int wlan = 1; wlan <= 7; ++wlan) {
+          auto key = slot(radio, wlan);
+          if (known.count(key))
+            a.managedSlots.insert(key);
+        }
       a.driver = val(d, "driver", "probe");
       a.adopted = true;
       a.country = val(d, "country");
@@ -76,7 +84,7 @@ struct Controller {
       if (a.adopted)
         data["devices"][id] = {
             {"info", a.info},   {"driver", a.driver}, {"country", a.country},
-            {"led", a.desired}, {"name", a.name},     {"profiles", a.profiles}};
+            {"led", a.desired}, {"name", a.name},     {"profiles", a.profiles}, {"managed_slots", a.managedSlots}};
     saveFile(state, data.dump(-1, ' ', false, J::error_handler_t::replace));
   }
   void event(string id, string title) {
@@ -85,6 +93,64 @@ struct Controller {
     if (events.size() > 40)
       events.pop_front();
   }
+  const J &capabilities(const AP &a) const {
+    if (a.online() && !a.session->joinReport.is_null())
+      return a.session->joinReport;
+    return a.discoveryReport;
+  }
+
+  J capabilityWarnings(const AP &a, const Nets &nets, bool legacy) const {
+    J warnings = J::array();
+    const auto &report = capabilities(a);
+    if (report.is_null())
+      return warnings;
+    const auto &radios = report.at("radios");
+    for (int radio = 1; radio <= (legacy ? 1 : 2); ++radio) {
+      string band = radio == 1 ? "2.4" : "5";
+      const J *match = nullptr;
+      int matches = 0;
+      for (const auto &candidate : radios)
+        if (candidate.at("band_ghz") == band) {
+          match = &candidate;
+          ++matches;
+        }
+      // A report can contain several radios for a band. Slot numbering has
+      // not been verified for those models.
+      if (matches != 1)
+        continue;
+      J common = {{"band_ghz", band}, {"source", report.at("source")}};
+      unsigned count = 0;
+      for (const auto &[key, net] : nets) {
+        if (key[5] != '0' + radio)
+          continue;
+        ++count;
+        auto warning = common;
+        warning["slot"] = key;
+        unsigned limit = net.at("max_sta");
+        if (!limit)
+          limit = legacy ? 16 : 100;
+        if (limit > match->at("max_stations").get<unsigned>()) {
+          warning["code"] = "station_limit";
+          warning["requested"] = limit;
+          warning["reported"] = match->at("max_stations");
+          warnings.push_back(warning);
+        }
+        if (net.at("security") == 4 && match->contains("wpa3") &&
+            !match->at("wpa3").get<bool>()) {
+          warnings.push_back({{"code", "wpa3_unavailable"}, {"slot", key},
+                              {"band_ghz", band}, {"source", report.at("source")}});
+        }
+      }
+      if (count > match->at("max_ssids").get<unsigned>()) {
+        common["code"] = "ssid_limit";
+        common["requested"] = count;
+        common["reported"] = match->at("max_ssids");
+        warnings.push_back(move(common));
+      }
+    }
+    return warnings;
+  }
+
   J status() {
     J devices = J::array(), sessions = J::array();
     vector<string> names;
@@ -93,10 +159,9 @@ struct Controller {
     for (auto &[id, a] : aps) {
       J d = a.info;
       d["invalid_capabilities"] = a.invalidReports;
-      if (a.session && !a.session->joinReport.is_null())
-        d["capabilities"] = a.session->joinReport;
-      else if (!a.discoveryReport.is_null())
-        d["capabilities"] = a.discoveryReport;
+      const auto &report = capabilities(a);
+      if (!report.is_null())
+        d["capabilities"] = report;
       d.update({{"status", a.adopted ? "adopted" : "pending"},
                 {"driver", a.driver},
                 {"session", a.epoch},
@@ -185,6 +250,35 @@ struct Controller {
              {{"discovery_requests", requests},
               {"discovery_responses", responses}}}};
   }
+  Nets recoverySlots(const AP &a, Nets old, const Nets &desired,
+                     bool legacy) const {
+    for (const auto &key : a.managedSlots)
+      if (!desired.count(key) &&
+          (!legacy || (key[5] == '1' && key[11] <= '4')))
+        old.try_emplace(key, nullptr);
+    return old;
+  }
+
+  void startProvision(const string &id, Queue q) {
+    auto &a = aps.at(id);
+    require(a.session->q.empty(), "AP busy");
+    auto known = a.managedSlots;
+    for (const auto &frame : q)
+      if (u(frame, 11) == 1)
+        known.insert(slot(u(frame, 20), u(frame, 21)));
+    if (known != a.managedSlots) {
+      a.managedSlots.swap(known);
+      try {
+        save();
+      } catch (...) {
+        a.managedSlots.swap(known);
+        throw;
+      }
+    }
+    invalidate(id);
+    a.session->start(move(q));
+  }
+
   void reload(Config next) {
     require(cfg.device == next.device, "Restart to change device");
     map<string, Queue> work;
@@ -203,8 +297,9 @@ struct Controller {
         if (!next.discoveryOnly && a.driver != "probe" && a.online() &&
             a.session->started && (before != after || radioChange)) {
           require(a.session->q.empty(), "AP busy, retry reload");
-          work[id] = provision(next, before, after, id, a.country,
-                               a.driver == "legacy", false);
+          bool legacy = a.driver == "legacy";
+          work[id] = provision(next, recoverySlots(a, before, after, legacy),
+                               after, id, a.country, legacy, false);
         }
       }
     cfg = move(next);
@@ -217,8 +312,7 @@ struct Controller {
         invalidate(id);
       }
     for (auto &[id, q] : work) {
-      aps[id].session->start(move(q));
-      invalidate(id);
+      startProvision(id, move(q));
     }
   }
   string ledMsg(string v) {
@@ -229,12 +323,12 @@ struct Controller {
     require(a.driver != "probe" && a.online() && a.session->started,
             "Managed session required");
     validateDriver(a.driver, val(a.info, "model"), nets);
-    Queue q =
-        provision(cfg, old, nets, id, a.country, a.driver == "legacy", full);
+    bool legacy = a.driver == "legacy";
+    Queue q = provision(cfg, recoverySlots(a, old, nets, legacy), nets,
+                        id, a.country, legacy, full);
     if (full && !a.desired.empty())
       q.push_back(ledMsg(a.desired));
-    a.session->start(move(q));
-    invalidate(id);
+    startProvision(id, move(q));
   }
   J associations() {
     J active = J::array();
@@ -273,10 +367,15 @@ struct Controller {
       validateDriver(driver, val(a.info, "model"), nets);
       J plan = J::array();
       if (driver != "probe") {
-        for (auto &frame : provision(cfg, {}, nets, id, a.country,
-                                     driver == "legacy", true)) {
+        bool legacy = driver == "legacy";
+        for (auto &frame : provision(cfg, recoverySlots(a, {}, nets, legacy),
+                                     nets, id, a.country, legacy, true)) {
           if (u(frame, 11) == 1) {
             string key = slot(u(frame, 20), u(frame, 21));
+            if (num(frame, 16) == 1027) {
+              plan.push_back({{"command", "delete_wlan"}, {"slot", key}});
+              continue;
+            }
             auto &net = nets.at(key);
             plan.push_back({{"command", "wlan"},
                             {"slot", key},
@@ -294,6 +393,8 @@ struct Controller {
       }
       return {{"driver", driver},
               {"commands", plan},
+              {"warnings", driver == "probe" ? J::array()
+                                              : capabilityWarnings(a, nets, driver == "legacy")},
               {"discovery_only", cfg.discoveryOnly}};
     }
     if (op == "associations")
@@ -342,6 +443,7 @@ struct Controller {
         a.adopted = false;
         a.driver = "probe";
         a.profiles = {"default"};
+        a.managedSlots.clear();
         a.country = a.desired = a.name = "";
         for (auto it = clients.begin(); it != clients.end();)
           if (it->second.owner == id)
@@ -477,7 +579,14 @@ struct Controller {
     int t = u(m, 11), x = u(m, 12);
     if (t == 8 || t == 2) {
       auto prior = s.result;
-      s.ack(m);
+      if (auto removed = s.ack(m); !removed.empty() && a.managedSlots.erase(removed)) {
+        try {
+          save();
+        } catch (...) {
+          a.managedSlots.insert(removed);
+          throw;
+        }
+      }
       if (prior == "pending" && s.result == "failed")
         event(id, "AP rejected " + s.operation + " (" + to_string(s.lastCode) +
                       ")");

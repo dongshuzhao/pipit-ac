@@ -36,7 +36,7 @@ const rpc = {declare(spec) {
 		if (spec.object === "network.device") return {eth0:{up:true,statistics:{rx_bytes:42,tx_bytes:53}}};
 		if (spec.method === 'status') return data;
 		call = args;
-        if(args[0]==='preview')return {commands:[]};
+        if(args[0]==='preview')return {commands:[],warnings:[{code:'wpa3_unavailable',band_ghz:'2.4',source:'discovery'}]};
 		return {ok: true};
 	};
 }};
@@ -78,6 +78,8 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	tree.button('Manage').click();
 	await modal.button('Preview').click();
 	assert.deepEqual(call,['preview','AP1','probe']);
+	assert(JSON.stringify(modal).includes('Unverified discovery'));
+	assert(JSON.stringify(modal).includes('The radio reports no WPA3 support'));
 	tree.button('Manage').click();
 	data.devices[0].status = 'adopted';
 	await modal.button('Adopt AP').click();

@@ -289,12 +289,12 @@ struct Session {
     retries = 0;
     transmit();
   }
-  void ack(const string &m) {
+  string ack(const string &m) {
     if (q.empty() || q.front()[12] != m[12])
-      return;
+      return {};
     bool wlan = u(q.front(), 11) == 1;
     if (u(m, 11) != (wlan ? 2 : 8) || num(m, 9) != (wlan ? 0x33dd : 0))
-      return;
+      return {};
     int code = -1;
     for (auto &[k, v] : fields(m, 16))
       if (k == 33) {
@@ -302,7 +302,19 @@ struct Session {
         if (code)
           break;
       }
+    string removed;
+    if (!code && wlan && num(q.front(), 16) == 1027) {
+      unsigned radio = u(q.front(), 20), index = u(q.front(), 21);
+      // A replacement deletes and then sets the same slot within one queue.
+      bool replacement = any_of(q.begin(), q.end(), [&](const string &frame) {
+        return u(frame, 11) == 1 && num(frame, 16) == 1024 &&
+               u(frame, 20) == radio && u(frame, 21) == index;
+      });
+      if (!replacement)
+        removed = slot(radio, index);
+    }
     finishStep(code);
+    return removed;
   }
   void tick() {
     if (assembly.id >= 0 && nowSec() >= assembly.until)

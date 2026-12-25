@@ -96,7 +96,7 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 - `pipit-ctl associations` returns [mapped joins](architecture.md). Status and downloaded events contain device identifiers.
 - `pipit-ctl ACTION IDENTITY [VALUE]` supports preview, adopt, driver, assign, reapply, rename, client_name, led, default_led and country. Assignment takes comma-separated additional profiles.
 - Forget, reboot and factory_reset require the AP identity again as the value. Reset may erase settings. Forgetting an AP cannot restore the previous configuration. Scheduled reboots use UTC and skip busy, offline and probe devices.
-- On failure inspect the error and slot results before reapplying. Reapply cannot undo a partial change. Older APs may fail to negotiate DTLS with the host's OpenSSL policy.
+- On failure inspect the error and slot results before reapplying. Reapply sends the desired settings again and retries removal of WLAN slots remembered from older configurations. Review the preview before managing an AP whose slots were changed outside Pipit. Reapply cannot restore the previous running configuration. Older APs may fail to negotiate DTLS with the host's OpenSSL policy.
 
 ## Moving from the earlier preview
 

@@ -19,9 +19,10 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | Join, configuration handshake and keepalive | Implemented | Probe, Legacy and Modern use DTLS over IPv4 UDP 5246. Probe joins without provisioning. |
 | Session and command handling | Implemented | Idle expiry, bounded fragment reassembly, duplicate event replies, retries and per-slot results. See [failure handling](protocol.md#failure-boundaries). |
 | Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. |
+| WLAN removal recovery | Implemented | Remembers slots from provisioning queues across restarts. A full apply retries remembered slots absent from the desired configuration. Physical AP behavior remains unverified. |
 | Configuration readback, drift correction and rollback | Missing | Acknowledgements alone cannot establish the running configuration or undo a partial update. |
 | AP search, filters, aliases and profiles | Implemented | Names are local. The default profile always applies. |
-| Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Driver choice and limits remain manual. |
+| Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Preview warns about SSID limits, client limits and explicitly unsupported WPA3. Driver choice and limits remain manual. |
 | LED state and default | Encoded | Read LED reports, send on/off commands and set a preference for the next join. |
 | Reboot and factory reset | Encoded | A sent command does not confirm a restart or reset. Weekly reboot uses UTC and skips busy, offline and Probe APs. |
 | Firmware management | Partial | Local version inventory only. [Manual updates](openwrt.md#manual-ap-firmware-updates) use an external tool. |

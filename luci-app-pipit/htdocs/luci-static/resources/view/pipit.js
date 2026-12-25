@@ -65,6 +65,18 @@ function table(headers, rows) {
 	]);
 }
 
+function previewWarning(w) {
+	const source = w.source === 'join' ? _('DTLS join') : _('Unverified discovery');
+	const context = [source, w.band_ghz + ' GHz', w.slot].filter(Boolean).join(' · ');
+	const label = {
+		ssid_limit: _('SSID count exceeds the reported limit'),
+		station_limit: _('Client limit exceeds the reported radio limit'),
+		wpa3_unavailable: _('The radio reports no WPA3 support')
+	}[w.code];
+	return E('li', {}, [text([context, label, w.reported == null ? null :
+		w.requested + ' / ' + w.reported].filter(Boolean).join(' · '))]);
+}
+
 function manage(ap, data, refresh) {
 	const pending = ap.status === 'pending';
 	const id = ap.identity;
@@ -105,6 +117,8 @@ function manage(ap, data, refresh) {
 					const result = await actionCall('preview', id, driver.value || 'probe');
 					if (result.error) throw Error(result.error);
 					ui.showModal(_('Commands at next join'), [
+						...(result.warnings?.length ? [E('ul', {class:'alert-message warning'},
+							result.warnings.map(previewWarning))] : []),
 						result.commands.length ? table([_('Command'), _('Slot'), 'SSID', _('Element'), _('Value')],
 							result.commands.map(c => [c.command,c.slot,c.ssid,c.element,c.value || c.country])) :
 							E('p', {}, [_('No provisioning commands.')]),

@@ -14,7 +14,7 @@ The experimental decoder follows the XAP3000GI V2 serializer and R5010 discovery
 
 Each radio needs four 16-bit limits (SSID count, station count, maximum and minimum TX power). Power values are raw. Optional flags can be absent, false or true. Unknown attributes are skipped by length. A bad length, unsupported band, duplicate decoded field, missing limit or more than eight radios discards the report. The device's `invalid_capabilities` counter helps diagnose rejected data.
 
-Read `devices[].capabilities` in status or expand **Reported capabilities** in the LuCI AP list. A current DTLS join report takes precedence over unverified discovery data. Reports stay in memory. They never select drivers, change configuration or authorize higher limits. A missing report says nothing about support. Compare each report with the applicable firmware revision during isolated testing.
+Read `devices[].capabilities` in status or expand **Reported capabilities** in the LuCI AP list. A current DTLS join report takes precedence over unverified discovery data. Reports stay in memory. Preview can flag conflicts with a single reported radio per band. Warnings never select drivers, change configuration or authorize higher limits. A missing report says nothing about support. Compare each report with the applicable firmware revision during isolated testing.
 
 ## Wire behavior
 
@@ -42,6 +42,6 @@ Type 82 uses a four-byte count followed by 38-byte records. The final two counte
 
 One incomplete control message per AP can be reassembled out of order, up to 16 KiB for five seconds. An eight-entry reply cache handles exact event retransmissions for ten seconds. A delayed visit to the same slot can remain ambiguous.
 
-Provisioning checks the response kind, sequence and result. Missing or negative results stop the queue. Four retries at four-second intervals precede timeout. Reboot and reset are recorded as sent. Actual restart needs independent confirmation.
+Provisioning checks the response kind, sequence and result. Missing or negative results stop the queue. Four retries at four-second intervals precede timeout. Pipit records the WLAN slots in a provisioning queue before sending it. A later apply deletes remembered slots missing from the desired configuration. An acknowledged deletion removes its slot from the record unless the same queue replaces that slot. Older state files start with an empty record. The record can include writes that never reached the AP. A failed deletion remains eligible for retry and stops the queue. Reboot and reset are recorded as sent. Actual restart needs independent confirmation.
 
 The reduced startup sequence omits unrelated portal, IPTV, remote-management and credential writes. A country override still uses template radio parameters. Verify regulatory settings, device acceptance, client connectivity and security negotiation in a lab. Driver analysis suggests some AP paths can defer a join for a controller response. No guarantee is made about when an AP begins forwarding traffic.

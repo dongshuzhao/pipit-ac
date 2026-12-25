@@ -33,12 +33,12 @@ async function call(method,value='',identity=id){
  c.on('data',b=>text+=b);
  c.write(JSON.stringify({method,identity,value})+'\n');await once(c,'end');return JSON.parse(text);
 }
-function report(radios=1,version=0){
+function report(radios=1,version=0,limited=false){
  const header=Buffer.alloc(16);
  header[0]=version;header[2]=3;header.writeUInt32BE(0x81234567,4);
  header[15]=3+radios;
  const radio=band=>{
-  const body=Buffer.from([band,9,0,0,1,2,0,7,2,2,1,0,3,2,0,22,4,2,0,3,
+  const body=Buffer.from([band,9,0,0,1,2,0,limited?1:7,2,2,limited?0:1,limited?8:0,3,2,0,22,4,2,0,3,
    10,1,1,18,1,band,16,1,2,17,1,2,201,1,7]);
   return Buffer.concat([Buffer.from([7,body.length]),body]);
  };
@@ -177,7 +177,12 @@ async function exercise(){
  assert.deepEqual(ap.networks.map(n=>n.ssid),['Lab','Guest']);
  assert.equal(ap.networks[0].isolate,'1');
  assert.equal(ap.driver,driver);
+ discover(report(1,0,true));await delay(250);
  const preview=await call('preview');
+ assert.equal(preview.warnings.find(w=>w.code==='ssid_limit').reported,1);
+ assert.equal(preview.warnings.filter(w=>w.code==='station_limit').length,2);
+ assert.equal(preview.warnings.some(w=>w.code==='wpa3_unavailable'),driver==='modern');
+ assert(preview.warnings.every(w=>w.source==='discovery'));
  assert.equal(preview.commands.filter(x=>x.command==='wlan').length,2);
  if(driver==='modern'){
   assert((await call('preview','legacy')).error);
@@ -243,7 +248,7 @@ async function exercise(){
  }
  assert.equal((await take())[11],10);
  let networks=0;const wlanKeyLength=wlan.key.length;
- async function ackConfig(){
+ async function ackConfig(expectMixed=true){
   for(let i=0;i<80;i++){
    const frame=await take();
    const wlan=frame[11]===1;
@@ -277,7 +282,7 @@ async function exercise(){
     assert(raw.includes('"isolate":"1"'));
     assert(raw.includes('"channel":"11"'));
     assert(raw.includes('"twt":"on"'));
-    assert(raw.includes('"encryption":"4"'));
+    if(expectMixed)assert(raw.includes('"encryption":"4"'));
     assert(!raw.includes('firewall'));
    }
    if(vendor===57)return;
@@ -443,6 +448,41 @@ async function exercise(){
  server.kill('SIGHUP');await delay(1200);
  assert.equal((await call('status')).events.filter(e=>e.title==='Scheduled reboot requested').length,1);
  assert.equal((await call('associations')).associations.length,0);
+ assert((await call('assign','')).ok);
+ const removal=await take();
+ assert.equal(removal.readUInt16BE(16),1027);
+ assert.equal(removal[21],2);
+ const removalAck=Buffer.from('00104300000000000033dd0200000b000021000400000003','hex');
+ removalAck[12]=removal[12];tls.stdin.write(removalAck);
+ await delay(150);
+ assert.equal((await device()).apply_status,'failed');
+ assert((await call('preview',driver)).commands.some(c=>c.command==='delete_wlan'));
+ assert((await call('reapply')).ok);
+ let retryRemoval=await take();
+ // A full Modern reapply can restore the selected country before WLANs.
+ for(let i=0;i<2 && retryRemoval[11]===7;i++){
+  assert.equal(driver,'modern');
+  assert.equal(retryRemoval.readUInt16BE(16),31);
+  const radioAck=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
+  radioAck[12]=retryRemoval[12];
+  tls.stdin.write(radioAck);
+  retryRemoval=await take();
+ }
+ assert.equal(retryRemoval.readUInt16BE(16),1027);
+ assert.equal(retryRemoval[21],2);
+ removalAck[12]=retryRemoval[12];removalAck[removalAck.length-1]=0;
+ tls.stdin.write(removalAck);
+ await ackConfig(false);await delay(150);
+ assert(!(await call('preview',driver)).commands.some(c=>c.command==='delete_wlan'));
+ assert((await call('assign','guest')).ok);
+ assert.equal((await take()).readUInt16BE(16),1024);
+ // Restart while the new slot assignment is still awaiting an acknowledgement.
+ await stop();
+ config(rows.filter(row=>row.profile!=='guest'));
+ await start();
+ const cleanup=await call('preview',driver);
+ assert(cleanup.commands.some(c=>c.command==='delete_wlan' && c.slot==='radio1_wlan2'));
+ assert(!JSON.stringify(cleanup).includes(wlan.key));
  assert((await call('forget',id)).ok);
  await stop();
  console.log(driver,'Validation, CLI, discovery, adoption, profiles, persistence, reload, DTLS 1.2, echo, configuration and association passed');
