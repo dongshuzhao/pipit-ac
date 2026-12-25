@@ -1,0 +1,56 @@
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/pipit/pipit-wordmark-white.svg">
+    <img src="design/pipit/pipit-wordmark.svg" alt="Pipit" width="228" height="84">
+  </picture>
+</h1>
+
+Pipit is a small, self-hosted Wi-Fi access point controller for Linux and OpenWrt. Run it on a router or a separate Linux host. Manage a set of APs from the command line, or install the optional LuCI app.
+
+**Status — experimental, simulation tested.** The first driver targets selected TP-Link managed APs. No physical device has completed the [test matrix](docs/compatibility.md). Start on an isolated network and keep a working controller available for rollback.
+
+## What it does
+
+- Discover APs, inspect reported firmware and preview per-device configuration.
+- Assign reusable WLAN profiles by AP and band. Configure SSIDs, client limits, VLAN IDs and PSK settings. Modern mode also encodes experimental WPA2/WPA3 mixed mode.
+- Inspect station associations, signal, link rates, traffic reports and IPv4/IPv6 addresses.
+- Track command acknowledgements, timeouts and per-slot failures.
+
+Pipit leaves DHCP, routing and firewall policy to the host. Mesh pairing, active roaming optimization, firmware installation and IPTV switching are outside the current implementation.
+
+## Start with a simulation
+
+On Linux, install a C++17 compiler, Make, OpenSSL 3 with DTLS, liblzma development headers, Node.js, the OpenSSL CLI and xz. The test runner needs access to UDP loopback port 5246.
+
+```sh
+make -j1
+make test
+```
+
+The suite creates temporary state and uses a simulated AP on loopback. No hardware is required. For an isolated hardware test, follow the [OpenWrt guide](docs/openwrt.md). The packaged service starts disabled and defaults to passive discovery when enabled.
+
+## Packages
+
+| Component | Role |
+| --- | --- |
+| [pipit-ac](pipit-ac/) | Controller, CLI and OpenWrt service integration. Also builds as a standalone Linux executable. |
+| [luci-app-pipit](luci-app-pipit/) | Optional web interface under Network → Pipit AP Controller. |
+
+## Documentation
+
+- [Compatibility matrix and test progress](docs/compatibility.md)
+- [AP specifications from firmware](docs/compatibility.md#ap-specifications-from-firmware)
+- [Controller specifications](docs/specifications.md)
+- [Build and test](docs/build.md)
+- [CI, branches and releases](docs/releases.md)
+- [OpenWrt setup, configuration and CLI](docs/openwrt.md)
+- [Architecture and repository layout](docs/architecture.md)
+- [Protocol notes and compatibility](docs/protocol.md)
+- [Official logo and SVG variants](design/pipit/README.md)
+- [Roadmap](PLAN.md) and [contributing safely](CONTRIBUTING.md)
+
+## License and credits
+
+Pipit uses [GPL-3.0-only](LICENSE). The controller builds on the protocol research and templates in [janlay/tpac](https://github.com/janlay/tpac/tree/bd8bc55070f711c19e475862bbf3e75a522577d4). See [third-party notices](NOTICE.md) for provenance and bundled components.
+
+Pipit is an independent project. Vendor and model names identify compatibility targets. No vendor affiliation or endorsement is implied.

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="304" height="112" viewBox="0 0 304 112" role="img" aria-label="Pipit">
+<g fill="#000">
+  <path fill-rule="evenodd" d="M6 103V41C6 19 21 7 41 7C62 7 78 21 78 43C78 63 62 78 41 78H34L6 103Z
+    M27 73V43C27 31 33 24 43 24C51 24 57 29 59 36L71 42L58 47C55 56 48 60 39 60Z"/>
+  <circle cx="47" cy="38" r="4"/>
+  <path fill="none" stroke="#000" stroke-width="6.5" stroke-linecap="round" d="M86 30Q95 42 86 54M96 21Q112 42 96 63"/>
+</g>
+<g transform="translate(127 14) scale(1.45)"><g fill="#000"><path fill-rule="evenodd" d="M0 4H16C34 4 34 31 16 31H8V44H0ZM8 11V24H15C24 24 24 11 15 11Z M34 15H42V44H34Z M49 15H56.5V19C64 9 80 15 80 29.5C80 44 65 50 57 41V55H49ZM56.5 29.5A7.8 8.5 0 1 0 72.1 29.5A7.8 8.5 0 1 0 56.5 29.5 M85 15H93V44H85Z M102 7H110V15H118V22H110V33Q110 39 118 37V44Q102 47 102 34V22H97V15H102Z"/><circle cx="38" cy="6" r="4.6"/><circle cx="89" cy="6" r="4.6"/></g></g>
+</svg>

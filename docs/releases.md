@@ -1,0 +1,36 @@
+# CI, branches and releases
+
+## Branches
+
+Use GitHub Flow with one long-lived branch, `main`. Create short-lived branches such as `feat/radio-profiles`, `fix/rejoin` or `docs/ap-matrix`. Open a pull request against `main`, review the changes, squash merge after all checks pass and delete the topic branch. Fixes follow the same path. Maintain a release branch only if an older series needs ongoing backports.
+
+After publication, configure GitHub rulesets to require pull requests and the source, Linux and OpenWrt jobs on `main`. Restrict creation of `v*` tags to maintainers and prevent tag updates and deletion. These settings live on GitHub and require repository administration.
+
+## Automated builds
+
+The [workflow](../.github/workflows/ci.yml) runs on pull requests targeting `main`, pushes to `main`, version tag pushes and manual dispatch. By default all runs build and test locally on the runners without uploading artifacts. Only a matching version tag push with the repository variable `PIPIT_RELEASES_ENABLED` set to `true` enables artifact uploads and publication. Only the final publication job has write access.
+
+| Job | Checks and artifacts |
+| --- | --- |
+| Source | Require matching controller and LuCI versions. Compare the index and normalized source archive, check notices and private paths, and scan with Gitleaks. |
+| Linux | Build stripped musl static executables on native x86-64 and ARM64 runners. Run the LuCI mock and Probe, Legacy and Modern simulations on each. |
+| OpenWrt | Build controller and LuCI APKs with the checksum-pinned [OpenWrt 25.12.2 SDK](https://downloads.openwrt.org/releases/25.12.2/targets/qualcommax/ipq60xx/). Check ARM64 and library linkage. |
+| Release | Collect the source archive, two Linux archives and two APKs. Generate SHA256SUMS and GitHub release notes. |
+
+The OpenWrt artifacts target `qualcommax/ipq60xx`. For these builds the SDK compiles OpenSSL with DTLS and links libssl into the controller, retaining dynamic system libcrypto and liblzma. Regular SDK builds keep system libssl by default. Rebuild bundled code when OpenSSL receives fixes. The CI packages have no trusted feed signature. Check target ABI and package dependencies before installing on any router, especially ImmortalWrt snapshots. See the [build guide](build.md) for other targets and [compatibility matrix](compatibility.md) for hardware validation.
+
+## Versioning and publication
+
+The first planned public release is `v0.1.0`. The controller and LuCI ship together as `vMAJOR.MINOR.PATCH`. During 0.x, use a minor bump for features or breaking changes and a patch bump for fixes. GitHub marks every 0.x release as a prerelease. Starting at 1.0.0 follow semantic versioning for the public configuration and control interfaces. Package revisions (`PKG_RELEASE`) track packaging changes within a version. Reset them to 1 on a new upstream version.
+
+1. Prepare a release pull request. Update `PKG_VERSION` in both package Makefiles, review changes to defaults, dependencies and migration steps, and refresh the versioned documentation.
+2. After merging, verify the green commit on `main` and inspect the locally built packages. Review all tracked files and history for sensitive material. The manifest checks paths only. GitHub also distributes the tagged tree directly.
+3. Confirm a public commit identity and GitHub noreply address, audit the staged source and inspect a private test build. Enable the release variable in repository settings only after reviewing the candidate. From that clean commit, run the following commands **only when ready to publish**.
+
+```sh
+version=$(tools/check-source.sh) &&
+git tag -a "v$version" -m "Pipit $version" &&
+git push origin "refs/tags/v$version"
+```
+
+With the opt-in enabled, a matching tag push rebuilds everything and publishes automatically after all jobs pass. A mismatched or malformed version fails validation. Use `sha256sum -c SHA256SUMS` in a directory containing all five downloaded assets. For a transient failure rerun failed jobs. If a code change is needed, release a new version and preserve the old tag.

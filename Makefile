@@ -1,0 +1,27 @@
+CXX ?= c++
+CXXFLAGS ?= -Os -Wall -Wextra
+LDLIBS := -lssl -lcrypto -llzma
+SRC := pipit-ac/src
+BIN ?= build/pipit-ac
+
+$(BIN): $(SRC)/main.cpp Makefile $(wildcard $(SRC)/*.hpp)
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) -I$(SRC)/vendor -std=c++17 $(CXXFLAGS) -ffunction-sections -fdata-sections $< -o $@ $(LDFLAGS) -Wl,--gc-sections $(LDLIBS)
+
+.PHONY: static test
+PKG_CONFIG ?= pkg-config
+STATIC_LIBS = $(shell $(PKG_CONFIG) --static --libs openssl liblzma 2>/dev/null || echo "$(LDLIBS)")
+static:
+	@$(CXX) -dumpmachine | grep -q musl || { echo "Use a musl C++ toolchain for static builds (see docs/build.md)" >&2; exit 1; }
+	mkdir -p $(dir $(BIN))
+	$(MAKE) LDFLAGS="$(LDFLAGS) -static -s -Wl,-Map,$(BIN)-static.map" BIN=$(BIN)-static LDLIBS="$(STATIC_LIBS)"
+
+test: $(BIN)
+	node tests/view.js
+	@set -e; for mode in probe legacy modern; do \
+	  PIPIT_TEST_DRIVER=$$mode node tests/native.js $(RUNNER) $(BIN); \
+	done
+
+.PHONY: source
+source:
+	tools/source.sh

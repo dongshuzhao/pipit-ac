@@ -1,0 +1,661 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "events.hpp"
+#include "session.hpp"
+struct AP {
+  J info;
+  vector<string> profiles = {"default"};
+  bool adopted = false;
+  string driver = "probe";
+  uint64_t epoch = 0;
+  string country, led, desired, name;
+  long last = nowSec();
+  unique_ptr<Session> session;
+  bool online() const { return session && session->ready(); }
+};
+struct Client {
+  string owner, ip, ip6, service;
+  uint64_t generation = 0;
+  int codec = 0;
+  bool reassociated = false, mapped = false;
+  int64_t joinedMs = 0;
+  J rssi, metrics;
+  long metricsAt = 0;
+  long heard = 0, left = 0;
+  time_t since = 0;
+  bool weak = false;
+};
+struct Controller {
+  Config cfg;
+  string state, ip;
+  map<string, AP> aps;
+  map<string, Client> clients;
+  map<string, string> aliases;
+  long lastReboot = -1;
+  deque<J> events;
+  uint64_t generation = 0;
+  int requests = 0, responses = 0;
+  string instance;
+  Controller(Config config, string path, string address)
+      : cfg(move(config)), state(path), ip(address) {
+    unsigned char nonce[8];
+    require(RAND_bytes(nonce, sizeof nonce) == 1, "No session identifier");
+    for (auto b : nonce)
+      instance += hex2(b);
+    if (!fs::exists(state))
+      return;
+    J data = J::parse(ifstream(state));
+    aliases = data.value("aliases", map<string, string>{});
+    lastReboot = data.value("last_reboot", -1L);
+
+    for (auto &[id, d] : data.at("devices").items()) {
+      require(mac(rawmac(id)) == id);
+      auto &a = aps[id];
+      a.info = d.at("info");
+      a.driver = val(d, "driver", "probe");
+      a.adopted = true;
+      a.country = val(d, "country");
+      a.desired = val(d, "led");
+      a.name = val(d, "name");
+      a.profiles = d.at("profiles").get<vector<string>>();
+      a.profiles.erase(remove_if(a.profiles.begin(), a.profiles.end(),
+                                 [&](auto &p) { return !cfg.groups.count(p); }),
+                       a.profiles.end());
+      validateDriver(a.driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+    }
+  }
+  void save() {
+    J data = {{"devices", J::object()},
+              {"version", 2},
+              {"aliases", aliases},
+              {"last_reboot", lastReboot}};
+    for (auto &[id, a] : aps)
+      if (a.adopted)
+        data["devices"][id] = {
+            {"info", a.info},   {"driver", a.driver}, {"country", a.country},
+            {"led", a.desired}, {"name", a.name},     {"profiles", a.profiles}};
+    saveFile(state, data.dump(-1, ' ', false, J::error_handler_t::replace));
+  }
+  void event(string id, string title) {
+    events.push_back(
+        {{"time", time(nullptr)}, {"identity", id}, {"title", title}});
+    if (events.size() > 40)
+      events.pop_front();
+  }
+  J status() {
+    J devices = J::array(), sessions = J::array();
+    vector<string> names;
+    for (auto &[k, _] : cfg.groups)
+      names.push_back(k);
+    for (auto &[id, a] : aps) {
+      J d = a.info;
+      d.update({{"status", a.adopted ? "adopted" : "pending"},
+                {"driver", a.driver},
+                {"session", a.epoch},
+                {"profiles", a.profiles},
+                {"connected", a.online()},
+                {"led", a.led},
+                {"name", a.name},
+                {"default_led", a.desired},
+                {"radios", J::array()},
+                {"networks", J::array()},
+                {"country", a.country},
+                {"stations", J::array()},
+                {"apply_slots", J::object()}});
+      if (a.session) {
+        d["apply_status"] = a.session->result;
+        d["phase"] = a.session->phase;
+        d["operation"] = a.session->operation;
+        d["remaining"] = a.session->q.size();
+        d["retries"] = a.session->retries;
+        d["result_code"] = a.session->lastCode;
+        d["duplicates"] = a.session->duplicates;
+        d["rejected"] = a.session->rejected;
+        d["configured"] = a.session->configured;
+        d["vendor_elements"] = J::object();
+        for (auto &[type, count] : a.session->elements)
+          d["vendor_elements"][to_string(type)] = count;
+        d["apply_slots"] = a.session->slots;
+        sessions.push_back(
+            {{"identity", id}, {"idle_seconds", nowSec() - a.session->last}});
+      }
+      auto nets = cfg.merge(a.profiles, id);
+      int bands =
+          a.driver == "legacy" || singleBand(val(a.info, "model")) ? 1 : 2;
+      for (int r = 1; r <= bands; r++) {
+        auto opts = cfg.settings(id, r);
+        d["radios"].push_back(
+            {{"radio", r},
+             {"channel", opts.at("channel")},
+             {"limit",
+              a.driver == "legacy" ? J("16") : opts.at("radio_max_sta")}});
+      }
+      for (auto &[key, net] : nets)
+        d["networks"].push_back({{"slot", key},
+                                 {"ssid", net.at("ssid")},
+                                 {"vlan", net.at("vlan")},
+                                 {"security", net.at("security")},
+                                 {"max_sta", net.at("max_sta")},
+                                 {"isolate", net.at("isolate")}});
+      for (auto &[mac, c] : clients)
+        if (c.owner == id && c.heard)
+          d["stations"].push_back(
+              {{"mac", mac},
+               {"ip", c.ip},
+               {"ipv6", c.ip6},
+               {"metrics", c.metrics},
+               {"metrics_age",
+                c.metricsAt ? J(nowSec() - c.metricsAt) : J(nullptr)},
+               {"evidence", c.left         ? "left"
+                            : c.generation ? "join"
+                                           : "sample"},
+               {"element", c.codec},
+               {"reassociated", c.reassociated},
+               {"generation", c.generation},
+               {"mapped", c.mapped && !c.left},
+               {"age", nowSec() - c.heard},
+               {"name", aliases.count(mac) ? aliases.at(mac) : ""},
+               {"since", c.since},
+               {"weak", c.weak},
+               {"vlan", nets.count(c.service) ? nets.at(c.service).at("vlan")
+                                              : J(nullptr)},
+               {"slot", c.service},
+               {"ssid",
+                nets.count(c.service) ? val(nets.at(c.service), "ssid") : ""},
+               {"rssi", c.rssi}});
+      devices.push_back(d);
+    }
+    return {{"devices", devices},
+            {"discovery_only", cfg.discoveryOnly},
+            {"instance", instance},
+            {"sessions", sessions},
+            {"profiles", names},
+            {"events", events},
+            {"countries", countries},
+            {"counters",
+             {{"discovery_requests", requests},
+              {"discovery_responses", responses}}}};
+  }
+  void reload(Config next) {
+    require(cfg.device == next.device, "Restart to change device");
+    map<string, Queue> work;
+    map<string, vector<string>> names;
+    for (auto &[id, a] : aps)
+      if (a.adopted) {
+        auto &list = names[id];
+        for (auto &p : a.profiles)
+          if (next.groups.count(p))
+            list.push_back(p);
+        auto before = cfg.merge(a.profiles, id), after = next.merge(list, id);
+        validateDriver(a.driver, val(a.info, "model"), after);
+        bool radioChange = a.driver == "modern" &&
+                           (cfg.settings(id, 1) != next.settings(id, 1) ||
+                            cfg.settings(id, 2) != next.settings(id, 2));
+        if (!next.discoveryOnly && a.driver != "probe" && a.online() &&
+            a.session->started && (before != after || radioChange)) {
+          require(a.session->q.empty(), "AP busy, retry reload");
+          work[id] = provision(next, before, after, id, a.country,
+                               a.driver == "legacy", false);
+        }
+      }
+    cfg = move(next);
+    for (auto &[id, n] : names)
+      aps[id].profiles = n;
+    save();
+    if (cfg.discoveryOnly)
+      for (auto &[id, a] : aps) {
+        a.session.reset();
+        invalidate(id);
+      }
+    for (auto &[id, q] : work) {
+      aps[id].session->start(move(q));
+      invalidate(id);
+    }
+  }
+  string ledMsg(string v) {
+    return msg(7, 230, tlv(37, string(6, 0) + tlv(57, word(v == "on"))));
+  }
+  void apply(const string &id, const Nets &old, const Nets &nets, bool full) {
+    auto &a = aps.at(id);
+    require(a.driver != "probe" && a.online() && a.session->started,
+            "Managed session required");
+    validateDriver(a.driver, val(a.info, "model"), nets);
+    Queue q =
+        provision(cfg, old, nets, id, a.country, a.driver == "legacy", full);
+    if (full && !a.desired.empty())
+      q.push_back(ledMsg(a.desired));
+    a.session->start(move(q));
+    invalidate(id);
+  }
+  J associations() {
+    J active = J::array();
+    for (auto &[id, a] : aps) {
+      if (!a.online() || !a.session->configured || a.driver == "probe")
+        continue;
+      auto nets = cfg.merge(a.profiles, id);
+      for (auto &[addr, c] : clients) {
+        if (c.owner != id || !c.heard || c.left || !c.generation || !c.mapped ||
+            !nets.count(c.service))
+          continue;
+        const auto &n = nets.at(c.service);
+        active.push_back({{"source", "capwap"},
+                          {"ap", id},
+                          {"session", a.epoch},
+                          {"generation", c.generation},
+                          {"joined_ms", c.joinedMs},
+                          {"mac", addr},
+                          {"slot", c.service},
+                          {"ssid", n.at("ssid")},
+                          {"vlan", n.at("vlan")},
+                          {"age", nowSec() - c.heard}});
+      }
+    }
+    return {{"instance", instance}, {"associations", active}};
+  }
+  J call(const J &r) {
+    string op = val(r, "method"), id = val(r, "identity"), v = val(r, "value");
+    if (op == "status")
+      return status();
+    if (op == "preview") {
+      require(aps.count(id), "Unknown AP");
+      auto &a = aps.at(id);
+      string driver = v.empty() ? a.driver : v;
+      auto nets = cfg.merge(a.profiles, id);
+      validateDriver(driver, val(a.info, "model"), nets);
+      J plan = J::array();
+      if (driver != "probe") {
+        for (auto &frame : provision(cfg, {}, nets, id, a.country,
+                                     driver == "legacy", true)) {
+          if (u(frame, 11) == 1) {
+            string key = slot(u(frame, 20), u(frame, 21));
+            auto &net = nets.at(key);
+            plan.push_back({{"command", "wlan"},
+                            {"slot", key},
+                            {"ssid", net.at("ssid")},
+                            {"security", net.at("security")},
+                            {"vlan", net.at("vlan")},
+                            {"element", driver == "legacy" ? 9 : 99}});
+          } else if (num(frame, 16) == 37)
+            plan.push_back({{"command", "wireless"}, {"element", 118}});
+          else
+            plan.push_back({{"command", "radio"}, {"country", a.country}});
+        }
+        if (!a.desired.empty())
+          plan.push_back({{"command", "led"}, {"value", a.desired}});
+      }
+      return {{"driver", driver},
+              {"commands", plan},
+              {"discovery_only", cfg.discoveryOnly}};
+    }
+    if (op == "associations")
+      return associations();
+    require(!cfg.discoveryOnly || op == "forget", "Discovery only");
+    if (op == "rename" || op == "client_name") {
+      require(count_if(v.begin(), v.end(),
+                       [](unsigned char c) { return (c & 192) != 128; }) <=
+                      50 &&
+                  none_of(v.begin(), v.end(),
+                          [](unsigned char c) { return c < 32; }),
+              "Maximum 50 characters");
+      if (op == "client_name") {
+        require(clients.count(id) || aliases.count(id), "Unknown client");
+        if (v.empty())
+          aliases.erase(id);
+        else
+          aliases[id] = v;
+        save();
+        return {{"ok", true}};
+      }
+    }
+    require(aps.count(id), "Unknown AP");
+    auto &a = aps.at(id);
+    if (op == "adopt" || op == "driver") {
+      require(a.adopted == (op == "driver"), "Check adoption state");
+      string driver = v.empty() ? "probe" : v;
+      validateDriver(driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+      require(driver == "probe" || !a.session || a.session->q.empty(),
+              "AP busy");
+      a.driver = driver;
+      a.session.reset();
+      invalidate(id);
+      a.adopted = true;
+    } else {
+      require(a.adopted, "AP not adopted");
+      if (a.driver == "probe")
+        require(op == "forget" || op == "firmware" || op == "rename",
+                "Probe mode blocks AP commands");
+      if (op == "firmware")
+        return {{"model", a.info["model"]},
+                {"hardware", a.info["hardware"]},
+                {"firmware", a.info["firmware"]}};
+      if (op == "rename")
+        a.name = v;
+      else if (op == "default_led" && (v.empty() || v == "on" || v == "off"))
+        a.desired = v;
+      else if (op == "forget" && v == id) {
+        a.session.reset();
+        a.adopted = false;
+        a.driver = "probe";
+        a.profiles = {"default"};
+        a.country = a.desired = a.name = "";
+        for (auto it = clients.begin(); it != clients.end();)
+          if (it->second.owner == id)
+            it = clients.erase(it);
+          else
+            ++it;
+      } else if (op == "assign") {
+        vector<string> names = {"default"};
+        istringstream in(v);
+        string n;
+        while (getline(in, n, ','))
+          if (!n.empty() && find(names.begin(), names.end(), n) == names.end())
+            names.push_back(n);
+        auto nets = cfg.merge(names, id);
+        validateDriver(a.driver, val(a.info, "model"), nets);
+        auto before = cfg.merge(a.profiles, id);
+        if (before != nets && a.online() && a.session->started)
+          apply(id, before, nets, false);
+        a.profiles = names;
+      } else if (op == "reapply") {
+        apply(id, {}, cfg.merge(a.profiles, id), true);
+      } else if (op == "country") {
+        require(find(countries.begin(), countries.end(), v) != countries.end(),
+                "Unsupported country");
+        require(a.driver == "modern" && (!a.session || a.session->q.empty()),
+                "Requires idle modern AP");
+        a.country = v;
+        if (a.online() && a.session->started)
+          apply(id, {}, cfg.merge(a.profiles, id), true);
+      } else if (op == "led" && (v == "on" || v == "off")) {
+        require(a.online(), "AP offline");
+        a.session->start({ledMsg(v)}, "led");
+      } else if ((op == "reboot" || op == "factory_reset") && v == id) {
+        require(a.online() && a.session->q.empty(), "AP offline or busy");
+        if (op == "reboot")
+          a.session->start({msg(17, 0)}, "reboot");
+        else
+          a.session->start(
+              {msg(17, 0, tlv(37, hexbin("0000000000000023000400000003")))},
+              "reset");
+        invalidate(id);
+      } else
+        throw runtime_error("Unknown action or missing confirmation");
+    }
+    save();
+    event(id, op);
+    return {{"ok", true}};
+  }
+  // A binding belongs to one live AP session and configured endpoint.
+  // Disconnects and changes invalidate it immediately, independently of
+  // the display grace period.
+  void invalidate(const string &id) {
+    for (auto &[addr, c] : clients)
+      if (c.owner == id && c.heard) {
+        c.heard = 0;
+        c.left = nowSec();
+        c.generation = 0;
+      }
+  }
+  void station(const string &id, const StationEvent &e) {
+    const auto &addr = e.addr;
+    auto it = clients.find(addr);
+    if (e.kind == Evidence::Address) {
+      if (it != clients.end() && it->second.owner == id && it->second.heard &&
+          !it->second.left) {
+        auto &c = it->second;
+        (e.address.find(':') == string::npos ? c.ip : c.ip6) = e.address;
+      }
+      return;
+    }
+    const auto service = slot(e.radio, e.network);
+    if (e.kind == Evidence::Leave) {
+      if (it != clients.end() && it->second.owner == id &&
+          it->second.service == service && !it->second.left) {
+        it->second.left = nowSec();
+        it->second.generation = 0;
+      }
+      return;
+    }
+    if (clients.size() >= 4096 && it == clients.end())
+      return;
+    auto &c = clients[addr];
+    bool moved = c.owner != id || c.service != service;
+    bool joining = e.kind == Evidence::Join;
+    if (!joining && ((c.heard && moved) ||
+                     (c.left && (c.heard || nowSec() - c.left < 120))))
+      return;
+    if (!c.heard || moved || c.left) {
+      event(addr,
+            (c.heard ? "Roamed to " : "Connected to ") + id + " " + service);
+      c = Client{};
+      c.since = time(nullptr);
+      c.owner = id;
+      c.service = service;
+      c.codec = e.codec;
+    }
+    if (joining) {
+      c.generation = ++generation;
+      c.joinedMs = chrono::duration_cast<chrono::milliseconds>(
+                       chrono::steady_clock::now().time_since_epoch())
+                       .count();
+      auto &ap = aps.at(id);
+      c.mapped = ap.session->configured && ap.driver != "probe" &&
+                 cfg.merge(ap.profiles, id).count(service);
+      c.codec = e.codec;
+      c.reassociated = e.reassociated;
+    }
+    if (!e.metrics.is_null()) {
+      c.metrics = e.metrics;
+      c.metricsAt = nowSec();
+    }
+    if (!e.rssi.is_null()) {
+      bool weak = cfg.monitor && e.radio >= 1 && e.radio <= 2 &&
+                  e.rssi <= cfg.warn[e.radio - 1];
+      if (weak && !c.weak)
+        event(addr, "Weak signal on " + id);
+      c.weak = weak;
+      c.rssi = e.rssi;
+    }
+    c.heard = nowSec();
+    c.left = 0;
+  }
+  void control(const string &id, const string &packet) {
+    auto &a = aps.at(id);
+    auto &s = *a.session;
+    auto m = s.assemble(packet);
+    if (m.empty())
+      return;
+    if (m.size() < 16 || (u(m, 1) >> 3) != 2 || num(m, 13) + 13 != m.size()) {
+      ++s.rejected;
+      return;
+    }
+    int t = u(m, 11), x = u(m, 12);
+    if (t == 8 || t == 2) {
+      auto prior = s.result;
+      s.ack(m);
+      if (prior == "pending" && s.result == "failed")
+        event(id, "AP rejected " + s.operation + " (" + to_string(s.lastCode) +
+                      ")");
+      return;
+    }
+    if (t == 18) {
+      s.q.clear();
+      s.last = 0;
+      invalidate(id);
+      return;
+    }
+    if (t == 3 || t == 5 || t == 11) {
+      s.phase = t == 3 ? "join" : t == 5 ? "configure" : "change_state";
+      s.sendControl(t == 11 ? msg(12, x)
+                            : handshakeReply(t, x, ip, a.driver != "modern"));
+      return;
+    }
+    if (t != 9 && t != 13)
+      return;
+    if (t == 9 && s.repeat(m))
+      return;
+    EventBatch batch(m);
+    s.rejected += batch.rejected;
+    for (int p : batch.elements)
+      if (s.elements.size() < 128 || s.elements.count(p))
+        ++s.elements[p];
+    if (!batch.led.empty())
+      a.led = batch.led;
+    if (t == 13) {
+      for (auto &e : batch.events)
+        station(id, e);
+      s.sendControl(msg(14, x));
+      return;
+    }
+    if (a.driver == "probe")
+      batch.results.clear();
+    string out = batch.reply(x, a.driver == "modern");
+    for (auto &e : batch.events)
+      station(id, e);
+    s.sendControl(out);
+    s.remember(m, out);
+    if (!s.started) {
+      s.phase = "run";
+      s.started = true;
+      event(id, "Joined (" + a.driver + ")");
+      if (a.driver == "probe") {
+        s.result = "observing";
+        return;
+      }
+      apply(id, {}, cfg.merge(a.profiles, id), true);
+    }
+  }
+  void packet(int fd, SSL_CTX *ctx, string m, sockaddr_in remote) {
+    string addr = inet_ntoa(remote.sin_addr);
+    if (m.size() >= 21 && m[0] == 0 && m[11] == 1) {
+      auto d = parseAP(m);
+      string id = d["identity"];
+      requests++;
+      if (!aps.count(id) && aps.size() >= 512)
+        return;
+      auto &a = aps[id];
+      if (a.online() && val(a.info, "source_ip") != addr)
+        return;
+      if (a.adopted && !cfg.discoveryOnly)
+        validateDriver(a.driver, val(d, "model"), cfg.merge(a.profiles, id));
+      a.info = d;
+      a.info["source_ip"] = addr;
+      a.last = nowSec();
+      if (!a.adopted || cfg.discoveryOnly)
+        return;
+      string resp = discovery(u(m, 12), ip);
+      sendto(fd, resp.data(), resp.size(), 0, (sockaddr *)&remote,
+             sizeof remote);
+      responses++;
+      return;
+    }
+    if (cfg.discoveryOnly || m.size() < 17 ||
+        m.substr(0, 4) != word(0x01000000))
+      return;
+    // Never choose an arbitrary adopted identity when two share an IP.
+    if (count_if(aps.begin(), aps.end(), [&](const auto &entry) {
+          return entry.second.adopted &&
+                 val(entry.second.info, "source_ip") == addr;
+        }) != 1)
+      return;
+    for (auto &[id, a] : aps)
+      if (a.adopted && val(a.info, "source_ip") == addr) {
+        bool hello =
+            m.size() > 17 && m[4] == 22 && m[17] == 1 && num(m, 7) == 0;
+        if (hello &&
+            (!a.session || a.session->remote.sin_port != remote.sin_port ||
+             a.online())) {
+          validateDriver(a.driver, val(a.info, "model"),
+                         cfg.merge(a.profiles, id));
+          invalidate(id);
+          a.epoch = ++generation;
+          a.session = make_unique<Session>(ctx, fd, remote);
+        }
+        if (!a.session || a.session->remote.sin_port != remote.sin_port)
+          return;
+        try {
+          for (auto &data : a.session->receive(m.substr(4)))
+            try {
+              control(id, data);
+            } catch (const runtime_error &e) {
+              if (string(e.what()) != "Malformed packet")
+                throw;
+              ++a.session->rejected;
+            }
+        } catch (...) {
+          a.session.reset();
+          invalidate(id);
+          throw;
+        }
+        return;
+      }
+  }
+  void scheduled(time_t t) {
+    if (cfg.discoveryOnly || cfg.rebootDay < 0 || t < 1704067200)
+      return;
+    tm utc{};
+    gmtime_r(&t, &utc);
+    long day = t / 86400;
+    int elapsed = t % 86400 - cfg.rebootSecond;
+    if (utc.tm_wday != cfg.rebootDay || lastReboot >= day || elapsed < 0 ||
+        elapsed > 2)
+      return;
+    lastReboot = day;
+    save();
+    for (auto &[id, a] : aps)
+      if (a.adopted && a.driver != "probe") {
+        if (!a.online() || !a.session->started || !a.session->q.empty()) {
+          event(id, "Scheduled reboot skipped (offline or busy)");
+          continue;
+        }
+        try {
+          a.session->start({msg(17, 0)}, "reboot");
+          invalidate(id);
+          event(id, "Scheduled reboot requested");
+        } catch (...) {
+          event(id, "Scheduled reboot failed");
+        }
+      }
+  }
+  void tick() {
+    scheduled(time(nullptr));
+    long now = nowSec();
+    for (auto it = aps.begin(); it != aps.end();) {
+      auto &a = it->second;
+      if (!a.adopted && now - a.last > 300) {
+        it = aps.erase(it);
+        continue;
+      }
+      if (a.session) {
+        try {
+          auto previous = a.session->result;
+          a.session->tick();
+          if (previous != "timed_out" && a.session->result == "timed_out")
+            event(it->first, "Timeout during " + a.session->operation);
+          if (now - a.session->last > 120)
+            a.session.reset();
+        } catch (...) {
+          a.session.reset();
+        }
+        if (!a.session) {
+          invalidate(it->first);
+          event(it->first, "Session closed");
+        }
+      }
+      ++it;
+    }
+    for (auto it = clients.begin(); it != clients.end();) {
+      auto &c = it->second;
+      if (c.heard && !c.left && now - c.heard >= 120)
+        c.left = c.heard + 120;
+      if (c.heard && c.left && now - c.left >= cfg.grace) {
+        event(it->first, "Disconnected");
+        c.heard = 0;
+      }
+      if (!c.heard && now - c.left > cfg.retention * 86400L)
+        it = clients.erase(it);
+      else
+        ++it;
+    }
+  }
+};

@@ -1,0 +1,12 @@
+{
+  "luci-app-pipit": {
+    "description": "Monitor Pipit devices, clients and events. Write access controls APs.",
+    "read": { "ubus": { "pipit": ["status", "associations"], "system": ["info"], "network.device": ["status"] } },
+    "write": { "ubus": { "pipit": ["action"] } }
+  },
+  "pipit-settings": {
+    "description": "Privileged Pipit configuration including Wi-Fi keys",
+    "read": { "uci": ["pipit"] },
+    "write": { "uci": ["pipit"] }
+  }
+}

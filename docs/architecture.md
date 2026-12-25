@@ -1,0 +1,30 @@
+# Architecture and repository policy
+
+Use one repository named **pipit-ac** and release the controller and web app together. Two separately installable packages let a headless router omit LuCI. A shared tree lets a change to an RPC field, its client and the test fixtures land in one review.
+
+| Location | Responsibility |
+| --- | --- |
+| [pipit-ac/src/protocol.hpp](../pipit-ac/src/protocol.hpp) | Validate configuration, merge profiles and encode AP settings |
+| [pipit-ac/src/session.hpp](../pipit-ac/src/session.hpp) | DTLS, control fragments, response cache and command queue |
+| [pipit-ac/src/events.hpp](../pipit-ac/src/events.hpp) | Decode vendor messages into station observations |
+| [pipit-ac/src/controller.hpp](../pipit-ac/src/controller.hpp) | Device state, station ownership, configuration and actions |
+| [pipit-ac/src/main.cpp](../pipit-ac/src/main.cpp) | Linux sockets, CLI, JSON configuration and OpenWrt adapters |
+| [pipit-ac/files](../pipit-ac/files/) | UCI defaults, procd lifecycle and upgrade preservation |
+| [luci-app-pipit](../luci-app-pipit/) | LuCI views, menu registration and access rules |
+| [tests](../tests/) | Simulated AP and LuCI fixtures |
+
+## Configuration boundary
+
+UCI is a configuration source. With `--uci`, the Linux entry point reads sections using ubus. With `--config FILE`, it reads a JSON array of equivalent sections directly. Both feed the same validator. The daemon, pipit-ctl and rpcd plugin share one executable on OpenWrt. The CLI and rpcd entry points talk to the daemon through a local Unix socket. Standalone JSON mode needs no running OpenWrt services.
+
+Keep protocol logic independent of LuCI and UCI. A future platform port can replace Linux device binding, the event loop, process execution and service adapters while retaining the message codecs. The current executable targets Linux.
+
+## Station ownership
+
+A join identifies an AP session, radio, slot and client MAC. The controller resolves the actual slot after profile merging. A move replaces the previous binding. A departure for another endpoint cannot retire it. Statistics and IP reports supply observations without independently establishing a binding.
+
+The associations method exposes the controller instance, session, generation, join time and resolved WLAN. Compare the instance before comparing generations. Joins observed before a confirmed configuration, samples, closed sessions and departed clients are excluded. Display history may still show clients during departure grace. The snapshot is not proof of client authorization or a synchronization barrier for DHCP.
+
+## When to split
+
+Keep the packages together while the API changes rapidly. If a second platform develops an independent release cycle, version the API and add cross-version contract tests before splitting repositories. Additional integrations should consume a documented interface and avoid importing LuCI internals.

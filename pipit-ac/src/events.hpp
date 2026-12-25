@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "protocol.hpp"
+
+// Transport-independent input to the controller. An observation must never
+// replace an association to another endpoint.
+enum class Evidence { Join, Leave, Sample, Address };
+struct StationEvent {
+  Evidence kind;
+  string addr;
+  int radio, network;
+  J rssi = nullptr;
+  string address = "";
+  int codec = 0;
+  bool reassociated = false;
+  J metrics = nullptr;
+};
+
+struct EventBatch {
+  vector<StationEvent> events;
+  string results, led;
+  vector<int> elements;
+  int rejected = 0;
+  bool sync = false;
+
+  bool stationRequest(int type, const string &v) {
+    if (v.size() < 8)
+      return false;
+    StationEvent e{type == 3 ? Evidence::Leave : Evidence::Join,
+                   mac(v.substr(2, 6)), int(u(v, 0)), int(u(v, 1))};
+    e.codec = type;
+    if (type == 3) {
+      events.push_back(e);
+      return true;
+    }
+    string data, flag;
+    int response = type == 138 ? 139 : type == 1 ? 19 : 4;
+    if (type == 138) {
+      if (v.size() < 17 || wide(v, 13) != v.size() - 17 || u(v, 12) > 1)
+        return false;
+      e.rssi = int32_t(wide(v, 8));
+      e.reassociated = u(v, 12);
+      flag = v.substr(12, 1);
+      // Only single-link requests. Never acknowledge an unhandled MLO
+      // binding as if it were a complete single-link association.
+      if (v.size() > 17) {
+        if (v.size() < 21 || num(v, 17) != 0 || num(v, 19) != v.size() - 21)
+          return false;
+        data = tlv(1, v.substr(21));
+      }
+    } else {
+      bool plain = v.size() >= 12 && wide(v, 8) == v.size() - 12;
+      bool measured =
+          type == 2 && v.size() >= 16 && wide(v, 12) == v.size() - 16;
+      if (plain == measured)
+        return false;
+      if (measured)
+        e.rssi = int32_t(wide(v, 8));
+      data = v.substr(measured ? 16 : 12);
+    }
+    string value = v.substr(0, 8) + word(0) + flag + word(data.size()) + data;
+    results += tlv(37, word(0x12345678) + be(response) + tlv(response, value));
+    // Type 1 is a management-frame exchange. It is not an association.
+    if (type != 1)
+      events.push_back(move(e));
+    return true;
+  }
+
+  bool report(int type, const string &v) {
+    if (type == 1 || type == 2 || type == 3 || type == 138)
+      return stationRequest(type, v);
+    if (type == 31) {
+      if (v.size() < 6 || 6 + 6ULL * wide(v, 2) != v.size())
+        return false;
+      for (size_t i = 6; i < v.size(); i += 6)
+        events.push_back({Evidence::Sample, mac(v.substr(i, 6)), int(u(v, 0)),
+                          int(u(v, 1)), nullptr, "", 31});
+    } else if (type == 82) {
+      if (v.size() < 4 || wide(v, 0) > 256 ||
+          4 + 38ULL * wide(v, 0) != v.size())
+        return false;
+      for (size_t i = 4; i < v.size(); i += 38) {
+        events.push_back({Evidence::Sample, mac(v.substr(i, 6)),
+                          int(u(v, i + 6)), int(u(v, i + 7)), int8_t(v[i + 10]),
+                          "", 82});
+        events.back().metrics = {{"auth", u(v, i + 8)},
+                                 {"cipher", u(v, i + 9)},
+                                 {"bandwidth_code", u(v, i + 11)},
+                                 {"rate_mbps", num(v, i + 12)},
+                                 {"support", wide(v, i + 14)},
+                                 {"capabilities", num(v, i + 18)},
+                                 {"retry_pct", u(v, i + 20)},
+                                 {"loss_pct", u(v, i + 21)},
+                                 {"up_kbps", wide(v, i + 22)},
+                                 {"down_kbps", wide(v, i + 26)},
+                                 {"up_delta_kb", wide(v, i + 30)},
+                                 {"down_delta_kb", wide(v, i + 34)}};
+      }
+    } else if (type == 77) {
+      if (v.size() < 4 || wide(v, 0) > (v.size() - 4) / 11)
+        return false;
+      size_t i = 4;
+      vector<StationEvent> ips;
+      for (unsigned n = wide(v, 0); n; --n) {
+        if (i + 7 > v.size())
+          return false;
+        int family = u(v, i + 6);
+        size_t size = family == 1 ? 4 : family == 2 ? 16 : 0;
+        char buf[INET6_ADDRSTRLEN];
+        if (!size || i + 7 + size > v.size() ||
+            !inet_ntop(family == 1 ? AF_INET : AF_INET6, v.data() + i + 7, buf,
+                       sizeof buf))
+          return false;
+        ips.push_back(
+            {Evidence::Address, mac(v.substr(i, 6)), 0, 0, nullptr, buf, 77});
+        i += 7 + size;
+      }
+      if (i != v.size())
+        return false;
+      events.insert(events.end(), ips.begin(), ips.end());
+    }
+    return true;
+  }
+
+  explicit EventBatch(const string &m) {
+    for (auto &[k, b] : fields(m, 16)) {
+      if (k != 37 || b.size() < 10)
+        continue;
+      int p = num(b, 6);
+      if (wide(b, 4) == 65 && u(m, 11) == 9)
+        sync = true;
+      if (wide(b, 0) != 0x12345678)
+        continue;
+      if (num(b, 8) != b.size() - 10) {
+        ++rejected;
+        continue;
+      }
+      elements.push_back(p);
+      string v = b.substr(10);
+      if (p == 56 && v.size() == 4)
+        led = wide(v, 0) ? "on" : "off";
+      if ((u(m, 11) == 9 || p == 31 || p == 77 || p == 82) && !report(p, v))
+        ++rejected;
+    }
+  }
+  string reply(int seq, bool modern) const {
+    string extra =
+        sync && modern ? tlv(37, string(6, 0) + tlv(133, byte1(1))) : "";
+    return msg(10, seq, extra + tlv(33, word(0)) + results);
+  }
+};

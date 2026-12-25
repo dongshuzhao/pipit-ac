@@ -1,0 +1,105 @@
+# OpenWrt and ImmortalWrt
+
+Use a spare AP, an isolated interface with an IPv4 address and a separate management path. Back up AP settings first. Discovery identifies devices by reported MAC and IP. The controller does not independently verify AP ownership. Keep the control network trusted.
+
+## Start passively
+
+Build and install [the packages](build.md) for your target. The controller runs without LuCI. The optional app appears under **Network → Pipit AP Controller**. If rpcd was already running when you installed the package, restart it to load the plugin.
+
+The package ships with the service disabled and discovery_only enabled. For an isolated lab bridge named br-lab, the corresponding UCI section in `/etc/config/pipit` is
+
+```uci
+config controller 'main'
+    option enabled '1'
+    option interface 'br-lab'
+    option discovery_only '1'
+    option grace '15'
+    option retention '7'
+```
+
+Replace br-lab with an existing Linux device. Pipit does not create interfaces. Use wired access to validate and start the service.
+
+```sh
+pipit-ac --uci --check
+/etc/init.d/pipit start
+pipit-ctl status
+```
+
+Use `/etc/init.d/pipit enable` separately if the service should start at boot. The UCI flag and boot registration are independent. A pending device gets no discovery reply. In discovery-only mode even previously adopted APs receive no response.
+
+## Choose a mode
+
+| Mode | Behavior |
+| --- | --- |
+| Probe | Participates in discovery, DTLS, join and event acknowledgements. Suppresses provisioning, station approval and AP commands. |
+| Legacy | Sends type 9 settings for radio 1, slots 1–4. Maximum 16 clients per SSID. |
+| Modern | Sends type 99 and a compressed wireless section. Up to seven slots per band. |
+
+Probe is active and may affect controller selection. Disable discovery_only only after checking the segment and saved adoptions. Commit settings and reload. New adoptions default to Probe. Changing mode ends the current session and may require rediscovery.
+
+```sh
+uci set pipit.main.discovery_only='0'
+uci commit pipit
+/etc/init.d/pipit reload
+pipit-ctl adopt 02:00:00:00:00:01 probe
+pipit-ctl status
+```
+
+Example identifiers here are synthetic. Use your AP identity. Check the session phase, received element IDs and log messages before proceeding.
+
+## Configure a lab WLAN
+
+Add a section for each band to the same UCI file. Supply a unique test passphrase privately and keep file permissions at 0600. Never reuse the example value.
+
+```uci
+config wlan
+    option profile 'default'
+    option slot 'radio1_wlan1'
+    option ssid 'ExampleLab'
+    option key 'REPLACE-BEFORE-USE'
+    option auth 'wpa2'
+    option cipher 'aes'
+    option vlan '0'
+    option max_sta '12'
+    list aps '02:00:00:00:00:01'
+```
+
+A profile applies to assigned APs. An empty AP list permits every assigned AP. The default profile is always included. A collision moves the additional entry to a free slot on the same band. Disabled entries reserve slots. Use radio1 for 2.4 GHz and radio2 for 5 GHz. Enabled SSIDs accept 1–32 bytes and passphrases 8–63 bytes. VLAN 0 selects untagged traffic. A nonzero VLAN requires separate network setup. A zero max_sta selects a driver default of 16 or 100.
+
+Modern mode supports optional radio sections. Omit them during initial testing. A radio section with an AP MAC overrides a shared section for the same band. Radio defaults can differ from existing AP settings. Legacy skips radio overrides and country commands.
+
+```uci
+config radio
+    option radio '1'
+    option ap '02:00:00:00:00:01'
+    option radio_max_sta '16'
+    option dtim_period '2'
+```
+
+After editing, run `pipit-ac --uci --check` and `/etc/init.d/pipit reload`. Reload may immediately change managed APs. Restart after a management address change. Use Preview in LuCI or run
+
+```sh
+pipit-ctl preview 02:00:00:00:00:01 legacy
+```
+
+Preview displays the full join plan without keys. To apply legacy settings to the isolated AP, run `pipit-ctl driver 02:00:00:00:00:01 legacy`. Verify the result for each slot and test the actual SSID with a client. Keep a rollback path. A successful acknowledgement alone does not prove the settings took effect.
+
+## Operations
+
+- `pipit-ctl status` and `ubus call pipit status` include APs, sessions, stations, counters and recent events.
+- `pipit-ctl associations` returns [mapped joins](architecture.md). Status and downloaded events contain device identifiers.
+- `pipit-ctl ACTION IDENTITY [VALUE]` supports preview, adopt, driver, assign, reapply, rename, client_name, led, default_led, country and firmware. Assignment takes comma-separated additional profiles. Firmware lookup sends the model search term to the vendor via curl. It installs nothing.
+- Forget, reboot and factory_reset require the AP identity again as the value. Reset may erase settings. Forgetting an AP cannot restore the previous configuration. Scheduled reboots use UTC and skip busy, offline and probe devices.
+- On failure inspect the error and slot results before reapplying. Reapply cannot undo a partial change. Older APs may fail to negotiate DTLS with the host's OpenSSL policy.
+
+## Moving from the earlier preview
+
+Pipit uses a new service, configuration namespace and state directory. Stop and disable any earlier controller before starting Pipit. Do not run two controllers on the same interface. Preserve older configuration and state privately for rollback. Recreate settings under `/etc/config/pipit`, review profiles and adopt in Probe. No automatic credential, key or adoption migration occurs. Back up `/etc/pipit` and the UCI file together.
+
+## Privacy and permissions
+
+For monitoring, grant only read access to the rpcd group `luci-app-pipit`. It includes station addresses, SSIDs, aliases, events and router telemetry. It grants no UCI access. Administrators need read and write access to both `luci-app-pipit` and `pipit-settings`. Even read access to `pipit-settings` exposes wireless keys. Check other grants including wildcard and generic UCI access before delegating monitoring.
+
+The packaged service restricts the configuration file to mode 0600 and its state directory to 0700. System upgrade backups can contain Wi-Fi keys, the controller private key, AP identities and client aliases. Store backups encrypted with restricted access. Keep diagnostic databases, status snapshots and event exports out of public reports.
+
+The firmware search is optional. LuCI requests confirmation before sending the AP model search term to resource.tp-link.com.cn over HTTPS. The vendor also sees the request's public IP address. Running the firmware action directly from the CLI or RPC initiates the request immediately.

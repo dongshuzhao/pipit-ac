@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "protocol.hpp"
+#include <chrono>
+#include <filesystem>
+#include <openssl/pem.h>
+#include <unistd.h>
+namespace fs = std::filesystem;
+long nowSec() {
+  return chrono::duration_cast<chrono::seconds>(
+             chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+void saveFile(string path, string data) {
+  string tmp = path + ".new";
+  ofstream f(tmp, ios::binary);
+  f << data;
+  f.close();
+  require(f.good() && rename(tmp.c_str(), path.c_str()) == 0,
+          "Cannot persist " + path);
+}
+using Context = unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
+Context serverContext(string dir) {
+  string key = dir + "/pipit-ac.key", cert = dir + "/pipit-ac.crt";
+  Context ctx(SSL_CTX_new(DTLS_server_method()), SSL_CTX_free);
+  require(bool(ctx), "DTLS unavailable");
+  if (!fs::exists(key) && !fs::exists(cert)) {
+    unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> p(EVP_RSA_gen(2048),
+                                                     EVP_PKEY_free);
+    unique_ptr<X509, decltype(&X509_free)> x(X509_new(), X509_free);
+    require(p && x, "Certificate allocation failed");
+    X509_set_version(x.get(), 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(x.get()), time(nullptr));
+    X509_gmtime_adj(X509_getm_notBefore(x.get()), -300);
+    X509_gmtime_adj(X509_getm_notAfter(x.get()), 315360000L);
+    X509_set_pubkey(x.get(), p.get());
+    auto name = X509_get_subject_name(x.get());
+    for (auto &[k, v] : vector<pair<string, string>>{
+             {"O", "Default Company Ltd"}, {"L", "Default City"}, {"C", "XX"}})
+      X509_NAME_add_entry_by_txt(name, k.c_str(), MBSTRING_ASC,
+                                 (unsigned char *)v.data(), -1, -1, 0);
+    X509_set_issuer_name(x.get(), name);
+    require(X509_sign(x.get(), p.get(), EVP_sha256()) > 0,
+            "Certificate signing failed");
+    unique_ptr<BIO, decltype(&BIO_free)> b(BIO_new(BIO_s_mem()), BIO_free);
+    require(b && PEM_write_bio_PrivateKey(b.get(), p.get(), nullptr, nullptr, 0,
+                                          nullptr, nullptr),
+            "Key generation failed");
+    char *data = nullptr;
+    auto len = BIO_get_mem_data(b.get(), &data);
+    saveFile(key, string(data, len));
+    (void)BIO_reset(b.get());
+    require(PEM_write_bio_X509(b.get(), x.get()),
+            "Certificate encoding failed");
+    len = BIO_get_mem_data(b.get(), &data);
+    saveFile(cert, string(data, len));
+  }
+  require(
+      SSL_CTX_use_certificate_file(ctx.get(), cert.c_str(), SSL_FILETYPE_PEM) &&
+          SSL_CTX_use_PrivateKey_file(ctx.get(), key.c_str(),
+                                      SSL_FILETYPE_PEM) &&
+          SSL_CTX_check_private_key(ctx.get()),
+      "Invalid certificate or key");
+  SSL_CTX_set_cookie_generate_cb(ctx.get(),
+                                 [](SSL *s, unsigned char *out, unsigned *len) {
+                                   memcpy(out, SSL_get_app_data(s), 16);
+                                   *len = 16;
+                                   return 1;
+                                 });
+  SSL_CTX_set_cookie_verify_cb(
+      ctx.get(), [](SSL *s, const unsigned char *in, unsigned len) -> int {
+        return len == 16 && CRYPTO_memcmp(in, SSL_get_app_data(s), 16) == 0;
+      });
+  return ctx;
+}
+struct Session {
+  unique_ptr<SSL, decltype(&SSL_free)> ssl;
+  unsigned char cookie[16];
+  sockaddr_in remote;
+  int fd;
+  long last = nowSec(), sent = 0;
+  int retries = 0, fragment = 0;
+  bool started = false;
+  Queue q;
+  string result = "waiting";
+  J slots = J::object();
+  Session(SSL_CTX *c, int fd, sockaddr_in addr)
+      : ssl(SSL_new(c), SSL_free), remote(addr), fd(fd) {
+    require(ssl && RAND_bytes(cookie, 16) == 1, "DTLS setup failed");
+    SSL_set_app_data(ssl.get(), cookie);
+    SSL_set_options(ssl.get(), SSL_OP_COOKIE_EXCHANGE | SSL_OP_NO_QUERY_MTU);
+    SSL_set_mtu(ssl.get(), 1440);
+    SSL_set_bio(ssl.get(), BIO_new(BIO_s_mem()), BIO_new(BIO_s_mem()));
+    SSL_set_accept_state(ssl.get());
+  }
+  bool ready() const { return SSL_is_init_finished(ssl.get()); }
+  void flush() {
+    auto bio = SSL_get_wbio(ssl.get());
+    char *ptr;
+    long size = BIO_get_mem_data(bio, &ptr);
+    if (size <= 0)
+      return;
+    string data(ptr, size);
+    (void)BIO_reset(bio);
+    for (size_t p = 0; p < data.size();) {
+      size_t n = 13 + num(data, p + 11);
+      require(p + n <= data.size());
+      string packet = word(0x01000000) + data.substr(p, n);
+      sendto(fd, packet.data(), packet.size(), 0, (sockaddr *)&remote,
+             sizeof remote);
+      p += n;
+    }
+  }
+  vector<string> receive(string packet) {
+    auto s = ssl.get();
+    require(BIO_write(SSL_get_rbio(s), packet.data(), packet.size()) ==
+            (int)packet.size());
+    vector<string> messages;
+    for (;;) {
+      char buffer[16384];
+      ERR_clear_error();
+      int n = SSL_read(s, buffer, sizeof buffer);
+      int err = SSL_get_error(s, n);
+      flush();
+      if (n > 0) {
+        last = nowSec();
+        messages.emplace_back(buffer, n);
+        continue;
+      }
+      if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
+        break;
+      throw runtime_error("DTLS connection closed or handshake rejected");
+    }
+    return messages;
+  }
+  void sendControl(string m) {
+    auto writeOne = [&](string data) {
+      require(SSL_write(ssl.get(), data.data(), data.size()) ==
+                  (int)data.size(),
+              "DTLS send failed");
+      flush();
+    };
+    if (m.size() <= 1288)
+      return writeOne(m);
+    fragment++;
+    for (size_t p = 8; p < m.size(); p += 1280) {
+      auto h = m.substr(0, 3) + byte1(p + 1280 >= m.size() ? 192 : 128) +
+               be(fragment) + be(p - 8);
+      writeOne(h + m.substr(p, 1280));
+    }
+  }
+  // One bounded, out-of-order control message per AP. Offsets in the
+  // CAPWAP fragment field are already shifted by three bits on the wire.
+  struct Assembly {
+    int id = -1;
+    long until = 0;
+    string header, bytes, present;
+    size_t total = 0, count = 0;
+  } assembly;
+  string assemble(const string &packet) {
+    if (packet.size() < 8)
+      return {};
+    if (!(u(packet, 3) & 128))
+      return packet;
+    auto &a = assembly;
+    int id = num(packet, 4);
+    bool final = u(packet, 3) & 64;
+    size_t offset = num(packet, 6), n = packet.size() - 8;
+    if (offset % 8 || !n || (!final && n % 8) || offset + n > 16384 ||
+        (u(packet, 1) >> 3) != 2) {
+      a = {};
+      return {};
+    }
+    if (id != a.id || nowSec() >= a.until) {
+      a = {};
+      a.id = id;
+      a.until = nowSec() + 5;
+      a.header = packet.substr(0, 3) + byte1(u(packet, 3) & 63) + word(0);
+    }
+    if (a.header.compare(0, 3, packet, 0, 3) ||
+        (a.total &&
+         (offset + n > a.total || (final && offset + n != a.total))) ||
+        (final && a.bytes.size() > offset + n)) {
+      a = {};
+      return {};
+    }
+    if (final)
+      a.total = offset + n;
+    if (a.bytes.size() < offset + n) {
+      a.bytes.resize(offset + n);
+      a.present.resize(offset + n);
+    }
+    for (size_t i = 0; i < n; ++i) {
+      size_t j = i + offset;
+      if (a.present[j] && a.bytes[j] != packet[i + 8]) {
+        a = {};
+        return {};
+      }
+      if (!a.present[j]) {
+        a.present[j] = 1;
+        ++a.count;
+        a.bytes[j] = packet[i + 8];
+      }
+    }
+    if (!a.total || a.count != a.total)
+      return {};
+    string m = a.header + a.bytes;
+    a = {};
+    return m;
+  }
+
+  struct Cached {
+    long until;
+    string request, response;
+  };
+  deque<Cached> recent;
+  map<int, unsigned> elements;
+  int duplicates = 0, rejected = 0, nextSequence = 1;
+  string phase = "dtls", operation;
+  int lastCode = 0;
+  bool configured = false;
+  bool repeat(const string &m) {
+    for (auto &c : recent)
+      if (c.until > nowSec() && c.request == m) {
+        ++duplicates;
+        sendControl(c.response);
+        return true;
+      }
+    return false;
+  }
+  void remember(const string &request, const string &reply) {
+    if (recent.size() >= 8)
+      recent.pop_front();
+    recent.push_back({nowSec() + 10, request, reply});
+  }
+  void transmit() {
+    if (q.empty()) {
+      result = "confirmed";
+      if (operation == "provision")
+        configured = true;
+      return;
+    }
+    sent = nowSec();
+    sendControl(q.front());
+    if (u(q.front(), 11) == 17) {
+      q.clear();
+      configured = false;
+      result = "sent";
+    }
+  }
+  void start(Queue messages, string action = "provision") {
+    require(q.empty(), "AP busy");
+    operation = action;
+    if (action == "provision") {
+      slots = J::object();
+      configured = false;
+    }
+    q = move(messages);
+    for (auto &m : q) {
+      m[12] = char(nextSequence);
+      nextSequence = (nextSequence + 1) & 255;
+    }
+    lastCode = retries = 0;
+    if (q.empty()) {
+      result = "idle";
+      return;
+    }
+    result = "pending";
+    transmit();
+  }
+  void finishStep(int code) {
+    auto &a = q.front();
+    lastCode = code;
+    if (u(a, 11) == 1) {
+      string s = slot(u(a, 20), u(a, 21));
+      bool adding = num(a, 16) == 1024;
+      slots[s] = {{"ssid", adding ? a.substr(39, num(a, 18) - 19) : ""},
+                  {"op", adding ? "set" : "delete"},
+                  {"state", code ? "failed" : "confirmed"},
+                  {"code", code}};
+    }
+    if (code) {
+      q.clear();
+      result = code == -2 ? "timed_out" : "failed";
+      return;
+    }
+    q.pop_front();
+    retries = 0;
+    transmit();
+  }
+  void ack(const string &m) {
+    if (q.empty() || q.front()[12] != m[12])
+      return;
+    bool wlan = u(q.front(), 11) == 1;
+    if (u(m, 11) != (wlan ? 2 : 8) || num(m, 9) != (wlan ? 0x33dd : 0))
+      return;
+    int code = -1;
+    for (auto &[k, v] : fields(m, 16))
+      if (k == 33) {
+        code = v.size() == 4 ? int(wide(v, 0)) : -1;
+        if (code)
+          break;
+      }
+    finishStep(code);
+  }
+  void tick() {
+    if (assembly.id >= 0 && nowSec() >= assembly.until)
+      assembly = {};
+    while (!recent.empty() && recent.front().until <= nowSec())
+      recent.pop_front();
+    if (!ready()) {
+      if (DTLSv1_handle_timeout(ssl.get()) < 0)
+        last = 0;
+      flush();
+    } else if (!q.empty() && nowSec() - sent >= 4) {
+      if (++retries > 4) {
+        finishStep(-2);
+      } else
+        transmit();
+    }
+  }
+};

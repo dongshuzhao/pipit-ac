@@ -1,0 +1,414 @@
+'use strict';
+'require view';
+'require form';
+'require rpc';
+'require ui';
+'require poll';
+'require dom';
+
+const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
+const systemInfo = rpc.declare({object:'system',method:'info',reject:true});
+const deviceInfo = rpc.declare({object:'network.device',method:'status',reject:true});
+function overview() {
+	const stats=E('div'), links=E('div'), tree=E('div');
+	let previous={}, stamp=0, zoom=100;
+	function scale(delta) {
+		zoom=Math.max(75,Math.min(175,zoom+delta));
+		tree.style.fontSize=zoom+'%';
+	}
+	const node=E('div',{class:'cbi-section'},[
+		E('h3',{},[_('Router resources')]),stats,
+		E('h3',{},[_('Interface traffic')]),links,
+		E('h3',{},[_('Wireless associations')]),
+		E('p',{},[_('Logical grouping by AP and radio. Physical uplinks and mesh parents are unknown.')]),
+		button(_('Zoom in'),()=>scale(25)),button(_('Zoom out'),()=>scale(-25)),tree
+	]);
+	async function update(data) {
+		const [sys,devices]=await Promise.all([systemInfo().catch(()=>({})),deviceInfo().catch(()=>({}))]);
+		const mb=n=>(n/1048576).toFixed(1)+' MiB';
+		const mem=sys.memory;
+		dom.content(stats,sys.uptime==null?text(_('Unavailable')):table(
+			[_('System time'),_('Uptime'),_('Load average'),_('Available memory')],
+			[[sys.localtime?new Date(sys.localtime*1000).toISOString().slice(0,19).replace('T',' '):null,
+			Math.floor(sys.uptime/86400)+'d '+Math.floor(sys.uptime/3600%24)+'h '+Math.floor(sys.uptime/60%60)+'m',
+			sys.load?.map(n=>(n/65536).toFixed(2)).join(' / '),
+			mem?mb(mem.available??mem.free)+' / '+mb(mem.total):null]]));
+		const now=Date.now(), delta=(now-stamp)/1000;
+		const rows=Object.entries(devices).filter(([name,d])=>name!=='lo'&&d?.statistics).map(([name,d])=>{
+			const totals=d.statistics, last=previous[name]?.statistics;
+			const rate=k=>last&&delta>0&&totals[k]>=last[k]?((totals[k]-last[k])/delta/1024).toFixed(1):null;
+			return [name,d.up? _('Up'):_('Down'),rate('rx_bytes'),rate('tx_bytes'),mb(totals.rx_bytes),mb(totals.tx_bytes)];
+		});
+		stamp=now; previous=devices;
+		dom.content(links,rows.length?table([_('Device'),_('State'),'RX KiB/s','TX KiB/s','RX','TX'],rows):text(_('Unavailable')));
+		dom.content(tree,E('ul',{},data.devices.filter(a=>a.status==='adopted').map(a=>{
+			const children=(a.networks||[]).map(n=>E('li',{},[text(band(n.slot)+' · '+n.ssid),
+				E('ul',{},a.stations.filter(s=>s.slot===n.slot).map(s=>E('li',{},[text(s.name||s.mac)])))]));
+			return E('li',{},[E('strong',{},[text([a.name||a.identity, a.source_ip].filter(Boolean).join(" · "))]),text(' · '+state(a)),E('ul',{},children)]);
+		})));
+	}
+	return {node,update};
+}
+// Router telemetry uses stock read-only ubus methods.
+const actionCall = rpc.declare({
+	object: 'pipit', method: 'action', params: ['action', 'identity', 'value'], reject: true
+});
+const text = v => document.createTextNode(String(v ?? '–'));
+const button = (label, click, style = '') =>
+	E('button', { type: 'button', class: 'btn ' + style, click }, [text(label)]);
+
+function table(headers, rows) {
+	return E('div', { class: 'table' }, [
+		E('div', { class: 'tr table-titles' }, headers.map(h => E('div', { class: 'th' }, [text(h)]))),
+		...rows.map(row => E('div', { class: 'tr' }, row.map(v =>
+			E('div', { class: 'td' }, [v instanceof Node ? v : text(v)]))))
+	]);
+}
+
+function manage(ap, data, refresh) {
+	const pending = ap.status === 'pending';
+	const id = ap.identity;
+	const details = E('div', {}, [
+		E('p', {}, [text([id, ap.source_ip, ap.hardware, ap.firmware].filter(Boolean).join(' · '))])
+	]);
+	async function send(action, value = '') {
+		try {
+			const result = await actionCall(action, id, value);
+			if (result.error) throw Error(result.error);
+			ui.hideModal();
+			ui.addNotification(null, E('p', {}, [text(result.latest || _('Request accepted'))]), 'info');
+			await refresh();
+		} catch (e) {
+			ui.addNotification(null, E('p', {}, [text(e.message)]));
+		}
+	}
+	const modes = [['probe', _('Probe · no provisioning')], ['legacy', _('Legacy · 2.4 GHz, 4 slots')]];
+	if (!(ap.model || '').includes('TL-AP306I-PoE'))
+		modes.push(['modern', _('Modern · dual band')]);
+	const driver = select(modes, ap.driver || 'probe');
+	async function changeDriver() {
+		const selected = driver.value || 'probe';
+		if ((!pending || selected !== 'probe') &&
+			!confirm(_('Changing mode closes the session. Managed modes may replace AP settings at the next join. Continue?')))
+			return;
+		await send(pending ? 'adopt' : 'driver', selected);
+	}
+	if (data.discovery_only) {
+		details.append(E('p', {}, [_('Discovery only. The controller does not reply to access points.')]));
+	} else {
+		details.append(E('h4', {}, [_('Controller mode')]), driver,
+			button(_('Preview'), async () => {
+				try {
+					const result = await actionCall('preview', id, driver.value || 'probe');
+					if (result.error) throw Error(result.error);
+					ui.showModal(_('Commands at next join'), [
+						result.commands.length ? table([_('Command'), _('Slot'), 'SSID', _('Element'), _('Value')],
+							result.commands.map(c => [c.command,c.slot,c.ssid,c.element,c.value || c.country])) :
+							E('p', {}, [_('No provisioning commands.')]),
+						button(_('Back'), () => manage(ap, data, refresh))]);
+				} catch (e) { ui.addNotification(null, E('p', {}, [text(e.message)])); }
+			}),
+			button(pending ? _('Adopt AP') : _('Change mode'), changeDriver, 'cbi-button-positive'),
+			E('p', {}, [_('Probe participates in the join handshake. For passive listening use Discovery only in Settings.')]));
+	}
+	if (!pending) {
+		details.append(table([_('Session'), _('Last operation'), _('Result'), _('Queued'), _('Retries'), _('Duplicates'), _('Rejected elements')],
+			[[ap.phase, ap.operation, (ap.apply_status || '–') + (ap.result_code ? ' (' + ap.result_code + ')' : ''),
+				ap.remaining, ap.retries, ap.duplicates, ap.rejected]]));
+	}
+	if (ap.vendor_elements)
+		details.append(E('p', {}, [text(_('Received vendor elements (ID × count)') + ' · ' +
+			Object.entries(ap.vendor_elements).map(([k,v])=>k + ' × ' + v).join(', '))]));
+	if (!pending && !data.discovery_only && ap.driver !== 'probe') {
+		const alias = E('input', { type: 'text', maxlength: 50, value: ap.name || '', placeholder: _('Local name') });
+		const led = select([['', _('Keep device setting')], ['on', _('On')], ['off', _('Off')]], ap.default_led);
+		details.append(E('h4', {}, [text(ap.model || id)]), alias,
+			button(_('Rename'), () => send('rename', alias.value.trim())),
+			E('h4', {}, [_('LED at next join')]), led,
+			button(_('Save default'), () => send('default_led', led.value)),
+			E('p', {}, [text(_('Current LED') + ' · ' + (ap.led || _('Unknown')))]),
+			E('h4', {}, [_('Assigned wireless networks')]),
+			table([_('Band'), 'SSID', 'VLAN', _('Isolation requested')], (ap.networks || []).map(n =>
+				[band(n.slot), n.ssid, n.vlan, n.isolate === '1' ? _('Yes') : _('No')])));
+		const options = data.profiles.filter(n => n !== 'default').map(n =>
+			E('input', { type: 'checkbox', value: n, checked: ap.profiles.includes(n) ? 'checked' : null }));
+		details.append(E('h4', {}, [_('Additional profiles')]),
+			E('p', {}, [_('The default profile always applies. Changes affect this AP immediately.')]));
+		options.forEach(input => details.append(E('label', {}, [input, text(' ' + input.value + ' ')])));
+		details.append(button(_('Apply profiles'), () => send('assign',
+			options.filter(i => i.checked).map(i => i.value).join(','))));
+		const country = E('select', {}, data.countries.map(c =>
+			E('option', { value: c, selected: ap.country === c ? 'selected' : null }, [text(c)])));
+		details.append(E('h4', {}, [_('AP controls')]),
+			button(_('Reapply configuration'), () => {
+				if (confirm(_('Reapply all assigned networks? Wireless clients may disconnect.'))) send('reapply');
+			}));
+		if (ap.driver !== 'legacy') details.append(country,
+			button(_('Set country'), () => {
+				if (confirm(_('Confirm the country matches the installation location. The AP may reconnect.')))
+					send('country', country.value);
+			}));
+		details.append(
+			button(_('LED on'), () => send('led', 'on')), button(_('LED off'), () => send('led', 'off')),
+			button(_('Check vendor firmware'), () => {
+				if (confirm(_('Send the AP model search term to resource.tp-link.com.cn? The vendor can see your public IP address.')))
+					return send('firmware');
+			}));
+		details.append(E('h4', {}, [_('Network results')]), table([_('Slot'), 'SSID', _('Operation'), _('Result')],
+			Object.entries(ap.apply_slots).map(([slot, r]) => [slot, r.ssid, r.op, r.message || r.state])));
+		for (const [action, title] of [['reboot', _('Reboot')], ['factory_reset', _('Factory reset')]])
+			details.append(button(title, () => {
+				if (prompt(title + ' — ' + _('Type the AP identity to confirm') + ' ' + id) === id)
+					send(action, id);
+			}, 'cbi-button-negative'));
+	}
+	if (!pending)
+		details.append(button(_('Forget'), () => {
+			if (prompt(_('Type the AP identity to forget it') + ' ' + id) === id) send('forget', id);
+		}, 'cbi-button-negative'));
+	details.append(E('div', { class: 'right' }, [button(_('Close'), () => ui.hideModal())]));
+	ui.showModal(_('Access point'), [details]);
+}
+
+function select(choices, value) {
+	return E('select', { class: 'cbi-input-select' }, choices.map(([v, label]) =>
+		E('option', { value: v, selected: v === value ? 'selected' : null }, [text(label)])));
+}
+
+function band(slot) {
+	return /^radio1_/.test(slot) ? '2.4 GHz' : /^radio2_/.test(slot) ? '5 GHz' : '–';
+}
+
+function state(ap) {
+	return ap.status === 'pending' ? _('Pending') : ap.connected ? _('Online') : _('Offline');
+}
+
+function stationName(s, refresh) {
+	return button(_('Rename'), async () => {
+		const name = prompt(_('Local name (up to 50 characters)'), s.name || '');
+		if (name === null) return;
+		try {
+			const result = await actionCall('client_name', s.mac, name.trim());
+			if (result.error) throw Error(result.error);
+			await refresh();
+		} catch (e) { ui.addNotification(null, E('p', {}, [text(e.message)])); }
+	});
+}
+
+// Keep controls mounted during polling so text selection and filter state survive.
+function listing(title, headers, filters, placeholder, rows) {
+	const search = E('input', { type: 'search', placeholder, value: '' });
+	const filter = select([['', _('All')], ...filters], '');
+	const count = E('h3'), body = E('div'), pager = E('div', {class: 'right'});
+	let page = 0, data;
+	function draw() {
+		if (!data) return;
+		const needle = search.value.trim().toLowerCase();
+		const items = rows(data).filter(r => (!filter.value || r.tags.includes(filter.value)) &&
+			r.search.join(' ').toLowerCase().includes(needle));
+		const pages = Math.max(1, Math.ceil(items.length / 10));
+		page = Math.min(page, pages - 1);
+		dom.content(count, text(title + ' · ' + items.length));
+		dom.content(body, items.length ? table(["#", ...headers], items.slice(page * 10, page * 10 + 10).map((r,i) => [page * 10 + i + 1, ...r.cells]))
+			: E('p', {}, [data.error ? text(data.error) : _('No matching entries')]));
+		dom.content(pager, E('div', {}, pages === 1 ? [] : [
+			button(_('Previous'), () => { page = Math.max(0, page - 1); draw(); }),
+			text(' ' + (page + 1) + ' / ' + pages + ' '),
+			button(_('Next'), () => { page++; draw(); })]));
+	}
+	search.oninput = filter.onchange = () => { page = 0; draw(); };
+	return { node: E('div', {class:'cbi-section'}, [count, search, filter, body, pager]),
+		update(snapshot) { data = snapshot; draw(); } };
+}
+
+function exportEvents(events) {
+	const blob = new Blob([JSON.stringify(events,null,2)], {type:"application/json"});
+	const url = URL.createObjectURL(blob);
+	E("a",{href:url,download:"pipit-events.json"}).click();
+	setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+function monitoring(refresh, admin) {
+	const aps = listing(_('Access points'), [_('Name / MAC'), _('Model'), 'IPv4', _('State'),
+		_('Band · configured channel · clients / limit'), _('Profiles'), _('Apply'), ''],
+		[['online', _('Online')], ['offline', _('Offline')], ['pending', _('Pending')]],
+		_('Find name, MAC, IP or model'), data => data.devices.map(a => {
+			const radios = (a.radios || []).map(r => {
+				const count = a.stations.filter(s => s.slot?.startsWith('radio' + r.radio + '_')).length;
+				return E('div', {}, [text((r.radio === 1 ? '2.4' : '5') + ' GHz · ' + r.channel + ' · ' + count + ' / ' + r.limit)]);
+			});
+			return {tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
+				search:[a.name,a.identity,a.model,a.source_ip], cells:[
+				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
+				a.model, a.source_ip, state(a), a.status === 'pending' ? null : E('div', {}, radios),
+				a.profiles.join(', '), [a.driver,a.apply_status].filter(Boolean).join(' · '), admin ? button(_('Manage'), () => manage(a, data, refresh)) : null]};
+		}));
+	const clients = listing(_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',
+		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
+		_('Find client, AP or SSID'), data => data.devices.flatMap(a => a.stations.map(s => ({
+			tags:[band(s.slot), s.weak ? 'weak' : ''], search:[s.name,s.ip,s.mac,s.ssid,a.identity,a.name],
+			cells:[s.name,s.mac,[s.ip,s.ipv6].filter(Boolean).join(' · '),a.name || a.identity,band(s.slot),s.ssid,s.vlan,
+				[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(' · '),
+				s.rssi == null ? null : s.rssi + ' dBm' + (s.weak ? ' · ' + _('Weak') : ''),
+				s.metrics?.rate_mbps, s.metrics ? s.metrics.up_kbps + ' / ' + s.metrics.down_kbps : null,
+				s.metrics ? s.metrics.retry_pct + ' / ' + s.metrics.loss_pct : null,
+				s.since ? new Date(1000*s.since).toLocaleString() : null, admin ? stationName(s,refresh) : null]
+		}))));
+	const log = listing(_('Recent events'), [_('Time'), _('Device'), _('Event')],
+		[['roam',_('Roaming')],['weak',_('Weak signal')],['reboot',_('Reboots')]], _('Search events'),
+		data => data.events.slice().reverse().map(e => ({
+			search:[e.identity,e.title], tags:['roam','weak','reboot'].filter(t => e.title.toLowerCase().includes(t)),
+			cells:[new Date(e.time*1000).toLocaleString(), e.identity,e.title]
+		})));
+	return { aps, clients, log };
+}
+
+// A deterministic, local planning aid. No AP requests are issued by this view.
+function planner() {
+	const mode = select([['capacity',_('Stagger channels')],['performance',_('Shared channel')]], 'capacity');
+	const inputs = ['1,6,11','36,44,149,157'].map(value => E('input', {type:'text', value}));
+	const result = E('div');
+	let snapshot;
+	function preview() {
+		try {
+			const pools = inputs.map((el,i) => {
+				const allowed = i ? [36,40,44,48,52,56,60,64,149,153,157,161,165] : Array.from({length:13},(_,n)=>n+1);
+				const list = [...new Set(el.value.split(',').map(c=>Number(c.trim())))];
+				if (list.some(c=>!allowed.includes(c))) throw Error(_('Check the channel list for each band.'));
+				return list;
+			});
+			const loads = pools.map(p=>new Map(p.map(c=>[c,0])));
+			const rows = snapshot.devices.filter(a=>a.status==='adopted').flatMap(a=>(a.radios || []).map(r=>{
+				const i = r.radio-1, users = a.stations.filter(s=>s.slot?.startsWith('radio'+r.radio+'_')).length;
+				const c = mode.value==='performance' ? pools[i][0] :
+					pools[i].reduce((x,y)=>loads[i].get(x)<=loads[i].get(y)?x:y);
+				loads[i].set(c,loads[i].get(c)+1+users);
+				return [a.name || a.identity, i?'5 GHz':'2.4 GHz',users,r.channel,c];
+			}));
+			dom.content(result,table([_('Access point'),_('Band'),_('Clients'),_('Configured'),_('Suggested')],rows));
+		} catch (e) {dom.content(result,text(e.message));}
+	}
+	return {update(data){snapshot=data;}, node:E('div',{class:'cbi-section'},[
+		E('h3',{},[_('Channel planner')]),
+		E('p',{},[_('Preview channel reuse based on reported client counts. No spectrum scan or automatic changes. Verify each AP and local channel rules before editing Radios.')]),
+		mode,...inputs.map((input,i)=>E('p',{},[text(i?'5 GHz ':'2.4 GHz '),input])),
+		button(_('Calculate preview'),preview,'cbi-button-action'),result])};
+}
+
+return view.extend({
+	async render() {
+		const summary = E('div', {class:'cbi-section'});
+		let automatic = true;
+		const admin = L.hasViewPermission() === true;
+		const entries = monitoring(refresh, admin);
+		const plan = planner(), health = overview();
+		async function refresh() {
+			const data = await statusCall().catch(() => ({error:_('Check the Pipit service and rpcd.')}));
+			if (data.error) {data.devices=[];data.events=[];}
+			const online = data.devices.filter(a=>a.connected).length;
+			const clients = data.devices.reduce((n,a)=>n+a.stations.length,0);
+			dom.content(summary,E('div',{},[
+				E('strong',{},[text(data.error || [(data.discovery_only ? _('Discovery only') + ' · ' : '') + online+' '+_('online'), clients+' '+_('clients'),
+					(data.counters?.discovery_requests || 0)+' '+_('discovery requests')].join(' · '))]),
+				E('div',{class:'right'},[button(_('Refresh'),refresh), button(_('Download events'),()=>{
+					if (confirm(_('Events include device identifiers. Keep this file private. Download?'))) exportEvents(data.events);
+				}),
+					E('label',{},[E('input',{type:'checkbox',checked:automatic?'checked':null,
+						change:ev=>{automatic=ev.target.checked;}}),text(' '+_('Auto refresh'))])])
+			]));
+			for (const item of Object.values(entries)) item.update(data);
+			plan.update(data);
+			await health.update(data);
+			return data;
+		}
+		const initial = await refresh();
+		function settings() {
+			const m = new form.Map('pipit', _('Configuration'));
+			m.tabbed = true;
+			let s = m.section(form.GridSection,'wlan',_('Wireless networks'),
+				_('One entry per band and slot. Each profile applies to its assigned APs. Use the same SSID on both bands for a dual-band service.'));
+			s.anonymous = s.addremove = true;
+			function field(type,key,title,choices,def,datatype) {
+				const o=s.option(type,key,title);
+				if (choices) for (const v of choices) Array.isArray(v)?o.value(...v):o.value(v);
+				if (def!=null) {o.default=def;o.rmempty=false;}
+				if (datatype) o.datatype=datatype;
+				return o;
+			}
+			function targets(o) {
+				for (const ap of initial.devices.filter(a=>a.status==='adopted'))
+					o.value(ap.identity, ap.identity);
+				return o;
+			}
+			field(form.Flag,'enabled',_('Enabled'),null,'1');
+			field(form.Value,'profile',_('Profile'),null,'default','uciname');
+			const slots=[];
+			for (let r=1;r<=2;r++) for(let i=1;i<=7;i++)
+				slots.push(['radio'+r+'_wlan'+i,(r===1?'2.4':'5')+' GHz · '+i]);
+			field(form.ListValue,'slot',_('Band and slot'),slots,slots[0][0]);
+			field(form.Value,'ssid','SSID',null,'','maxlength(32)').validate=(_,v)=>
+				v && new TextEncoder().encode(v).length<=32 || _('SSID must contain 1–32 bytes.');
+			const bind = targets(field(form.DynamicList,'aps',_('Limit to APs'),null,null,'macaddr'));
+			bind.description=_('Leave empty for all APs assigned this profile. The selected band applies to each listed MAC.');
+			bind.modalonly=true;
+			const key=field(form.Value,'key',_('Passphrase'),null,'','rangelength(8,63)');
+			key.password=key.modalonly=true;
+			key.validate=(_,v)=>{const n=new TextEncoder().encode(v).length;return n>=8&&n<=63||_('Use 8–63 bytes.');};
+			field(form.Value,'vlan','VLAN',null,'0','range(0,4094)').description=_('0 is untagged.');
+			field(form.Value,'max_sta',_('SSID client limit'),null,'0','range(0,128)').description=_('0 uses the driver default. Legacy supports up to 16 clients.');
+			field(form.Flag,'hidden',_('Hidden'),null,'0').modalonly=true;
+			field(form.Flag,'isolate',_('Client isolation'),null,'0').description=_('Experimental AP setting. Verify isolation before relying on it.');
+			field(form.ListValue,'auth',_('Authentication'),[['wpa2','WPA2-PSK'],['sae-mixed',_('WPA2-PSK / WPA3-SAE (experimental, modern APs only)')],['auto','WPA/WPA2-PSK'],['wpa','WPA-PSK']],'wpa2').modalonly=true;
+			field(form.ListValue,'cipher',_('Cipher'),['aes','auto','tkip'],'aes').modalonly=true;
+			const rekey=field(form.Value,'rekey',_('Group key interval (seconds)'),null,'86400','or(0,range(30,2147483647))');
+			rekey.modalonly=true;rekey.description=_('0 disables rotation. Otherwise use at least 30 seconds.');
+			s=m.section(form.GridSection,'radio',_('Radios'),
+				_('Blank AP applies to all devices. AP-specific values override shared values. Empty fields inherit the template. Channel and radio options are experimental.'));
+			s.anonymous=s.addremove=true;
+			targets(field(form.Value,'ap',_('AP MAC'),null,null,'macaddr')).placeholder=_('All APs');
+			field(form.ListValue,'radio',_('Band'),[['1','2.4 GHz'],['2','5 GHz']],'1');
+			const channel=field(form.Value,'channel',_('Channel'),null,null,'uinteger');
+			channel.placeholder=_('Inherit');
+			channel.validate=(sid,v)=>{
+				if (!v) return true;
+				const radio=m.lookupOption('radio',sid)[0].formvalue(sid);
+				return (radio==='1'?Number(v)>=1&&Number(v)<=13:[36,40,44,48,52,56,60,64,149,153,157,161,165].includes(Number(v))) ||
+					_('Check the selected band and channel.');
+			};
+			field(form.Value,'radio_max_sta',_('Client limit'),null,null,'range(1,128)').description=_('Use the model limit. Some single-band devices support only 16.');
+			for(const [k,title] of Object.entries({airtime:_('Airtime fairness'),radio_isolate:_('Radio isolation'),
+				ofdma:'OFDMA',twt:_('Target wake time'),vhtmubfer:_('MU beamforming'),
+				rssi_weak_kick:_('Remove weak clients'),rssi_weak_restrict:_('Restrict weak clients')}))
+				field(form.ListValue,k,title,[['',_('Inherit')],['1',_('On')],['0',_('Off')]]).modalonly=true;
+			for(const [k,title,range] of [['beacon_intv',_('Beacon interval'),'50,1000'],['dtim_period',_('DTIM period'),'1,255'],
+				['rssi_weak_kick_val',_('Removal threshold'),'-95,0'],['rssi_weak_restrict_val',_('Admission threshold'),'-95,0']])
+				field(form.Value,k,title,null,null,'range('+range+')').modalonly=true;
+			s=m.section(form.NamedSection,'main','controller',_('Service'));
+			field(form.Flag,'enabled',_('Enable controller'),null,'0');
+			field(form.Flag,'discovery_only',_('Discovery only'),null,'0').description=_('Listen without replying. Closes active sessions and suspends scheduled operations.');
+			field(form.Value,'interface',_('Network device'),null,'br-lan','maxlength(15)');
+			field(form.Value,'grace',_('Departure grace (seconds)'),null,'15','range(0,600)');
+			field(form.Value,'retention',_('Client retention (days)'),null,'7','range(1,365)');
+			field(form.Flag,'monitor',_('Log weak signal events'),null,'0').description=_('Monitoring only. Does not force a client to roam.');
+			for(const [k,title,v] of [['warn1','2.4 GHz','-65'],['warn2','5 GHz','-70']])
+				field(form.Value,k,title+' '+_('warning (dBm)'),null,v,'range(-95,-60)').depends('monitor','1');
+			field(form.Flag,'reboot',_('Weekly AP reboot'),null,'0').description=_('Interrupts service on all online adopted APs. Busy APs are skipped. Time is UTC.');
+			field(form.ListValue,'day',_('Day (UTC)'),[_('Sunday'),_('Monday'),_('Tuesday'),_('Wednesday'),_('Thursday'),_('Friday'),_('Saturday')].map((v,i)=>[String(i),v]),'1').depends('reboot','1');
+			const time=field(form.Value,'reboot_time',_('Reboot time (UTC)'),null,'04:00:00');
+			time.depends('reboot','1');
+			time.validate=(_,v)=>/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(v)||_('Use HH:MM:SS.');
+			return m.render();
+		}
+		const tabs=E('div',{},[['aps',_('Access points'),entries.aps.node],['clients',_('Clients'),entries.clients.node],
+			['overview',_('Overview'),health.node],['events',_('Events'),entries.log.node],['plan',_('Channel planner'),plan.node],
+			...(admin ? [['settings',_('Settings'),await settings()]] : [])].map(([key,title,node])=>E('div',{'data-tab':key,'data-tab-title':title},[node])));
+		const heading = E('h2', { style: 'display:flex;align-items:center;gap:.45em' }, [
+			E('img', { src: L.resource('pipit/logo.svg'), width: 36, height: 36, alt: '' }),
+			_('Pipit AP Controller')
+		]);
+		const root=E('div',{},[heading,summary,tabs]);
+		ui.tabs.initTabGroup(tabs.childNodes);
+		poll.add(()=>automatic?refresh():Promise.resolve(),10);
+		return root;
+	}
+});

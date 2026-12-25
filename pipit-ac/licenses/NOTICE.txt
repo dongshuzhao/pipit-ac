@@ -1,0 +1,16 @@
+Pipit AP Controller and LuCI interface
+Released under the GNU General Public License version 3 only.
+Pipit contributors modified the upstream work on 2026-12-25.
+The project adapts packet and radio templates from janlay/tpac,
+replaces the runtime with a C++ controller and adds OpenWrt integration.
+https://github.com/janlay/tpac/tree/bd8bc55070f711c19e475862bbf3e75a522577d4
+
+The JSON headers include MIT-licensed code and an Apache-2.0 excerpt
+from Google Abseil. See JSON-LICENSE.txt and Apache-2.0.txt.
+Builds embedding OpenSSL 3 include software from the OpenSSL Project
+(https://www.openssl.org/) under the Apache License 2.0.
+Pipit is an independent project. Vendor names identify compatible
+protocols or test targets. No affiliation or endorsement is implied.
+
+The accompanying source archive is pipit-ac-<version>-source.tar.gz.
+Distribute it alongside the matching executable or package.
