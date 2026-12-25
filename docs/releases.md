@@ -8,7 +8,11 @@ After publication, configure GitHub rulesets to require pull requests and the so
 
 ## Automated builds
 
-The [workflow](../.github/workflows/ci.yml) runs on pull requests targeting `main`, pushes to `main`, version tag pushes and manual dispatch. By default all runs build and test locally on the runners without uploading artifacts. Only a matching version tag push with the repository variable `PIPIT_RELEASES_ENABLED` set to `true` enables artifact uploads and publication. Only the final publication job has write access.
+The [workflow](../.github/workflows/ci.yml) builds and tests pull requests targeting `main` without uploading artifacts. On pushes to `main` and manual runs, each successful build job uploads its artifacts for **14 days**. These runs never create releases.
+
+To download the controller and LuCI APKs, open **Actions → Build and release**, select the run and choose **openwrt-qualcommax-ipq60xx** under **Artifacts**. The two Linux archives and the source archive are available separately. Anyone with repository read access can download the artifacts while signed in.
+
+A version tag push uploads artifacts and publishes a release only when the tag matches the package version and the repository variable `PIPIT_RELEASES_ENABLED` is set to `true`. Only the final publication job has write access.
 
 | Job | Checks and artifacts |
 | --- | --- |
