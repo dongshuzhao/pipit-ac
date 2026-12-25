@@ -133,6 +133,14 @@ function manage(ap, data, refresh) {
 			[[ap.phase, ap.operation, (ap.apply_status || '–') + (ap.result_code ? ' (' + ap.result_code + ')' : ''),
 				ap.remaining, ap.retries, ap.duplicates, ap.rejected]]));
 	}
+	if (ap.observed_radios?.length) {
+		const causes = [_('Normal'), _('Radio failure'), _('Software failure'), _('Administrative setting')];
+		details.append(E('h4', {}, [_('AP-reported radio state at join')]),
+			table([_('Radio ID'), _('State'), _('Cause')], ap.observed_radios.map(r => [
+				r.radio, r.state === 1 ? _('Enabled') : r.state === 2 ? _('Disabled') : r.state,
+				causes[r.cause] ?? r.cause
+			])));
+	}
 	if (ap.vendor_elements)
 		details.append(E('p', {}, [text(_('Received vendor elements (ID × count)') + ' · ' +
 			Object.entries(ap.vendor_elements).map(([k,v])=>k + ' × ' + v).join(', '))]));

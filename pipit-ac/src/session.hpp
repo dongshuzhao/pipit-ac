@@ -84,6 +84,7 @@ struct Session {
   Queue q;
   string result = "waiting";
   J joinReport;
+  J observedRadios = J::array();
   J slots = J::object();
   Session(SSL_CTX *c, int fd, sockaddr_in addr)
       : ssl(SSL_new(c), SSL_free), remote(addr), fd(fd) {

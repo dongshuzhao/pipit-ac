@@ -20,7 +20,8 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | Session and command handling | Implemented | Idle expiry, bounded fragment reassembly, duplicate event replies, retries and per-slot results. See [failure handling](protocol.md#failure-boundaries). |
 | Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. |
 | WLAN removal recovery | Implemented | Remembers slots from provisioning queues across restarts. A full apply retries remembered slots absent from the desired configuration. Physical AP behavior remains unverified. |
-| Configuration readback, drift correction and rollback | Missing | Acknowledgements alone cannot establish the running configuration or undo a partial update. |
+| Radio operational-state readback | Partial | Current DTLS session reports enabled or disabled radio state and cause when supplied. No live channel or WLAN readback. |
+| Configuration drift correction and rollback | Missing | Acknowledgements alone cannot establish the running configuration or undo a partial update. |
 | AP search, filters, aliases and profiles | Implemented | Names are local. The default profile always applies. |
 | Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Preview warns about SSID limits, client limits and explicitly unsupported WPA3. Driver choice and limits remain manual. |
 | LED state and default | Encoded | Read LED reports, send on/off commands and set a preference for the next join. |

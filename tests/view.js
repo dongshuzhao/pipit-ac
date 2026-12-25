@@ -91,8 +91,11 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	data.devices[0].driver='modern';
 	data.devices[0].hardware='3.0';
 	data.devices[0].firmware='1.2.3 Lab';
+	data.devices[0].observed_radios=[{radio:2,state:2,cause:3}];
 	tree.button('Manage').click();
 	assert(modal.button('Reapply configuration'));
+	assert(JSON.stringify(modal).includes('AP-reported radio state'));
+	assert(JSON.stringify(modal).includes('Administrative setting'));
 	await modal.button('LED on').click();
 	assert.deepEqual(call, ['led','AP1','on']);
 	modal.button('Factory reset').click();

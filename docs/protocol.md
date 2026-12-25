@@ -38,6 +38,10 @@ Type 138 has a 17-byte prefix containing the same identity, a measurement, a rea
 
 Type 82 uses a four-byte count followed by 38-byte records. The final two counters are reported increments. Pipit does not accumulate totals or infer reporting frequency.
 
+## Radio operational state
+
+The XAP3000GI V2 firmware assembles outer element 32 in its Change State Event Request. Pipit decodes the three bytes described in [RFC 5415 section 4.6.34](https://www.rfc-editor.org/rfc/rfc5415.html#section-4.6.34) for radio ID, state and cause. Status exposes the most recent report on the current DTLS session as `observed_radios`. Duplicate radio IDs or invalid lengths discard the report while the handshake continues. This observation may predate provisioning. It says nothing about the current channel, security or enabled WLANs.
+
 ## Failure boundaries
 
 One incomplete control message per AP can be reassembled out of order, up to 16 KiB for five seconds. An eight-entry reply cache handles exact event retransmissions for ten seconds. A delayed visit to the same slot can remain ambiguous.

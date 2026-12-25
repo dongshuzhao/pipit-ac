@@ -85,3 +85,19 @@ J readCapabilities(const string &m, size_t start, unsigned &invalid) {
   }
   return result;
 }
+
+// CAPWAP Radio Operational State reported in a Change State Event Request.
+J readRadioState(const string &message) {
+  J radios = J::array();
+  set<unsigned> seen;
+  for (const auto &[kind, value] : fields(message, 16)) {
+    if (kind != 32)
+      continue;
+    require(value.size() == 3);
+    unsigned radio = u(value, 0);
+    require(radio >= 1 && radio <= 31 && seen.insert(radio).second);
+    radios.push_back({{"radio", radio}, {"state", u(value, 1)},
+                      {"cause", u(value, 2)}});
+  }
+  return radios;
+}

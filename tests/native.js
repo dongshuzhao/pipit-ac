@@ -206,12 +206,20 @@ async function exercise(){
  let pos=16;
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
-   const frame=t===3?Buffer.concat([req,driver==='legacy'?badCount:report(2,1)]):req;
+   const changeState=Buffer.from('0020000301010000200003020203','hex');
+   const frame=t===3?Buffer.concat([req,driver==='legacy'?badCount:report(2,1)]):
+       t===11?Buffer.concat([req,changeState]):req;
    frame.writeUInt16BE(frame.length-13,13);
    tls.stdin.write(frame);const reply=await take();
    assert.equal(reply[11],t+1);
    assert(!reply.includes('admin'));
  }
+ const radioState=[{radio:1,state:1,cause:0},{radio:2,state:2,cause:3}];
+ assert.deepEqual((await device()).observed_radios,radioState);
+ const invalidState=Buffer.from('00104300000000000000000b880011000020000301020300200003010100','hex');
+ tls.stdin.write(invalidState);
+ assert.equal((await take())[11],12);
+ assert.deepEqual((await device()).observed_radios,radioState);
  const caps=(await device()).capabilities;
  if(driver==='legacy')assert.equal(caps.source,'discovery');
  else {

@@ -112,3 +112,9 @@ Track each hardware revision and firmware build separately. Keep previous result
 | Recovery | After a controller restart the AP rejoins and a fresh client session is reported correctly |
 
 Record the Pipit version or commit, host OS and architecture, driver, test date, per-stage results and a link to a [sanitized report](../CONTRIBUTING.md). For a failure, include the last successful stage and observed error. Record additional capabilities such as SAE, roaming and radio overrides individually. A baseline pass covers only the tested configuration.
+
+### Optional controller-management checks
+
+- **WLAN removal recovery.** Provision a disposable secondary SSID and confirm it is visible. Disconnect the AP from the controller, remove the SSID from the desired configuration, then restart Pipit. Reconnect the AP and record the deletion acknowledgement. Check independently that the retired SSID disappears and the retained test WLAN still works.
+- **Reported radio state.** Record the radio IDs, state and cause from Probe mode during join. Compare with the AP's local diagnostics when available. Record missing reports separately for each firmware build. Treat a join report as a snapshot, since provisioning can change the radio afterwards.
+- **Capability preview.** Compare reported bands and limits with the model's firmware profile. Record absent fields separately from explicitly false flags.

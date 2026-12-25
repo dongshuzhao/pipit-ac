@@ -177,6 +177,7 @@ struct Controller {
                 {"apply_slots", J::object()}});
       if (a.session) {
         d["apply_status"] = a.session->result;
+        d["observed_radios"] = a.session->observedRadios;
         d["phase"] = a.session->phase;
         d["operation"] = a.session->operation;
         d["remaining"] = a.session->q.size();
@@ -601,6 +602,15 @@ struct Controller {
     if (t == 3 || t == 5 || t == 11) {
       if (t == 3)
         s.joinReport = readCapabilities(m, 16, a.invalidReports);
+      if (t == 11) {
+        try {
+          auto report = readRadioState(m);
+          if (!report.empty())
+            s.observedRadios = move(report);
+        } catch (const runtime_error &) {
+          ++s.rejected;
+        }
+      }
       s.phase = t == 3 ? "join" : t == 5 ? "configure" : "change_state";
       s.sendControl(t == 11 ? msg(12, x)
                             : handshakeReply(t, x, ip, a.driver != "modern"));
