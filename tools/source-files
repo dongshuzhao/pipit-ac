@@ -24,6 +24,7 @@ docs/protocol.md
 docs/releases.md
 docs/specifications.md
 luci-app-pipit/Makefile
+luci-app-pipit/htdocs/luci-static/resources/pipit/dashboard.css
 luci-app-pipit/htdocs/luci-static/resources/pipit/logo.svg
 luci-app-pipit/htdocs/luci-static/resources/view/pipit.js
 luci-app-pipit/root/usr/share/licenses/luci-app-pipit/GPL-3.0.txt

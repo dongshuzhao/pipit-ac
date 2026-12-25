@@ -1,0 +1,99 @@
+.pipit-view [hidden] {
+	display: none !important;
+}
+
+.pipit-summary,
+.pipit-toolbar,
+.pipit-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .65rem;
+	align-items: center;
+}
+
+.pipit-summary {
+	justify-content: space-between;
+}
+
+.pipit-toolbar {
+	margin-block: .65rem;
+}
+
+.pipit-summary .pipit-toolbar {
+	margin-block: 0;
+}
+
+.pipit-toolbar input[type="search"] {
+	flex: 0 1 19rem;
+	min-inline-size: 0;
+}
+
+.pipit-toolbar label:has(select),
+.pipit-toolbar label:has(input[type="text"]) {
+	display: grid;
+	gap: .25rem;
+}
+
+.pipit-tabs {
+	margin-block: .75rem;
+}
+
+.pipit-tabs [aria-selected="true"] {
+	font-weight: bold;
+	box-shadow: inset 0 -3px currentColor;
+}
+
+.pipit-scroll {
+	overflow-x: auto;
+	max-inline-size: 100%;
+}
+
+.pipit-table {
+	display: table;
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.pipit-table > thead {
+	display: table-header-group;
+}
+
+.pipit-table > tbody {
+	display: table-row-group;
+}
+
+.pipit-table > :is(thead, tbody) > tr {
+	display: table-row;
+}
+
+.pipit-table > :is(thead, tbody) > tr > :is(th, td) {
+	display: table-cell;
+	padding: .55rem .7rem;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+	text-align: start;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+	min-inline-size: 4.75rem;
+}
+
+.pipit-table > tbody > tr:nth-child(even) {
+	background-color: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+.pipit-table th {
+	background-color: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.pipit-empty {
+	padding: .75rem 0;
+}
+
+.pipit-view .cbi-section-table .placeholder > td {
+	text-align: start;
+}
+
+@media (max-width: 600px) {
+	.pipit-toolbar input[type="search"] {
+		flex-basis: 100%;
+	}
+}
