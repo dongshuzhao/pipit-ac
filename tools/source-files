@@ -34,6 +34,8 @@ pipit-ac/files/init
 pipit-ac/licenses/Apache-2.0.txt
 pipit-ac/licenses/GPL-3.0.txt
 pipit-ac/licenses/NOTICE.txt
+pipit-ac/runtime-licenses/GCC-exception-3.1.txt
+pipit-ac/runtime-licenses/liblzma-0BSD.txt
 pipit-ac/src/controller.hpp
 pipit-ac/src/events.hpp
 pipit-ac/src/main.cpp
@@ -99,6 +101,4 @@ tools/ci-openwrt.sh
 tools/package-static.sh
 tools/source-files
 tools/source.sh
-tools/static-licenses/GCC-exception-3.1.txt
-tools/static-licenses/liblzma-0BSD.txt
 tools/static-licenses/musl.txt

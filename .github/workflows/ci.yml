@@ -88,6 +88,14 @@ jobs:
           if-no-files-found: error
 
   openwrt:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            artifact: openwrt-qualcommax-ipq60xx
+          - variant: bundled
+            artifact: openwrt-qualcommax-ipq60xx-bundled
     needs: source
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -100,14 +108,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential clang gawk gettext libncurses-dev libssl-dev \
             rsync unzip wget zstd file flex bison swig xsltproc
-          tools/ci-openwrt.sh
+          tools/ci-openwrt.sh "${{ matrix.variant }}"
       - if: >-
           github.event_name == 'workflow_dispatch' ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
           (github.event_name == 'push' && github.ref_type == 'tag' && vars.PIPIT_RELEASES_ENABLED == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: openwrt-qualcommax-ipq60xx
+          name: ${{ matrix.artifact }}
           path: dist/*.apk
           retention-days: 14
           if-no-files-found: error
@@ -132,7 +140,7 @@ jobs:
         run: |
           shopt -s nullglob
           files=(*.tar.gz *.apk)
-          test "${#files[@]}" -eq 5
+          test "${#files[@]}" -eq 7
           sha256sum "${files[@]}" > SHA256SUMS
           flags=()
           if [[ "$GITHUB_REF_NAME" == v0.* ]]; then flags+=(--prerelease); fi

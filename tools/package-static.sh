@@ -26,7 +26,7 @@ done
 dest=$tmp/package
 mkdir -p "$dest/licenses" dist
 cp "$bin" LICENSE NOTICE.md "$dest/"
-cp pipit-ac/licenses/*.txt tools/static-licenses/*.txt "$dest/licenses/"
+cp pipit-ac/licenses/*.txt tools/static-licenses/*.txt pipit-ac/runtime-licenses/*.txt "$dest/licenses/"
 cp pipit-ac/src/vendor/LICENSE "$dest/licenses/JSON-LICENSE.txt"
 {
   echo "Pipit $version Linux $arch"

@@ -3,6 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+variant=${1:-standard}
+case "$variant" in
+  standard) suffix= ;;
+  bundled) suffix=-bundled ;;
+  *) echo "Expected standard or bundled" >&2; exit 2 ;;
+esac
 sdk=$(mktemp -d)
 trap 'rm -rf "$sdk"' EXIT
 release=25.12.2
@@ -18,7 +24,10 @@ tar --zstd -xf sdk.tar.zst --strip-components=1
 ./scripts/feeds install -a -p packages
 ./scripts/feeds install -a -p luci
 cp -R "$root/pipit-ac" "$root/luci-app-pipit" package/
-# Both package trees carry their own distribution notices.
+# Select the runtime in the disposable SDK before scanning package metadata.
+if [[ $variant == bundled ]]; then
+  sed -i "s/^PIPIT_BUNDLE_RUNTIME?=0/PIPIT_BUNDLE_RUNTIME?=1/" package/pipit-ac/Makefile
+fi
 cat > .config <<'CONFIG'
 # CONFIG_ALL is not set
 # CONFIG_ALL_KMODS is not set
@@ -28,6 +37,7 @@ CONFIG_PACKAGE_pipit-ac=m
 CONFIG_PACKAGE_luci-app-pipit=m
 CONFIG_OPENSSL_WITH_DTLS=y
 CONFIG_PACKAGE_libopenssl=m
+CONFIG_PACKAGE_liblzma=m
 CONFIG
 make defconfig
 for package in pipit-ac luci-app-pipit; do
@@ -46,6 +56,6 @@ for package in pipit-ac luci-app-pipit; do
   mapfile -t files < <(find bin/packages -name "$package-*.apk" -type f)
   test "${#files[@]}" -eq 1
   archives+=("${files[0]}")
-  cp "${files[0]}" "$root/dist/openwrt-$release-qualcommax-ipq60xx-${files[0]##*/}"
+  cp "${files[0]}" "$root/dist/openwrt-$release-qualcommax-ipq60xx$suffix-${files[0]##*/}"
 done
-APK=$sdk/staging_dir/host/bin/apk "$root/tools/audit-apks.sh" "${archives[@]}"
+PIPIT_VARIANT=$variant APK=$sdk/staging_dir/host/bin/apk "$root/tools/audit-apks.sh" "${archives[@]}"

@@ -31,7 +31,8 @@ grep -q '2013-2023 Niels Lohmann' pipit-ac/src/vendor/LICENSE
 grep -q 'permission notice' pipit-ac/src/vendor/LICENSE
 grep -q 'Apache License' pipit-ac/licenses/Apache-2.0.txt
 grep -q 'modified the upstream work on' pipit-ac/licenses/NOTICE.txt
-for name in musl GCC-exception-3.1 liblzma-0BSD; do
-  test -s "tools/static-licenses/$name.txt"
+test -s tools/static-licenses/musl.txt
+for name in GCC-exception-3.1 liblzma-0BSD; do
+  test -s "pipit-ac/runtime-licenses/$name.txt"
 done
 gitleaks dir . --no-banner --redact=100 --no-color

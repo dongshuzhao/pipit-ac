@@ -84,3 +84,12 @@ for mode in probe legacy modern; do
   PIPIT_TEST_DRIVER="$mode" node tests/native.js build/verify/pipit-ac-static
 done
 ```
+
+## OpenWrt runtime variants
+
+Run `tools/ci-openwrt.sh standard` or `tools/ci-openwrt.sh bundled` on an SDK build host. The second command selects `PIPIT_BUNDLE_RUNTIME=1` before package discovery. Both variants provide the same controller package and LuCI interface. Install one pair only.
+
+- Standard uses the distribution's libstdc++ and liblzma.
+- Bundled links the C++ runtime and liblzma into the controller. It still requires compatible system musl, libgcc, libcrypto and the declared OpenWrt services. Rebuild to pick up fixes to the embedded libraries.
+
+Both CI recipes embed DTLS. Compare the APK dependency list and simulate installation on the actual router before installing. If a feed provides the same package name it may replace a bundled build with the standard build during upgrades.

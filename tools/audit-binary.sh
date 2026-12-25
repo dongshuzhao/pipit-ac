@@ -22,12 +22,20 @@ for bin do
         echo "Static release contains dynamic dependencies" >&2
         exit 1
       fi ;;
-    openwrt)
+    openwrt|bundled)
       readelf -h "$bin" > "$tmp/header"
       grep -q 'Machine:.*AArch64' "$tmp/header"
       grep -Fq '/lib/ld-musl-aarch64.so.1' "$tmp/elf"
       grep -Fq '[libcrypto.so.3]' "$tmp/elf"
-      grep -Fq '[liblzma.so.5]' "$tmp/elf"
+      if [ "$kind" = bundled ]; then
+        if grep -Eq 'NEEDED.*(liblzma|libstdc[+][+]|libpipit-ssl)' "$tmp/elf"; then
+          echo "Bundled APK still requires an external runtime" >&2
+          exit 1
+        fi
+      else
+        grep -Fq '[liblzma.so.5]' "$tmp/elf"
+        grep -Fq '[libstdc++.so.6]' "$tmp/elf"
+      fi
       sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' "$tmp/elf" > "$tmp/deps"
       while read -r lib; do
         case "$lib" in

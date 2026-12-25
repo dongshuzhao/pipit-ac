@@ -2,15 +2,24 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pipit-ac
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-3.0-only AND MIT AND Apache-2.0
+PIPIT_BUNDLE_RUNTIME?=0
+PIPIT_DEPS:=+libstdcpp +liblzma
+PIPIT_RUNTIME_LIBS:=-llzma
+ifeq ($(PIPIT_BUNDLE_RUNTIME),1)
+  PKG_BUILD_DEPENDS:=xz
+  PKG_LICENSE+=AND 0BSD AND (GPL-3.0-or-later WITH GCC-exception-3.1)
+  PIPIT_DEPS:=+libgcc
+  PIPIT_RUNTIME_LIBS:=-static-libstdc++ $(STAGING_DIR)/usr/lib/liblzma.a
+endif
 include $(INCLUDE_DIR)/package.mk
 
 define Package/pipit-ac
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Pipit standalone access point controller
-  DEPENDS:=+libstdcpp +libopenssl +@OPENSSL_WITH_DTLS +liblzma +ca-bundle +curl +rpcd +ubus
+  DEPENDS:=$(PIPIT_DEPS) +libopenssl +@OPENSSL_WITH_DTLS +ca-bundle +curl +rpcd +ubus
 endef
 
 define Package/pipit-ac/conffiles
@@ -27,12 +36,13 @@ endif
 define Build/Compile
 	$(TARGET_CXX) $(TARGET_CPPFLAGS) $(TARGET_CXXFLAGS) -std=c++17 -fexceptions -frtti \
 		-I$(PKG_BUILD_DIR)/vendor $(PKG_BUILD_DIR)/main.cpp -o $(PKG_BUILD_DIR)/pipit-ac \
-		$(TARGET_LDFLAGS) $(PIPIT_TLS_LIBS) -llzma
+		$(TARGET_LDFLAGS) $(PIPIT_TLS_LIBS) $(PIPIT_RUNTIME_LIBS)
 endef
 
 define Package/pipit-ac/install
 	$(INSTALL_DIR) $(1)/usr/share/licenses/pipit-ac
 	$(INSTALL_DATA) ./licenses/*.txt $(1)/usr/share/licenses/pipit-ac/
+	$(if $(filter 1,$(PIPIT_BUNDLE_RUNTIME)),$(INSTALL_DATA) ./runtime-licenses/*.txt $(1)/usr/share/licenses/pipit-ac/)
 	$(INSTALL_DATA) ./src/vendor/LICENSE $(1)/usr/share/licenses/pipit-ac/JSON-LICENSE.txt
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/libexec/rpcd $(1)/etc/config $(1)/etc/init.d
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/pipit-ac $(1)/usr/sbin/
