@@ -38,6 +38,7 @@ The suite creates temporary state and uses a simulated AP on loopback. No hardwa
 
 ## Documentation
 
+- [Feature status and limitations](docs/features.md)
 - [Compatibility matrix and test progress](docs/compatibility.md)
 - [AP specifications from firmware](docs/compatibility.md#ap-specifications-from-firmware)
 - [Controller specifications](docs/specifications.md)
@@ -45,6 +46,7 @@ The suite creates temporary state and uses a simulated AP on loopback. No hardwa
 - [CI, branches and releases](docs/releases.md)
 - [OpenWrt setup, configuration and CLI](docs/openwrt.md)
 - [Architecture and repository layout](docs/architecture.md)
+- [Stock controller dependencies and OpenWrt boundary](docs/openwrt-boundary.md)
 - [Protocol notes and compatibility](docs/protocol.md)
 - [Official logo and SVG variants](design/pipit/README.md)
 - [Roadmap](PLAN.md) and [contributing safely](CONTRIBUTING.md)

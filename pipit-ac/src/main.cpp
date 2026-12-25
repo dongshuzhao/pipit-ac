@@ -85,48 +85,6 @@ Config readConfig(string file) {
   J r = execJson({"ubus", "call", "uci", "get", R"({"config":"pipit"})"});
   return Config(r.at("values"));
 }
-J firmware(J info) {
-  auto model = val(info, "model"), hw = val(info, "hardware");
-  require(!model.empty() && !hw.empty(), "Model and hardware version required");
-  string prefix = model + " V" + hw + "升级软件", title = "No matching package";
-  array<int, 3> best{};
-  for (int p = 1; p <= 3; p++) {
-    J query = {{"crossFilter", J::array()},
-               {"formats", {"zip", "rar"}},
-               {"productClassIds", nullptr},
-               {"pageIndex", p},
-               {"pageSize", 24},
-               {"sortOrder", "DEFAULT"},
-               {"orderDirection", "DESC"},
-               {"isMaterial", true},
-               {"keyword", model.substr(0, model.find("-PoE"))},
-               {"tagIds", nullptr}};
-    auto result = execJson(
-        {"curl", "-q", "-fsS", "--max-time", "3", "--max-filesize", "2097152",
-         "-H", "Content-Type: application/json", "-e",
-         "https://resource.tp-link.com.cn/", "--data-raw", query.dump(),
-         "https://resource.tp-link.com.cn/api/v1/material-center/search"});
-    auto &items = result.at("result").at("collection");
-    for (auto &entry : items) {
-      string t = val(entry, "title");
-      if (val(entry, "softwareType") != "UPGRADE_SOFT" ||
-          t.rfind(prefix, 0) != 0 || t.size() <= prefix.size() + 9)
-        continue;
-      array<int, 3> v{};
-      char a, b;
-      istringstream in(t.substr(prefix.size() + 9));
-      if (in >> v[0] >> a >> v[1] >> b >> v[2] && a == '.' && b == '.' &&
-          v > best) {
-        best = v;
-        title = t;
-      }
-    }
-    if (items.size() < 24)
-      break;
-  }
-  info["latest"] = title;
-  return info;
-}
 sockaddr_un local(string path) {
   sockaddr_un a{};
   a.sun_family = AF_UNIX;
@@ -167,10 +125,7 @@ J client(vector<string> args, string path) {
   check(connect(fd, (sockaddr *)&a, sizeof a));
   sendJson(fd, r);
   shutdown(fd, SHUT_WR);
-  auto result = J::parse(readAll(fd));
-  if (r["method"] == "firmware" && !result.contains("error"))
-    return firmware(result);
-  return result;
+  return J::parse(readAll(fd));
 }
 void serve(Config cfg, string file, string dir, string path) {
   fs::create_directories(dir);

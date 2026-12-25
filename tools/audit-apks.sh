@@ -7,8 +7,12 @@ trap 'rm -rf "$tmp"' EXIT
 kind=openwrt
 if [ "${PIPIT_VARIANT:-standard}" = bundled ]; then kind=bundled; fi
 for archive do
+  "${APK:-apk}" adbdump "$archive" > "$tmp/metadata"
+  if grep -Eq '^    - (curl|ca-bundle)([<>=~]|$)' "$tmp/metadata"; then
+    echo 'Unexpected online firmware dependency' >&2
+    exit 1
+  fi
   if [ "$kind" = bundled ]; then
-    "${APK:-apk}" adbdump "$archive" > "$tmp/metadata"
     if grep -Eq '^    - (libstdcpp|liblzma)' "$tmp/metadata"; then
       echo 'Unexpected bundled package dependency' >&2
       exit 1

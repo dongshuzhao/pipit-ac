@@ -15,6 +15,8 @@ Use one repository named **pipit-ac** and release the controller and web app tog
 
 ## Configuration boundary
 
+See the [OpenWrt integration boundary](openwrt-boundary.md) for stock dependencies, platform responsibilities and remaining integration tests.
+
 UCI is a configuration source. With `--uci`, the Linux entry point reads sections using ubus. With `--config FILE`, it reads a JSON array of equivalent sections directly. Both feed the same validator. The daemon, pipit-ctl and rpcd plugin share one executable on OpenWrt. The CLI and rpcd entry points talk to the daemon through a local Unix socket. Standalone JSON mode needs no running OpenWrt services.
 
 Keep protocol logic independent of LuCI and UCI. A future platform port can replace Linux device binding, the event loop, process execution and service adapters while retaining the message codecs. The current executable targets Linux.

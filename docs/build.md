@@ -32,7 +32,7 @@ make -j1 package/pipit-ac/compile V=s
 make -j1 package/luci-app-pipit/compile V=s
 ```
 
-The SDK recipe links system libssl, libcrypto and liblzma. Check that the actual OpenSSL build supports DTLS. Install through the package manager for that target. The service uses procd and ubus. Firmware lookup additionally uses curl and the CA bundle.
+The SDK recipe links system libssl, libcrypto and liblzma. Check that the actual OpenSSL build supports DTLS. Install through the package manager for that target. The service uses procd and ubus. Neither APK variant requires curl or ca-bundle for firmware management.
 
 ## Direct ARM64 lab build
 

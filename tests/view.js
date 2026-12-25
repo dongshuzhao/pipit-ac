@@ -25,8 +25,8 @@ const form = { Map: class {
 	}
 	render() { return E('form'); }
 }};
-let modal, call, admin = true, consent = false, question;
-global.confirm = message => { question=message; return consent; };
+let modal, call, admin = true;
+global.confirm = () => false;
 const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
@@ -83,19 +83,18 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	assert.equal(modal.button('LED on'),undefined);
 	assert.equal(modal.button('Factory reset'),undefined);
 	data.devices[0].driver='modern';
+	data.devices[0].hardware='3.0';
+	data.devices[0].firmware='1.2.3 Lab';
 	tree.button('Manage').click();
 	assert(modal.button('Reapply configuration'));
 	await modal.button('LED on').click();
 	assert.deepEqual(call, ['led','AP1','on']);
 	modal.button('Factory reset').click();
 	assert.equal(call[0], 'led');
-	await modal.button('Check vendor firmware').click();
-	assert(question.includes('resource.tp-link.com.cn'));
-	assert.equal(call[0], 'led');
-	consent=true;
-	await modal.button('Check vendor firmware').click();
-	assert.equal(call[0],'firmware');
-	consent=false;
+	assert.equal(modal.button('Check vendor firmware'), undefined);
+	assert(JSON.stringify(modal).includes('Reported firmware'));
+	assert(JSON.stringify(modal).includes('1.2.3 Lab'));
+	assert(JSON.stringify(modal).includes('3.0'));
 	const names = [...tree.walk()].filter(e=>e['data-tab']).map(e=>e['data-tab']);
 	assert.deepEqual(names,['aps','clients','overview','events','plan','settings']);
 	const finder = [...tree.walk()].find(e=>e.type==='search');

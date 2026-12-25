@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pipit-ac
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=GPL-3.0-only AND MIT AND Apache-2.0
 PIPIT_BUNDLE_RUNTIME?=0
 PIPIT_DEPS:=+libstdcpp +liblzma
@@ -19,7 +19,7 @@ define Package/pipit-ac
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Pipit standalone access point controller
-  DEPENDS:=$(PIPIT_DEPS) +libopenssl +@OPENSSL_WITH_DTLS +ca-bundle +curl +rpcd +ubus
+  DEPENDS:=$(PIPIT_DEPS) +libopenssl +@OPENSSL_WITH_DTLS +rpcd +ubus
 endef
 
 define Package/pipit-ac/conffiles

@@ -48,5 +48,5 @@ pack() {
  "$apk" adbdump "$file" > "$tmp/check"
  if grep -E '(user|group): ' "$tmp/check" | grep -v ': root$'; then exit 1; fi
 }
-pack pipit-ac 'libc libgcc1 libstdcpp6 libopenssl3>=3.5.0 liblzma rpcd ubus curl ca-bundle' "GPL-3.0-only AND MIT AND Apache-2.0"
+pack pipit-ac 'libc libgcc1 libstdcpp6 libopenssl3>=3.5.0 liblzma rpcd ubus' "GPL-3.0-only AND MIT AND Apache-2.0"
 pack luci-app-pipit "luci-base pipit-ac>=$version"

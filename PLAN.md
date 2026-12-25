@@ -1,5 +1,7 @@
 # Roadmap
 
+See [feature status](docs/features.md) for current behavior and gaps. Track hardware results in the [compatibility matrix](docs/compatibility.md).
+
 ## Validate the controller
 
 1. Verify discovery, DTLS negotiation and session recovery on a spare AP. Record model family, firmware revision, protocol phase and result using synthetic identifiers.

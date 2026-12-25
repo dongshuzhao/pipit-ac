@@ -329,12 +329,8 @@ struct Controller {
     } else {
       require(a.adopted, "AP not adopted");
       if (a.driver == "probe")
-        require(op == "forget" || op == "firmware" || op == "rename",
+        require(op == "forget" || op == "rename",
                 "Probe mode blocks AP commands");
-      if (op == "firmware")
-        return {{"model", a.info["model"]},
-                {"hardware", a.info["hardware"]},
-                {"firmware", a.info["firmware"]}};
       if (op == "rename")
         a.name = v;
       else if (op == "default_led" && (v.empty() || v == "on" || v == "off"))

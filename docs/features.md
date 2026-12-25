@@ -1,0 +1,84 @@
+# Feature status
+
+Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client tracking have been exercised with simulated APs. **No physical AP has completed baseline validation.** See the [compatibility matrix](compatibility.md) for results by model, firmware and host.
+
+| Status | Meaning |
+| --- | --- |
+| Implemented | The software provides the operation. See the last column for evidence or limits. |
+| Encoded | Pipit can send the setting or command. Its effect on a physical AP remains unverified. |
+| Partial | Only the described subset works. |
+| Missing | Pipit has no implementation. |
+| Host | A separate service or the operating system handles this responsibility. |
+
+## Controller and AP management
+
+| Function | Status | Evidence and limits |
+| --- | --- | --- |
+| Passive discovery and AP inventory | Implemented | Listen without replying. Show identity, model, firmware, hardware and source IP when supplied. |
+| Adoption, driver selection and forgetting | Implemented | Manual adoption defaults to Probe. Forgetting removes local state without restoring AP settings. |
+| Join, configuration handshake and keepalive | Implemented | Probe, Legacy and Modern use DTLS over IPv4 UDP 5246. Probe joins without provisioning. |
+| Session and command handling | Implemented | Idle expiry, bounded fragment reassembly, duplicate event replies, retries and per-slot results. See [failure handling](protocol.md#failure-boundaries). |
+| Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. |
+| Configuration readback, drift correction and rollback | Missing | Acknowledgements alone cannot establish the running configuration or undo a partial update. |
+| AP search, filters, aliases and profiles | Implemented | Names are local. The default profile always applies. |
+| Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Driver choice and limits remain manual. |
+| LED state and default | Encoded | Read LED reports, send on/off commands and set a preference for the next join. |
+| Reboot and factory reset | Encoded | A sent command does not confirm a restart or reset. Weekly reboot uses UTC and skips busy, offline and Probe APs. |
+| Firmware management | Partial | Local version inventory only. [Manual updates](openwrt.md#manual-ap-firmware-updates) use an external tool. |
+| AP management addressing, credential changes and replacement | Missing | No transfer of configuration to a replacement device. |
+| Controller failover and IPv6 management transport | Missing | One configured Linux network device. |
+
+## WLANs and radios
+
+| Function | Status | Evidence and limits |
+| --- | --- | --- |
+| WLAN definitions, profiles and AP binding | Implemented | Shared and AP-specific assignments, per-band slots and collision handling. Verify deletion of stale slots on hardware. |
+| Legacy WLAN provisioning | Encoded | Type 9, four 2.4 GHz slots. |
+| Modern WLAN provisioning | Encoded | Types 99 and 118, seven slots per band on 2.4 and 5 GHz. Check [model caveats](compatibility.md) before use. |
+| SSID, broadcast visibility, client limit, isolation and VLAN | Encoded | VLAN 0 selects untagged traffic. Test client connectivity and isolation separately. |
+| Personal security | Encoded | WPA/WPA2 PSK, AES, TKIP, automatic selection and group key interval. Modern adds experimental WPA2/WPA3 mixed mode with AES. |
+| Open WLAN, SAE-only, OWE, explicit PMF and per-client PSKs | Missing | A reported WPA3 capability does not establish SAE negotiation. |
+| Unified SSID across bands | Partial | Configure matching definitions separately. No automatic band steering. |
+| Channel, country and per-radio client limit | Encoded | Modern only. Shared radio settings allow per-AP overrides. Country changes can include template radio parameters. |
+| Beacon interval, DTIM, airtime fairness and radio isolation | Encoded | Modern radio overrides. |
+| OFDMA, target wake time and MU beamforming | Encoded | Modern radio overrides. Support varies by AP. |
+| TX power, channel width, protocol mode and radio on/off | Missing | Reported power limits are read-only. |
+| WLAN schedules, bandwidth limits and MAC filters | Missing | No per-WLAN enforcement. |
+| 6 GHz and multi-link operation | Missing | Extended association handling covers single-link requests only. |
+
+See [controller specifications](specifications.md) for driver limits and [firmware specifications](compatibility.md#ap-specifications-from-firmware) for the limits declared by individual APs.
+
+## Clients, roaming and network policy
+
+| Function | Status | Evidence and limits |
+| --- | --- | --- |
+| Associations, moves and departures | Implemented | Tracks AP, radio, slot, SSID and client MAC. Simulations cover delayed departures and replayed events. |
+| Client inventory and signal | Implemented | Aliases, search, filters, IPv4/IPv6 observations, RSSI and first-seen time. VLAN comes from the mapped WLAN. |
+| Link and traffic reports | Implemented | Rate, throughput, retry, loss and increments when supplied. No persistent traffic totals or charts. |
+| Association snapshot | Implemented | [Ownership rules](architecture.md#station-ownership) exclude departed clients and unconfirmed mappings. A snapshot cannot guarantee ordering with DHCP. |
+| Authentication and association replies | Partial | Responds to understood protocol exchanges. No configurable admission decision. |
+| Individual disconnect, blacklist, whitelist and temporary blocks | Missing | No per-client enforcement. |
+| Weak signal monitoring | Implemented | Separate warning thresholds per band and recent events. |
+| Weak-client admission and removal thresholds | Encoded | Modern AP settings. No coordinated steering. |
+| 802.11k/v/r, roaming candidates and load balancing | Missing | Pipit can observe movement between APs. |
+| Channel planning | Partial | Local suggestions use client counts and channel pools. No spectrum scan, automatic application, power optimization or schedule. |
+| Mesh pairing, backhaul and physical topology | Missing | A mesh flag can appear in capability reports. |
+| AP Ethernet ports, trunk configuration, PoE and IPTV bridging | Missing | A trunk flag can appear in capability reports. |
+| Enterprise WLANs, 802.1X, RADIUS and captive portal | Missing | No authentication server, accounting or portal policy. |
+| SSID-aware DHCP | Missing | No event subscription, admission synchronization or per-SSID gateway and DNS adapter. |
+| DHCP service, routing, switching, firewall and VPN | Host | Configure separately on the host network. Pipit manages the AP control plane. |
+
+## Deployment and operations
+
+| Function | Status | Evidence and limits |
+| --- | --- | --- |
+| Standalone Linux controller | Implemented | C++17, JSON configuration, validation, local CLI and Unix socket. Static musl builds for x86-64 and ARM64. |
+| OpenWrt and ImmortalWrt packages | Implemented | Standard and bundled APK variants. The bundled controller embeds libstdc++ and liblzma. See [build options](build.md#openwrt-runtime-variants). |
+| UCI, procd, ubus, rpcd and upgrade backup integration | Implemented | [Router validation](compatibility.md#host-and-interface-validation) remains pending for installation, service lifecycle and permissions. |
+| LuCI management and monitoring | Implemented | Mock tests cover rendering and actions. Includes separate monitoring permissions, host resources, interface traffic and a logical AP → WLAN → client tree. |
+| State and history | Partial | Controller identity, adoptions, assignments and aliases persist. Client observations and the last 40 events stay in memory. LuCI can export events. |
+| Build and distribution | Implemented | CI builds source, Linux binaries and APKs. [Publishing](releases.md) is a separate tag workflow. |
+
+## Maintaining this matrix
+
+Update the affected row when behavior changes. Link a test or describe the remaining limitation. Record physical results by model and firmware in the [compatibility matrix](compatibility.md#recording-a-hardware-result). Keep future priorities in the [roadmap](../PLAN.md).

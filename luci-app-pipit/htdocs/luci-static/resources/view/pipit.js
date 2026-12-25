@@ -69,14 +69,17 @@ function manage(ap, data, refresh) {
 	const pending = ap.status === 'pending';
 	const id = ap.identity;
 	const details = E('div', {}, [
-		E('p', {}, [text([id, ap.source_ip, ap.hardware, ap.firmware].filter(Boolean).join(' · '))])
+		E('p', {}, [text([id, ap.source_ip].filter(Boolean).join(' · '))]),
+		table([_('Model'), _('Hardware revision'), _('Reported firmware')],
+			[[ap.model || '—', ap.hardware || '—', ap.firmware || '—']]),
+		E('p', {class:'description'}, [text(_('For manual updates, confirm the hardware revision on the device and use its supported update tool. Pipit does not download or install firmware.'))])
 	]);
 	async function send(action, value = '') {
 		try {
 			const result = await actionCall(action, id, value);
 			if (result.error) throw Error(result.error);
 			ui.hideModal();
-			ui.addNotification(null, E('p', {}, [text(result.latest || _('Request accepted'))]), 'info');
+			ui.addNotification(null, E('p', {}, [text(_('Request accepted'))]), 'info');
 			await refresh();
 		} catch (e) {
 			ui.addNotification(null, E('p', {}, [text(e.message)]));
@@ -149,11 +152,7 @@ function manage(ap, data, refresh) {
 					send('country', country.value);
 			}));
 		details.append(
-			button(_('LED on'), () => send('led', 'on')), button(_('LED off'), () => send('led', 'off')),
-			button(_('Check vendor firmware'), () => {
-				if (confirm(_('Send the AP model search term to resource.tp-link.com.cn? The vendor can see your public IP address.')))
-					return send('firmware');
-			}));
+			button(_('LED on'), () => send('led', 'on')), button(_('LED off'), () => send('led', 'off')));
 		details.append(E('h4', {}, [_('Network results')]), table([_('Slot'), 'SSID', _('Operation'), _('Result')],
 			Object.entries(ap.apply_slots).map(([slot, r]) => [slot, r.ssid, r.op, r.message || r.state])));
 		for (const [action, title] of [['reboot', _('Reboot')], ['factory_reset', _('Factory reset')]])

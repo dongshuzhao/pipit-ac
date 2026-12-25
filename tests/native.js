@@ -128,6 +128,7 @@ async function exercise(){
  assert((await call('default_led','on')).error);
  if(driver!=='probe')assert((await call('driver',driver)).ok);
  discover(report());await delay(250);assert.equal(responses,1);
+ assert((await call('firmware')).error);
  assert((await call('rename','Office')).ok);
  assert((await call('rename','a'.repeat(51))).error);
  if(driver!=='probe'){

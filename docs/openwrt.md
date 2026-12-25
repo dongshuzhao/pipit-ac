@@ -88,7 +88,7 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 
 - `pipit-ctl status` and `ubus call pipit status` include APs, sessions, stations, counters and recent events.
 - `pipit-ctl associations` returns [mapped joins](architecture.md). Status and downloaded events contain device identifiers.
-- `pipit-ctl ACTION IDENTITY [VALUE]` supports preview, adopt, driver, assign, reapply, rename, client_name, led, default_led, country and firmware. Assignment takes comma-separated additional profiles. Firmware lookup sends the model search term to the vendor via curl. It installs nothing.
+- `pipit-ctl ACTION IDENTITY [VALUE]` supports preview, adopt, driver, assign, reapply, rename, client_name, led, default_led and country. Assignment takes comma-separated additional profiles.
 - Forget, reboot and factory_reset require the AP identity again as the value. Reset may erase settings. Forgetting an AP cannot restore the previous configuration. Scheduled reboots use UTC and skip busy, offline and probe devices.
 - On failure inspect the error and slot results before reapplying. Reapply cannot undo a partial change. Older APs may fail to negotiate DTLS with the host's OpenSSL policy.
 
@@ -102,4 +102,8 @@ For monitoring, grant only read access to the rpcd group `luci-app-pipit`. It in
 
 The packaged service restricts the configuration file to mode 0600 and its state directory to 0700. System upgrade backups can contain Wi-Fi keys, the controller private key, AP identities and client aliases. Store backups encrypted with restricted access. Keep diagnostic databases, status snapshots and event exports out of public reports.
 
-The firmware search is optional. LuCI requests confirmation before sending the AP model search term to resource.tp-link.com.cn over HTTPS. The vendor also sees the request's public IP address. Running the firmware action directly from the CLI or RPC initiates the request immediately.
+## Manual AP firmware updates
+
+In LuCI, open **Access points → Manage** or run `pipit-ctl status` to see the model, hardware revision and firmware version last reported by the AP. Missing fields mean the AP did not supply them. Pipit makes no online firmware requests.
+
+Use the manufacturer's supported update procedure for that exact AP model, hardware revision and operating mode. Verify the device label before selecting an image. Pipit cannot upload or install it. OpenWrt sysupgrade updates the router itself and must never receive an AP image. After the AP returns, check a fresh discovery report and confirm client connectivity.
