@@ -27,6 +27,12 @@ pipit-ctl status
 
 Use `/etc/init.d/pipit enable` separately if the service should start at boot. The UCI flag and boot registration are independent. A pending device gets no discovery reply. In discovery-only mode even previously adopted APs receive no response.
 
+## Follow an OpenWrt network
+
+Set `option network 'lab'` to use the logical network named lab in OpenWrt. This takes precedence over `option interface`. Start the service through its init script so it can wait for the network to obtain IPv4. A change to the active device or IPv4 address restarts Pipit, which interrupts the controller session. When the network loses IPv4, the daemon stops and resumes when it can bind again.
+
+Configurations that select a Linux device directly still need a restart after an address change. The logical-network lifecycle has been simulated and awaits router validation.
+
 ## Choose a mode
 
 | Mode | Behavior |

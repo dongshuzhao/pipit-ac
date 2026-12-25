@@ -70,7 +70,7 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	assert.equal(heading.children[1], 'Pipit AP Controller');
 	assert.deepEqual(fs.readFileSync('luci-app-pipit/htdocs' + logo.src),
 		fs.readFileSync('design/pipit/pipit.svg'));
-	assert(fields.includes('twt') && fields.includes("key") && ["max_sta","discovery_only","isolate","aps","rekey","warn2","reboot_time","channel"].every(k=>fields.includes(k)));
+	assert(fields.includes('twt') && fields.includes("key") && ["max_sta","network","discovery_only","isolate","aps","rekey","warn2","reboot_time","channel"].every(k=>fields.includes(k)));
 	tree.button('Manage').click();
 	await modal.button('Preview').click();
 	assert.deepEqual(call,['preview','AP1','probe']);

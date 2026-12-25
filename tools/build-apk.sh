@@ -35,6 +35,7 @@ ln -s pipit-ac "$srv/usr/sbin/pipit-ctl"
 ln -s ../../sbin/pipit-ac "$srv/usr/libexec/rpcd/pipit"
 install -Dm600 pipit-ac/files/config "$srv/etc/config/pipit"
 install -Dm755 pipit-ac/files/init "$srv/etc/init.d/pipit"
+install -Dm644 pipit-ac/files/iface "$srv/etc/hotplug.d/iface/90-pipit"
 install -Dm644 pipit-ac/files/backup "$srv/lib/upgrade/keep.d/pipit"
 mkdir -p "$ui/www"
 cp -R luci-app-pipit/root/* "$ui/"
@@ -48,5 +49,5 @@ pack() {
  "$apk" adbdump "$file" > "$tmp/check"
  if grep -E '(user|group): ' "$tmp/check" | grep -v ': root$'; then exit 1; fi
 }
-pack pipit-ac 'libc libgcc1 libstdcpp6 libopenssl3>=3.5.0 liblzma rpcd ubus' "GPL-3.0-only AND MIT AND Apache-2.0"
+pack pipit-ac 'libc libgcc1 libstdcpp6 libopenssl3>=3.5.0 liblzma rpcd ubus jsonfilter' "GPL-3.0-only AND MIT AND Apache-2.0"
 pack luci-app-pipit "luci-base pipit-ac>=$version"

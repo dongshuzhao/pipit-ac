@@ -3,7 +3,7 @@ START=95
 USE_PROCD=1
 
 start_service() {
-	local enabled device
+	local enabled device network address=""
 	# Restored configurations and controller keys may predate restrictive modes.
 	chmod 600 /etc/config/pipit || return 1
 	mkdir -p /etc/pipit || return 1
@@ -11,10 +11,18 @@ start_service() {
 	config_load pipit
 	config_get_bool enabled main enabled 0
 	[ "$enabled" = 1 ] || return 0
-	config_get device main interface
+	config_get device main interface br-lan
+	config_get network main network
+	if [ -n "$network" ]; then
+		. /lib/functions/network.sh
+		network_is_up "$network" || return 0
+		network_get_device device "$network" || return 0
+		network_get_ipaddr address "$network" || return 0
+		[ -n "$device" ] && [ -n "$address" ] || return 0
+	fi
 	procd_open_instance main
 	procd_set_param command /usr/sbin/pipit-ac --uci
-	procd_set_param env PIPIT_DEVICE="$device"
+	procd_set_param env PIPIT_DEVICE="$device" PIPIT_IPV4="$address"
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1
@@ -23,7 +31,7 @@ start_service() {
 
 reload_service() {
 	/usr/sbin/pipit-ac --uci --check || return 1
-	start
+	start || return 1
 	[ -S /var/run/pipit/control ] && procd_send_signal pipit main HUP 2>/dev/null || true
 }
 

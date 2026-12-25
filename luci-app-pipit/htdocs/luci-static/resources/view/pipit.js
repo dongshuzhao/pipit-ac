@@ -407,6 +407,7 @@ return view.extend({
 			field(form.Flag,'enabled',_('Enable controller'),null,'0');
 			field(form.Flag,'discovery_only',_('Discovery only'),null,'0').description=_('Listen without replying. Closes active sessions and suspends scheduled operations.');
 			field(form.Value,'interface',_('Network device'),null,'br-lan','maxlength(15)');
+			field(form.Value,'network',_('OpenWrt network'),null,null,'uciname').description=_('Optional logical network name, such as lan. When set, Pipit uses its active device and IPv4 address.');
 			field(form.Value,'grace',_('Departure grace (seconds)'),null,'15','range(0,600)');
 			field(form.Value,'retention',_('Client retention (days)'),null,'7','range(1,365)');
 			field(form.Flag,'monitor',_('Log weak signal events'),null,'0').description=_('Monitoring only. Does not force a client to roam.');

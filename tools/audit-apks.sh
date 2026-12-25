@@ -28,6 +28,7 @@ for file in Apache-2.0.txt NOTICE.txt; do
   cmp "$root/pipit-ac/licenses/$file" "$licenses/pipit-ac/$file"
 done
 test "$(stat -c %a "$tmp/etc/config/pipit")" = 600
+cmp "$root/pipit-ac/files/iface" "$tmp/etc/hotplug.d/iface/90-pipit"
 if [ "$kind" = bundled ]; then
   for file in GCC-exception-3.1.txt liblzma-0BSD.txt; do
     cmp "$root/pipit-ac/runtime-licenses/$file" "$licenses/pipit-ac/$file"

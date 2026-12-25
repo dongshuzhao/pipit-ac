@@ -22,8 +22,8 @@ const rows=[main,{...wlan,isolate:1,rekey:600,vlan:19,aps:[id]},
 let server,tls,peer;
 function config(data){fs.writeFileSync(file,JSON.stringify(data));}
 function run(...args){return cp.spawnSync(exe[0],[...exe.slice(1),...args],{encoding:'utf8'});}
-async function start(){
- server=cp.spawn(exe[0],[...exe.slice(1),'--config',file,'--state',dir,'--socket',sock],{stdio:'inherit'});
+async function start(source=['--config',file]){
+ server=cp.spawn(exe[0],[...exe.slice(1),...source,'--state',dir,'--socket',sock],{stdio:'inherit'});
  for(let i=0;i<200&&!fs.existsSync(sock);i++){assert.equal(server.exitCode,null);await delay(50);}
  assert(fs.existsSync(sock));
 }
@@ -77,6 +77,21 @@ async function exercise(){
  const old=process.env.PATH;
  process.env.PATH=dir+':'+old;
  assert.equal(run('--uci','--check').status,0);
+ const logical={...values,main:{'.type':'controller','.name':'main',network:'lab'}};
+ fs.writeFileSync(dir+'/uci',JSON.stringify({values:logical}));
+ assert.equal(run('--uci','--check').status,0);
+ const unresolved=run('--uci','--state',dir,'--socket',sock);
+ assert.equal(unresolved.status,1);
+ assert.match(unresolved.stderr,/OpenWrt service/);
+ if(driver==='probe'){
+  process.env.PIPIT_DEVICE='lo';
+  process.env.PIPIT_IPV4='127.0.0.1';
+  await start(['--uci']);
+  assert(Array.isArray((await call('status')).devices));
+  await stop();
+  delete process.env.PIPIT_DEVICE;
+  delete process.env.PIPIT_IPV4;
+ }
  fs.writeFileSync(dir+"/uci",malformed);
  assert.equal(run("--uci","--check").stderr.trim(),"Invalid JSON data");
  fs.writeFileSync(dir+"/uci",JSON.stringify({values}));

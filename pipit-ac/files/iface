@@ -1,0 +1,19 @@
+# Sourced by OpenWrt hotplug-call. Keep the event environment local.
+(
+	case "$ACTION" in
+		ifup|ifdown|ifupdate) ;;
+		*) exit 0 ;;
+	esac
+	[ -n "$INTERFACE" ] || exit 0
+	config_load pipit
+	config_get_bool pipit_enabled main enabled 0
+	[ "$pipit_enabled" = 1 ] || exit 0
+	config_get pipit_network main network
+	[ "$pipit_network" = "$INTERFACE" ] || exit 0
+
+	# The service can be registered without an instance while waiting for IPv4.
+	# A manual stop removes the service entry and prevents hotplug from starting it.
+	pipit_service=$(ubus call service list '{"name":"pipit"}') || exit 0
+	[ -n "$(printf '%s\n' "$pipit_service" | jsonfilter -e '@.pipit')" ] || exit 0
+	/etc/init.d/pipit start
+)

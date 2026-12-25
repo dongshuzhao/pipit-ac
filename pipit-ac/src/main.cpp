@@ -79,11 +79,23 @@ J execJson(vector<string> args) {
   require(rc == 0, args[0] + " failed");
   return J::parse(output);
 }
-Config readConfig(string file) {
+Config readConfig(string file, bool validate = false) {
   if (!file.empty())
     return Config(J::parse(ifstream(file)));
   J r = execJson({"ubus", "call", "uci", "get", R"({"config":"pipit"})"});
-  return Config(r.at("values"));
+  auto &rows = r.at("values");
+  // The OpenWrt service resolves netifd networks before launching the daemon.
+  for (auto &row : rows) {
+    if (val(row, ".type") != "controller" || val(row, "network").empty())
+      continue;
+    const char *device = getenv("PIPIT_DEVICE");
+    const char *address = getenv("PIPIT_IPV4");
+    require(validate || (device && *device && address && *address),
+            "Start the logical network through the OpenWrt service");
+    // Syntax checking works while the logical network is down.
+    row["interface"] = device && *device ? device : "br-lan";
+  }
+  return Config(rows);
 }
 sockaddr_un local(string path) {
   sockaddr_un a{};
@@ -131,10 +143,18 @@ void serve(Config cfg, string file, string dir, string path) {
   fs::create_directories(dir);
   fs::create_directories(fs::path(path).parent_path());
   FD udp(socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0));
-  ifreq iface{};
-  strcpy(iface.ifr_name, cfg.device.c_str());
-  check(ioctl(udp, SIOCGIFADDR, &iface));
-  auto addr = reinterpret_cast<sockaddr_in *>(&iface.ifr_addr)->sin_addr;
+  in_addr addr{};
+  const char *configuredAddress = file.empty() ? getenv("PIPIT_IPV4") : nullptr;
+  if (configuredAddress && *configuredAddress) {
+    require(inet_pton(AF_INET, configuredAddress, &addr) == 1 &&
+                addr.s_addr != INADDR_ANY,
+            "Invalid management IPv4 address");
+  } else {
+    ifreq iface{};
+    strcpy(iface.ifr_name, cfg.device.c_str());
+    check(ioctl(udp, SIOCGIFADDR, &iface));
+    addr = reinterpret_cast<sockaddr_in *>(&iface.ifr_addr)->sin_addr;
+  }
   check(setsockopt(udp, SOL_SOCKET, SO_BINDTODEVICE, cfg.device.c_str(),
                    cfg.device.size() + 1));
   sockaddr_in bindAddr{};
@@ -236,7 +256,7 @@ int main(int argc, char **argv) {
         throw runtime_error("Unknown argument");
     }
     require(uci == file.empty(), "Use --uci or --config FILE");
-    auto cfg = readConfig(file);
+    auto cfg = readConfig(file, validate);
     if (!validate)
       serve(cfg, file, dir, path);
   } catch (const exception &e) {

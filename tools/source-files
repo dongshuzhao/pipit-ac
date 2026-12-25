@@ -32,6 +32,7 @@ luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json
 pipit-ac/Makefile
 pipit-ac/files/backup
 pipit-ac/files/config
+pipit-ac/files/iface
 pipit-ac/files/init
 pipit-ac/licenses/Apache-2.0.txt
 pipit-ac/licenses/GPL-3.0.txt
@@ -92,6 +93,7 @@ pipit-ac/src/vendor/nlohmann/ordered_map.hpp
 pipit-ac/src/vendor/nlohmann/thirdparty/hedley/hedley.hpp
 pipit-ac/src/vendor/nlohmann/thirdparty/hedley/hedley_undef.hpp
 tests/native.js
+tests/openwrt-init.sh
 tests/view.js
 tools/OpenSSL-LICENSE.txt
 tools/audit-apks.sh

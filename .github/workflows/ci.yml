@@ -73,6 +73,7 @@ jobs:
           tar -xzf dist/*-musl-static.tar.gz -C "$RUNNER_TEMP"
           cmp build/pipit-ac-static "$RUNNER_TEMP/pipit-ac-static"
           node tests/view.js
+          sh tests/openwrt-init.sh
           for mode in probe legacy modern; do
             PIPIT_TEST_DRIVER=$mode node tests/native.js "$RUNNER_TEMP/pipit-ac-static"
           done

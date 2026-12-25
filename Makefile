@@ -18,6 +18,7 @@ static:
 
 test: $(BIN)
 	node tests/view.js
+	sh tests/openwrt-init.sh
 	@set -e; for mode in probe legacy modern; do \
 	  PIPIT_TEST_DRIVER=$$mode node tests/native.js $(RUNNER) $(BIN); \
 	done
