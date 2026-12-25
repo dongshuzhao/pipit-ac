@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "capabilities.hpp"
 #include "events.hpp"
 #include "session.hpp"
 struct AP {
-  J info;
+  J info, discoveryReport;
+  unsigned invalidReports = 0;
   vector<string> profiles = {"default"};
   bool adopted = false;
   string driver = "probe";
@@ -89,6 +91,11 @@ struct Controller {
       names.push_back(k);
     for (auto &[id, a] : aps) {
       J d = a.info;
+      d["invalid_capabilities"] = a.invalidReports;
+      if (a.session && !a.session->joinReport.is_null())
+        d["capabilities"] = a.session->joinReport;
+      else if (!a.discoveryReport.is_null())
+        d["capabilities"] = a.discoveryReport;
       d.update({{"status", a.adopted ? "adopted" : "pending"},
                 {"driver", a.driver},
                 {"session", a.epoch},
@@ -485,6 +492,8 @@ struct Controller {
       return;
     }
     if (t == 3 || t == 5 || t == 11) {
+      if (t == 3)
+        s.joinReport = readCapabilities(m, 16, a.invalidReports);
       s.phase = t == 3 ? "join" : t == 5 ? "configure" : "change_state";
       s.sendControl(t == 11 ? msg(12, x)
                             : handshakeReply(t, x, ip, a.driver != "modern"));
@@ -538,6 +547,7 @@ struct Controller {
         return;
       if (a.adopted && !cfg.discoveryOnly)
         validateDriver(a.driver, val(d, "model"), cfg.merge(a.profiles, id));
+      a.discoveryReport = readCapabilities(m, 21, a.invalidReports);
       a.info = d;
       a.info["source_ip"] = addr;
       a.last = nowSec();

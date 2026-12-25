@@ -28,7 +28,8 @@ const form = { Map: class {
 let modal, call, admin = true, consent = false, question;
 global.confirm = message => { question=message; return consent; };
 const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
-	status: 'pending', model: '<test>'}], profiles: ['default', 'office'], countries: ['CN'], events: []};
+	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
+		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
 const rpc = {declare(spec) {
 	return async (...args) => {
 		if (spec.object === "system") return {uptime:100,load:[65536],memory:{free:1024,total:2048}};
@@ -54,6 +55,11 @@ const view = new Function('view','rpc','ui','form','E','document','Node','_','po
 	const monitor = await view.render();
 	assert.equal(fields.length,0);
 	assert(!monitor.button('Manage'));
+	const report = [...monitor.walk()].find(n => n.tag === 'details');
+	assert(JSON.stringify(report).includes('Unverified discovery'));
+	assert(JSON.stringify(report).includes('WPA3 No'));
+	assert(!JSON.stringify(report).includes('11ax'));
+	delete data.devices[0].capabilities;
 	assert(![...monitor.walk()].some(n => n['data-tab']==='settings'));
 	admin = true;
 	const tree = await view.render();

@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "protocol.hpp"
+
+// AP database reports use counted byte-sized TLVs inside a regular vendor TLV.
+template <class Visit>
+void attributes(const string &data, size_t pos, unsigned count, Visit visit) {
+  while (count--) {
+    require(pos + 2 <= data.size());
+    unsigned k = u(data, pos), n = u(data, pos + 1);
+    pos += 2;
+    require(pos + n <= data.size());
+    visit(k, data.substr(pos, n));
+    pos += n;
+  }
+  require(pos == data.size());
+}
+
+J radioLimits(const string &v) {
+  require(v.size() >= 4 && u(v, 0) <= 1);
+  J r = {{"band_ghz", u(v, 0) ? "5" : "2.4"}};
+  static const char *const names[] = {
+      nullptr, "max_ssids", "max_stations", "max_tx_power", "min_tx_power",
+      "default_tx_power", "ac", nullptr, "default_width_mode", "mhz160",
+      "ax", "real_max_tx_power", "real_min_tx_power", "real_default_tx_power",
+      "mhz80p80", nullptr, "tx_streams", "rx_streams", "wpa3", nullptr,
+      nullptr, "be", "mhz240"};
+  attributes(v, 4, u(v, 1), [&](unsigned k, const string &b) {
+    if (k >= sizeof(names) / sizeof(*names) || !names[k])
+      return;
+    auto key = names[k];
+    require(!r.contains(key));
+    if (k <= 5 || (k >= 11 && k <= 13)) {
+      require(b.size() == 2);
+      r[key] = num(b, 0);
+    } else {
+      require(b.size() == 1);
+      if (k == 8 || k == 16 || k == 17)
+        r[key] = u(b, 0);
+      else
+        r[key] = u(b, 0) != 0;
+    }
+  });
+  for (int i = 1; i <= 4; ++i)
+    require(r.contains(names[i]));
+  return r;
+}
+
+J capabilityReport(const string &v) {
+  require(v.size() >= 16 && u(v, 0) <= 1);
+  J report = {{"version", u(v, 0)}, {"vendor", u(v, 1)},
+              {"hardware", to_string(u(v, 2)) + "." + to_string(u(v, 3))},
+              {"model_id", wide(v, 4)}, {"radios", J::array()}};
+  attributes(v, 16, u(v, 15), [&](unsigned k, const string &b) {
+    if (k == 7) {
+      auto &radios = report["radios"];
+      require(radios.size() < 8);
+      radios.push_back(radioLimits(b));
+    } else if (k == 5 || k == 8 || k == 12) {
+      auto key = k == 5 ? "trunk" : k == 8 ? "cloud_upgrade" : "mesh";
+      require(b.size() == 1 && !report.contains(key));
+      report[key] = u(b, 0) != 0;
+    }
+    // Ignore names, hardware IDs and unrecognized extensions.
+  });
+  require(!report["radios"].empty());
+  return report;
+}
+
+// Optional telemetry must never interrupt the handshake.
+J readCapabilities(const string &m, size_t start, unsigned &invalid) {
+  J result;
+  try {
+    for (auto &[t, b] : fields(m, start)) {
+      if (t != 37 || b.size() < 8 || wide(b, 0) != 0x12345678 ||
+          num(b, 6) != 81)
+        continue;
+      require(result.is_null() && b.size() >= 10 && num(b, 8) == b.size() - 10);
+      result = capabilityReport(b.substr(10));
+      result["source"] = start == 21 ? "discovery" : "join";
+    }
+  } catch (const runtime_error &) {
+    ++invalid;
+    return nullptr;
+  }
+  return result;
+}

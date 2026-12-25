@@ -100,6 +100,8 @@ J parseAP(const string &s) {
           d[k == 2 ? "hardware" : "firmware"] = b.substr(0, b.find(char(0)));
       }
     if (t == 37) {
+      if (v.size() >= 8 && wide(v, 0) == 0x12345678 && num(v, 6) == 81)
+        continue;
       auto p = v.find("TL-");
       if (p != string::npos) {
         size_t e = p;

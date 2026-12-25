@@ -8,6 +8,14 @@ See the [compatibility matrix](compatibility.md) for analyzed firmware and test 
 
 The AP database parsers in both controller builds contain field checks for per-radio SSID and station limits, power, streams, WPA3, 802.11ac/ax, 160 MHz and 80+80 MHz. The R5010 build also contains checks for 802.11be and 240 MHz. These checks describe the parser's vocabulary. Actual reports, field encodings and the timing of database updates still need validation.
 
+### AP capability reports
+
+The experimental decoder follows the XAP3000GI V2 serializer and R5010 discovery and join parsers. It accepts versions 0 and 1. The first four bytes carry version, vendor and hardware major/minor. The model ID starts at offset 4 in network byte order. Byte 15 counts attributes starting at offset 16. Each attribute has a one-byte type and one-byte value length. Type 7 contains a band code, an attribute count and two more header bytes before the nested attributes.
+
+Each radio needs four 16-bit limits (SSID count, station count, maximum and minimum TX power). Power values are raw. Optional flags can be absent, false or true. Unknown attributes are skipped by length. A bad length, unsupported band, duplicate decoded field, missing limit or more than eight radios discards the report. The device's `invalid_capabilities` counter helps diagnose rejected data.
+
+Read `devices[].capabilities` in status or expand **Reported capabilities** in the LuCI AP list. A current DTLS join report takes precedence over unverified discovery data. Reports stay in memory. They never select drivers, change configuration or authorize higher limits. A missing report says nothing about support. Compare each report with the applicable firmware revision during isolated testing.
+
 ## Wire behavior
 
 | Vendor elements | Meaning | Handling |
@@ -19,7 +27,7 @@ The AP database parsers in both controller builds contain field checks for per-r
 | 31 | Station list | Add observations without replacing a newer join on another endpoint. |
 | 56, 57 | LED report and command | Distinguish observed state from a requested default. |
 | 77 | Address list | Decode all IPv4 and IPv6 records after validating the full list. |
-| 81 | AP database report | Registered in all six images. [Capability evidence](compatibility.md#ap-database-evidence) only. No Pipit decoder yet. |
+| 81 | AP database report | Registered in all six images. Decode [reported capabilities](compatibility.md#ap-database-evidence) during discovery and join. Synthetic tests only. |
 | 82 | Station statistics | Decode RSSI, negotiated rate, retry, loss, throughput and traffic deltas. |
 | 118 | Private configuration | Send a compressed wireless section for modern profiles. |
 | 138 → 139 | Extended association | Single-link requests only. Reject unhandled multi-link data. |

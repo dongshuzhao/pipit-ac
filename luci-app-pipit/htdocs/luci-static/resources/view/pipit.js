@@ -228,6 +228,27 @@ function exportEvents(events) {
 	setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
+function reportedModel(ap) {
+	const c = ap.capabilities;
+	if (!c?.radios?.length) return ap.model;
+	const flags = (obj, names) => Object.entries(names)
+		.filter(([k]) => typeof obj[k] === 'boolean')
+		.map(([k,label]) => label + ' ' + (obj[k] ? _('Yes') : _('No'))).join(' · ') || '—';
+	const rows = c.radios.map(r => [
+		r.band_ghz + ' GHz', r.max_ssids, r.max_stations,
+		r.min_tx_power + '–' + r.max_tx_power,
+		(r.tx_streams ?? '—') + ' / ' + (r.rx_streams ?? '—'),
+		flags(r,{ac:'11ac',ax:'11ax',be:'11be',wpa3:'WPA3',mhz160:'160 MHz',mhz80p80:'80+80 MHz',mhz240:'240 MHz'})
+	]);
+	return E('div', {}, [text(ap.model), E('details', {}, [
+		E('summary', {}, [text(_('Reported capabilities'))]),
+		E('div', {}, [text([c.source === 'join' ? _('DTLS join') : _('Unverified discovery'),
+			_('Model ID') + ' ' + c.model_id, _('Hardware') + ' ' + c.hardware].join(' · '))]),
+		E('div', {}, [text(flags(c,{mesh:_('Mesh'),trunk:_('Trunk'),cloud_upgrade:_('Cloud upgrade')}))]),
+		table([_('Band'), _('Max SSIDs'), _('Max clients'), _('TX range'), _('TX / RX streams'), _('Features')], rows)
+	])]);
+}
+
 function monitoring(refresh, admin) {
 	const aps = listing(_('Access points'), [_('Name / MAC'), _('Model'), 'IPv4', _('State'),
 		_('Band · configured channel · clients / limit'), _('Profiles'), _('Apply'), ''],
@@ -240,7 +261,7 @@ function monitoring(refresh, admin) {
 			return {tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
 				search:[a.name,a.identity,a.model,a.source_ip], cells:[
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
-				a.model, a.source_ip, state(a), a.status === 'pending' ? null : E('div', {}, radios),
+				reportedModel(a), a.source_ip, state(a), a.status === 'pending' ? null : E('div', {}, radios),
 				a.profiles.join(', '), [a.driver,a.apply_status].filter(Boolean).join(' · '), admin ? button(_('Manage'), () => manage(a, data, refresh)) : null]};
 		}));
 	const clients = listing(_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',

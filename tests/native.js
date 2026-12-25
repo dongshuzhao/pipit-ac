@@ -33,10 +33,25 @@ async function call(method,value='',identity=id){
  c.on('data',b=>text+=b);
  c.write(JSON.stringify({method,identity,value})+'\n');await once(c,'end');return JSON.parse(text);
 }
-function discover(){
+function report(radios=1,version=0){
+ const header=Buffer.alloc(16);
+ header[0]=version;header[2]=3;header.writeUInt32BE(0x81234567,4);
+ header[15]=3+radios;
+ const radio=band=>{
+  const body=Buffer.from([band,9,0,0,1,2,0,7,2,2,1,0,3,2,0,22,4,2,0,3,
+   10,1,1,18,1,band,16,1,2,17,1,2,201,1,7]);
+  return Buffer.concat([Buffer.from([7,body.length]),body]);
+ };
+ const payload=Buffer.concat([header,Buffer.from([12,1,1,9,32]),Buffer.alloc(32,88),
+  Buffer.from([1,7]),Buffer.from('TL-FAKE'),...Array.from({length:radios},(_,i)=>radio(i%2))]);
+ const envelope=Buffer.from('0025000012345678005100510000','hex');
+ envelope.writeUInt16BE(payload.length+10,2);envelope.writeUInt16BE(payload.length,12);
+ return Buffer.concat([envelope,payload]);
+}
+function discover(extra=Buffer.alloc(0)){
  const h=Buffer.from('0010430000000000000000010100000000000000000026000e0000000000040006020000000001','hex');
  const model=Buffer.from(driver==='modern'?'TL-XAP3000GI-PoE':'TL-AP306I-PoE');
- const message=Buffer.concat([h,Buffer.from([0,37,0,model.length]),model]);
+ const message=Buffer.concat([h,Buffer.from([0,37,0,model.length]),model,extra]);
  message.writeUInt16BE(message.length-13,13);
  udp.send(message,5246,'127.0.0.1');
 }
@@ -83,6 +98,25 @@ async function exercise(){
  discover();await delay(250);
  assert.equal(responses,0);
  assert.equal((await call('status')).devices[0].identity,id);
+ const device=async()=> (await call('status')).devices[0];
+ assert.equal((await device()).capabilities,undefined);
+ const badCount=report(),badLen=report(),duplicate=report();
+ badCount[29]++;
+ badLen[12]=1;
+ duplicate[duplicate.length-3]=18;
+ for(const bad of [badCount,badLen,duplicate,report(9),report(1,2),Buffer.concat([report(),report()])])
+   discover(bad);
+ await delay(250);
+ assert.equal((await device()).invalid_capabilities,6);
+ assert.equal((await device()).capabilities,undefined);
+ discover(report());await delay(250);
+ const observedAP=await device();
+ assert.equal(observedAP.capabilities.source,'discovery');
+ assert.equal(observedAP.capabilities.model_id,0x81234567);
+ assert.equal(observedAP.capabilities.mesh,true);
+ assert.equal(observedAP.capabilities.radios[0].wpa3,false);
+ assert.equal(observedAP.capabilities.radios[0].ac,undefined);
+ assert(!/TL-FAKE|XXXXXXXX/.test(JSON.stringify(observedAP)));
  const plan=await call('preview',driver);
  assert.equal(plan.driver,driver);
  if(driver!=='modern')assert((await call('preview','modern')).error);
@@ -93,7 +127,7 @@ async function exercise(){
  assert.equal((await call('status')).devices[0].driver,'probe');
  assert((await call('default_led','on')).error);
  if(driver!=='probe')assert((await call('driver',driver)).ok);
- discover();await delay(250);assert.equal(responses,1);
+ discover(report());await delay(250);assert.equal(responses,1);
  assert((await call('rename','Office')).ok);
  assert((await call('rename','a'.repeat(51))).error);
  if(driver!=='probe'){
@@ -106,7 +140,8 @@ async function exercise(){
  assert(!JSON.stringify(await call('status')).includes(wlan.key));
  await stop();assert(!fs.readFileSync(dir+'/native.json','utf8').includes(wlan.key));
  config([{...main,discovery_only:1},...rows.slice(1)]);
- await start();discover();await delay(200);
+ await start();assert.equal((await device()).capabilities,undefined);
+ discover(report());await delay(200);
  assert.equal((await call('status')).counters.discovery_responses,0);
  assert((await call('reboot',id)).error);
  config(rows);server.kill('SIGHUP');await delay(350);
@@ -143,9 +178,19 @@ async function exercise(){
  let pos=16;
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
-   tls.stdin.write(req);const reply=await take();
+   const frame=t===3?Buffer.concat([req,driver==='legacy'?badCount:report(2,1)]):req;
+   frame.writeUInt16BE(frame.length-13,13);
+   tls.stdin.write(frame);const reply=await take();
    assert.equal(reply[11],t+1);
    assert(!reply.includes('admin'));
+ }
+ const caps=(await device()).capabilities;
+ if(driver==='legacy')assert.equal(caps.source,'discovery');
+ else {
+   assert.equal(caps.source,'join');
+   assert.equal(caps.radios[1].max_stations,256);
+   assert.equal(caps.radios[1].band_ghz,'5');
+   assert.equal(caps.radios[1].wpa3,true);
  }
  tls.stdin.write(Buffer.from('00104300000000000000000906000300','hex'));
  await delay(400);

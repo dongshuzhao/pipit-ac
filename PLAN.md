@@ -9,7 +9,7 @@
 
 ## Extend the driver
 
-Prioritize capability reporting, configuration readback and recovery after a partially applied update. Investigate roaming telemetry, radio tuning and wired port features independently. Require hardware evidence before enabling settings that affect management connectivity.
+Prioritize checking element 81 reports against AP hardware, configuration readback and recovery after a partially applied update. Investigate roaming telemetry, radio tuning and wired port features independently. Require hardware evidence before enabling settings that affect management connectivity.
 
 ## Keep integrations separate
 

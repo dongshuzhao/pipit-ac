@@ -85,7 +85,7 @@ These IDs come from the AP images' own `/conf/apdb.json` files. Neither controll
 | AP profile, `/conf/apdb.json` | Declares the model's radio capabilities for the [specific image](#ap-specifications-from-firmware). The R5010's own profile names the router itself. |
 | Controller catalog, `/etc/apdb.bin` | Both [reference controllers](#reference-controllers) ship identical 39,832-byte files. The catalog is encrypted. Individual records were not read. |
 | Negotiated records, `/etc/nouci_config/dbs/apdb_nego.db` | The controller UI reads JSON from this runtime path as a fallback. Both images link `/etc/nouci_config` to `/tmp/etc/nouci_conf`. No live records were available. |
-| Vendor element 81 | All four APs register an AP database report and both controllers register a corresponding parser. Pipit does not yet decode this element. |
+| Vendor element 81 | All four APs register an AP database report and both controllers register a corresponding parser. Pipit decodes selected [radio and device attributes](protocol.md#ap-capability-reports). Simulations exercise single- and dual-radio reports, malformed data and fallback to discovery. No hardware reports verified. |
 
 The two controllers' LuCI readers combine the base list and optional multi-AP list. They request negotiated data through `aplist_get` when the controller service is ready, falling back to the database file. They accept a list or an object containing `ap_list`. For a matching product ID, an exact `hwver` match replaces the entire revision record. Other revisions and new IDs are appended. A nickname can override the displayed model name. Vendor and sales-channel filters then affect the visible list.
 
