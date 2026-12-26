@@ -27,7 +27,7 @@ make -j1
 make test
 ```
 
-The suite creates temporary state and uses a simulated AP on loopback. No hardware is required. For an isolated hardware test, follow the [OpenWrt guide](docs/openwrt.md). The packaged service starts disabled and defaults to passive discovery when enabled.
+The suite creates temporary state and uses a simulated AP on loopback. No hardware is required. For an isolated hardware test, follow the [testing guide](docs/testing.md). The packaged service starts disabled and defaults to passive discovery when enabled.
 
 ## Packages
 
@@ -40,6 +40,7 @@ The suite creates temporary state and uses a simulated AP on loopback. No hardwa
 
 - [Feature status and limitations](docs/features.md)
 - [Compatibility matrix and test progress](docs/compatibility.md)
+- [Testing, AI prompts and device reports](docs/testing.md)
 - [AP specifications from firmware](docs/compatibility.md#ap-specifications-from-firmware)
 - [Controller specifications](docs/specifications.md)
 - [Build and test](docs/build.md)

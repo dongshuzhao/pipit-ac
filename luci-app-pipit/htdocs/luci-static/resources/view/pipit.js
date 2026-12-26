@@ -115,7 +115,7 @@ function overview(notice, details) {
 	]);
 	const rates = E('section',{},[
 		E('h3',{},[text(_('Wireless traffic by AP'))]),
-		E('p',{class:'description'},[text(_('Rates sum client reports less than two minutes old. Coverage shows reporting clients out of connected clients.'))]),
+		E('p',{class:'description'},[text(_('Rates use complete radio reports when available. Otherwise, coverage shows reporting clients out of connected clients. Reports expire after two minutes.'))]),
 		traffic
 	]);
 	function branch(ap,expanded) {
@@ -176,6 +176,13 @@ function overview(notice, details) {
 			?.querySelector('summary')?.focus({preventScroll:true});
 	}
 	function row(ap) {
+		const radios = freshStatistics(ap)?.radios;
+		const expected = ap.capabilities?.source === 'join' ? ap.capabilities.radios.length : ap.radios?.length;
+		if (expected && radios?.length === expected &&
+			radios.every(r=>Number.isFinite(r.up_kbps) && Number.isFinite(r.down_kbps))) {
+			const total = key=>radios.reduce((n,r)=>n+r[key],0);
+			return [ap.displayName,state(ap),ap.stations.length,_('All radios'),total('up_kbps'),total('down_kbps')];
+		}
 		const reports = ap.stations.filter(s=>Number.isFinite(s.metrics_age) && s.metrics_age>=0 && s.metrics_age<120 &&
 			Number.isFinite(s.metrics?.up_kbps) && Number.isFinite(s.metrics?.down_kbps));
 		const sum = key=>reports.length ? reports.reduce((n,s)=>n+s.metrics[key],0) : null;
@@ -373,6 +380,8 @@ function previewWarning(w) {
 	const source = w.source === 'join' ? _('DTLS join') : _('Unverified discovery');
 	const context = [source, w.band_ghz + ' GHz', w.slot].filter(Boolean).join(' · ');
 	const label = {
+		be_unverified: _('Wi-Fi 7 reported. The standard radio template is untested on this AP and does not configure MLO.'),
+		ambiguous_band: _('Several radios share this band. Check slot assignments before applying.'),
 		ssid_limit: _('SSID count exceeds the reported limit'),
 		station_limit: _('Client limit exceeds the reported radio limit'),
 		wpa3_unavailable: _('The radio reports no WPA3 support')
@@ -467,6 +476,75 @@ function section(title, children=[], expanded=false) {
 	return group;
 }
 
+function failedHandshake(ap) {
+	const d = ap.dtls;
+	return !ap.connected && !d?.current && d?.last_failure &&
+		d.last_failure.attempt === d.attempts;
+}
+
+function handshakeDetails(ap) {
+	const d = ap.dtls;
+	const rows = [];
+	if (ap.transport?.version)
+		rows.push([_('Negotiated transport'), [ap.transport.version,ap.transport.cipher].filter(Boolean).join(' · ')]);
+	if (!d) return rows.length ? table([_('DTLS handshake'), _('Value')], rows) : null;
+
+	const stages = {
+		client_hello:'ClientHello', cookie:'HelloVerifyRequest', server_hello:'ServerHello',
+		certificate:'Certificate', key_exchange:'ClientKeyExchange', finished:'Finished'
+	};
+	const reasons = {
+		protocol_version:_('Incompatible DTLS version'),
+		no_protocols:_('No DTLS protocol available. Run pipit-ac --check-dtls on the controller.'),
+		no_shared_cipher:_('No shared cipher suite'),
+		signature:_('No compatible signature algorithm'),
+		certificate:_('Certificate rejected. Check trust and device clocks.'),
+		cookie:_('DTLS cookie mismatch'),
+		peer_alert:_('The AP sent a DTLS alert.'),
+		transport:_('The controller could not send a DTLS datagram.'),
+		timeout:_('Handshake timed out. Check the AP link and UDP 5246.'),
+		replaced:_('A new connection replaced this attempt.')
+	};
+	const summary = h => [
+		stages[h.stage], h.client_version && 'ClientHello · ' + h.client_version,
+		h.elapsed_ms + ' ms', _('Retransmissions') + ' ' + h.retransmits
+	].filter(Boolean).join(' · ');
+	rows.push([_('Attempts / failures / timeouts'), [d.attempts,d.failures,d.timeouts].join(' / ')]);
+	if (d.current)
+		rows.push([d.current.state === 'established' ? _('Handshake completed') : _('Handshake in progress'),
+			summary(d.current)]);
+	const last = d.last_failure;
+	if (last) {
+		rows.push([_('Last failed attempt') + ' #' + last.attempt, reasons[last.reason] || _('DTLS handshake failed')]);
+		rows.push([_('Last handshake message'), summary(last)]);
+		if (last.alert != null)
+			rows.push([last.alert_from === 'ap' ? _('Alert from AP') : _('Alert from controller'), last.alert]);
+	}
+	return table([_('DTLS handshake'), _('Value')], rows);
+}
+
+function freshStatistics(ap) {
+	const s = ap.statistics;
+	return ap.connected && Number.isFinite(s?.age) && s.age >= 0 && s.age < 120 ? s : null;
+}
+
+function statisticsSection(s) {
+	const metrics = [_('Retry (%)'),_('Loss (%)'),_('Upload (Kbps)'),_('Download (Kbps)')];
+	const values = r=>[r.retry_pct,r.loss_pct,r.up_kbps,r.down_kbps];
+	const rows = [E('p',{class:'description'},[text(
+		_('Sample age (seconds)')+' · '+s.age+' · '+_('IDs and channels are reported by the AP.')
+	)])];
+	if (s.radios.length)
+		rows.push(table([_('Radio ID'),_('Channel'),_('Load (%)'),...metrics],
+			s.radios.map(r=>[r.radio,r.channel || null,r.load_pct,...values(r)])));
+	if (s.wlans.length)
+		rows.push(table([_('Radio ID'),_('WLAN ID'),_('Clients'),...metrics],
+			s.wlans.map(r=>[r.radio,r.wlan,r.clients,...values(r)])));
+	rows.push(table([_('Associations'),_('Failed associations'),_('Authentication failures'),_('DHCP failures')],
+		[[s.associated,s.failed,s.auth_failed,s.dhcp_failed]],_('Changes during the reporting interval')));
+	return section(_('AP statistics'), rows, true);
+}
+
 function showDetails(ap) {
 	const details = E('div',{class:'pipit-dialog'},[deviceHeader(ap)]);
 	const versions = [
@@ -474,8 +552,12 @@ function showDetails(ap) {
 		...(ap.firmware ? [[_('Reported firmware'), ap.firmware]] : [])
 	];
 	if (versions.length) details.append(table([_('Device information'), _('Value')],versions));
+	const handshake = handshakeDetails(ap);
+	if (handshake) details.append(handshake);
 	const report = reportedCapabilities(ap);
 	if (report) details.append(report);
+	const sample = freshStatistics(ap);
+	if (sample) details.append(statisticsSection(sample));
 	const reference = E('div', {class:'pipit-hardware-reference'});
 	details.append(reference, E('div', {class:'right pipit-toolbar'}, [cancelButton(_('Close'))]));
 	ui.showModal(_('Details'), [details], 'cbi-modal');
@@ -516,7 +598,10 @@ function manage(ap, data, refresh, openRadio) {
 		ui.showModal(_('Commands at next join'), [E('div',{},[
 			...(result.warnings?.length ? [E('ul',{class:'alert-message warning'},result.warnings.map(previewWarning))] : []),
 			result.commands.length ? table([_('Command'),_('Slot'),'SSID',_('Element'),_('Value')],
-				result.commands.map(c=>[c.command,c.slot,c.ssid,c.element,c.value || c.country])) :
+				result.commands.map(c=>[c.command,c.slot,c.ssid,c.element,c.radios ?
+					E('div',{},c.radios.map(r=>E('p',{},[text(policy.bands[r.radio-1]+' · '+describeRadio(r))]))) :
+					c.command==='wlan' ? (c.security===4 ? 'WPA2 / WPA3' : 'PSK')+' · VLAN '+c.vlan :
+					c.value || c.country])) :
 				E('p',{},[text(_('No provisioning commands.'))]),
 			E('div',{class:'right'},[cancelButton(_('Back'),show)])
 		])],'cbi-modal');
@@ -528,13 +613,13 @@ function manage(ap, data, refresh, openRadio) {
 			_('Probe participates in the join handshake. For passive listening use Discovery only under Controller.'),
 			[actionButton(_('Preview'),preview),actionButton(modeTitle,changeDriver,'cbi-button-positive')]));
 
-	const diagnostics = section(_('Diagnostics'));
-	if (!pending)
+	const diagnostics = section(_('Diagnostics'), [], !!failedHandshake(ap));
+	const handshake = handshakeDetails(ap);
+	if (handshake) diagnostics.append(handshake);
+	if (!pending && ap.phase)
 		diagnostics.append(table([_('Session'),_('Last operation'),_('Result'),_('Queued'),_('Retries'),_('Duplicates'),_('Rejected elements')],
 			[[ap.phase,ap.operation,(ap.apply_status || '–') + (ap.result_code ? ' (' + ap.result_code + ')' : ''),
 				ap.remaining,ap.retries,ap.duplicates,ap.rejected]]));
-	if (ap.transport?.version)
-		diagnostics.append(E('p',{},[text([ap.transport.version,ap.transport.cipher].filter(Boolean).join(' · '))]));
 	if (ap.observed_radios?.length) {
 		const causes = [_('Normal'), _('Radio failure'), _('Software failure'), _('Administrative setting')];
 		diagnostics.append(E('h4', {}, [_('AP-reported radio state at join')]),
@@ -726,7 +811,7 @@ function reportedCapabilities(ap) {
 		[_('Model ID'), c.model_id],
 		[_('Hardware revision'), c.hardware]
 	];
-	for (const [key,label] of Object.entries({mesh:_('Mesh'),trunk:_('Trunk'),cloud_upgrade:_('Cloud upgrade')}))
+	for (const [key,label] of Object.entries({mesh:_('Mesh'),trunk:_('Trunk'),cloud_upgrade:_('Cloud upgrade'),large_fw_upgrade:_('Large firmware upgrade')}))
 		if (typeof c[key] === 'boolean') info.push([label,yesNo(c[key])]);
 
 	const radios = c.radios;
@@ -770,7 +855,9 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 			return {key:a.identity,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
 				search:[a.name,a.identity,a.model,a.source_ip], cells:[
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
-				apModel(a, catalog.iconFor(reference, a.model)), a.source_ip, state(a), a.status === 'pending' ? null : E('div', {}, radios),
+				apModel(a, catalog.iconFor(reference, a.model)), a.source_ip,
+				failedHandshake(a) ? _('DTLS handshake failed') : a.dtls?.current?.state === 'pending' ? _('Handshake in progress') : state(a),
+				a.status === 'pending' ? null : E('div', {}, radios),
 				a.profiles.join(', '), [a.driver,a.provision_status ?? a.apply_status].filter(Boolean).join(' · '), actions]};
 		}));
 	aps.loadCatalog = () => catalogRequest ??= catalog.load().then(index => {
@@ -911,7 +998,7 @@ const mac = /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 const bytes = v => new TextEncoder().encode(v || '').length;
 const inRange = (v,min,max) => /^-?\d+$/.test(v) && Number(v)>=min && Number(v)<=max;
 const describeRadio = r => Object.entries(radioFields).filter(([key])=>r[key])
-	.map(([key,label])=>label+' '+(switches[key] ? (r[key]==='1'?_('On'):_('Off')) : r[key])).join(' · ');
+	.map(([key,label])=>label+' '+(switches[key] ? (['1','on'].includes(r[key])?_('On'):_('Off')) : r[key])).join(' · ');
 
 function networkError(w, allocation) {
 	if (!bytes(w.ssid) || bytes(w.ssid)>32) return ['ssid',_('SSID must contain 1–32 bytes.')];

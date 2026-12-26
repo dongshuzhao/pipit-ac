@@ -9,7 +9,7 @@ make -j1
 make test
 ```
 
-The test target runs the LuCI mock and three modes in sequence. Use an isolated development host with UDP 5246 free on loopback. Device binding may require additional privileges. For a longer retry test set PIPIT_TEST_TIMEOUT=1.
+The test target runs the LuCI mock, lab collector tests, OpenWrt service checks and three controller simulations. For hardware testing, follow the [testing guide](testing.md). Use an isolated development host with UDP 5246 free on loopback. Device binding may require additional privileges. For a longer retry test set PIPIT_TEST_TIMEOUT=1.
 
 To run a standalone discovery listener on loopback, create an empty private directory and supply the JSON configuration directly.
 
@@ -56,6 +56,8 @@ The direct build supplies a private libpipit-ssl.so.3 for targets whose system S
 
 ## Simulation scope
 
+The Probe harness runs `--check-dtls` and verifies recovery after a cipher mismatch and a client rejecting the test certificate. Set `PIPIT_TEST_DTLS_TIMEOUT=1` for an additional two-minute interrupted handshake test.
+
 The native harness uses temporary state and an OpenSSL DTLS 1.2 peer over loopback. It exercises discovery, adoption, persistence, probe safeguards, WLAN codecs, queue failure and recovery, station telemetry, replay and fragmentation. To exercise one static ARM64 build with QEMU, run
 
 ```sh
@@ -94,4 +96,4 @@ Run `tools/ci-openwrt.sh standard` or `tools/ci-openwrt.sh bundled` on an SDK bu
 
 For the Netgear WNDR4300 lab, run `tools/ci-openwrt.sh standard ath79/nand` on an SDK build host, or use the **openwrt-ath79-nand** CI artifact. It targets OpenWrt 25.12.7 and `mips_24kc`. The artifact contains the controller, LuCI and both Chinese translation APKs. Check `/etc/openwrt_release` for the target and architecture. Test installation and discovery on an isolated LAN before adopting the AP.
 
-The CI recipes embed DTLS. Compare the APK dependency list and simulate installation on the actual router before installing. If a feed provides the same package name it may replace a bundled build with the standard build during upgrades.
+The CI recipes embed DTLS. OpenWrt CI installs qemu-user and sets `PIPIT_TEST_APK_DTLS=1` to run the extracted executable’s `--check-dtls` with the matching SDK libraries. Use the same variable locally to repeat this check. Compare the APK dependency list and simulate installation on the actual router before installing. If a feed provides the same package name it may replace a bundled build with the standard build during upgrades.

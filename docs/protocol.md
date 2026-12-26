@@ -8,9 +8,27 @@ See the [compatibility matrix](compatibility.md) for analyzed firmware and test 
 
 The AP database parsers in both controller builds contain field checks for per-radio SSID and station limits, power, streams, WPA3, 802.11ac/ax, 160 MHz and 80+80 MHz. The R5010 build also contains checks for 802.11be and 240 MHz. These checks describe the parser's vocabulary. Actual reports, field encodings and the timing of database updates still need validation.
 
-### AP capability reports
+## DTLS diagnostics
 
-The experimental decoder follows the XAP3000GI V2 serializer and R5010 discovery and join parsers. It accepts versions 0 and 1. The first four bytes carry version, vendor and hardware major/minor. The model ID starts at offset 4 in network byte order. Byte 15 counts attributes starting at offset 16. Each attribute has a one-byte type and one-byte value length. Type 7 contains a band code, an attribute count and two more header bytes before the nested attributes.
+The self-test and detailed handshake fields are temporary debugging aids. They may change or be removed in a future release.
+
+For each adopted AP, `devices[].dtls` appears after the first recognized ClientHello starts a session. The controller keeps the following in memory until the AP is forgotten or the daemon restarts.
+
+| Field | Meaning |
+| --- | --- |
+| `attempts`, `failures`, `timeouts` | Session attempts, failed handshakes and the timeout subset. A new endpoint replacing a pending attempt counts as a failure. Administrative session resets are excluded from failures. |
+| `current` | Pending or established handshake while the session exists. Completion freezes elapsed time. |
+| `last_failure` | Most recent unsuccessful attempt with its number and reason. Remains available after a successful retry. |
+| `stage` | Most recent tracked handshake milestone. It describes progress, independently of the failure category. |
+| `client_version` | Recognized DTLS ClientHello version field when observed. Check the separate transport fields for the negotiated result. |
+| `elapsed_ms`, `retransmits` | Monotonic duration and OpenSSL timer retransmission events for that attempt. These are independent of command retries. |
+| `alert_from`, `alert` | AP or controller and numeric alert description when observed during the handshake. |
+
+An established session also exposes `transport.version`, `transport.cipher` and decimal `transport.cipher_id`. The lab collector exports the numeric ID and known protocol labels, omitting arbitrary text. The [diagnostic guide](testing.md#diagnose-a-dtls-join) explains the reason codes. The controller reports only bounded metadata. It does not export handshake bodies, certificate contents or raw OpenSSL errors. Later session closure or provisioning failure cannot retroactively fail a completed handshake.
+
+## AP capability reports
+
+The 7AP serializer also identifies device attribute 16 as large firmware upgrade support, radio flag 21 as 802.11be and 22 as 240 MHz. Exposing these flags does not enable firmware transfer or a new operating mode. The experimental decoder follows the XAP3000GI V2 serializer and R5010 discovery and join parsers. It accepts versions 0 and 1. The first four bytes carry version, vendor and hardware major/minor. The model ID starts at offset 4 in network byte order. Byte 15 counts attributes starting at offset 16. Each attribute has a one-byte type and one-byte value length. Type 7 contains a band code, an attribute count and two more header bytes before the nested attributes.
 
 Each radio needs four 16-bit limits (SSID count, station count, maximum and minimum TX power). Power values are raw. Optional flags can be absent, false or true. Unknown attributes are skipped by length. A bad length, unsupported band, duplicate decoded field, missing limit or more than eight radios discards the report. The device's `invalid_capabilities` counter helps diagnose rejected data.
 
@@ -27,14 +45,19 @@ Read `devices[].capabilities` in status or expand **Reported capabilities** in t
 | 31 | Station list | Add observations without replacing a newer join on another endpoint. |
 | 56, 57 | LED report and command | Distinguish observed state from a requested default. |
 | 77 | Address list | Decode all IPv4 and IPv6 records after validating the full list. |
-| 81 | AP database report | Registered in all six images. Decode [reported capabilities](compatibility.md#ap-database-evidence) during discovery and join. Synthetic tests only. |
+| 81 | AP database report | Registered in all seven images. Decode [reported capabilities](compatibility.md#ap-database-evidence) during discovery and join. Synthetic tests only. |
 | 82 | Station statistics | Decode RSSI, negotiated rate, retry, loss, throughput and traffic deltas. |
+| 84 | AP statistics | Read interval counters and per-radio and per-WLAN measurements from events and echoes. |
 | 118 | Private configuration | Send a compressed wireless section for modern profiles. |
 | 138 → 139 | Extended association | Single-link requests only. Reject unhandled multi-link data. |
 
 Legacy type 2 starts with radio and slot bytes followed by a six-byte MAC. The optional signed 32-bit measurement precedes a 32-bit length and opaque data. The decoder requires exactly one length layout to match. Preserving the returned bytes matters because AP firmware can use the first halfword as the management subtype.
 
 Type 138 has a 17-byte prefix containing the same identity, a measurement, a reassociation flag and a nested data length. Request subelement 0 maps to result subelement 1. Malformed requests receive no station success element. The generic event acknowledgement can still be sent. Managed mode returns success for understood station requests. This is not a full authorization policy.
+
+Type 84 uses a packed 42-byte header, followed by 32 bytes per radio and 28 per WLAN. This layout was cross-checked against the 7AP writer and R5010 controller reader. At offsets 0, 1 and 2 are the radio, WLAN and CPU counts. Multi-byte fields are big-endian. Association success, failure, authentication failure and DHCP failure increments start at offsets 14, 18, 22 and 30.
+
+Both records start with radio ID followed by channel or WLAN ID. Byte 9 of a radio is load. Bytes 8–9 of a WLAN are client count. Retry and loss percentages occupy bytes 10–11 and upstream and downstream rates in Kbps start at 12 and 16. Ignore the WLAN BSSID. Reject incorrect lengths, duplicate record IDs and counts over 8 radios, 64 WLANs or 8 CPUs. Out-of-range percentages are unknown. Keep only the last accepted sample in the session and omit it from status after 120 seconds. Measurements never establish ownership, configuration success or a slot mapping.
 
 Type 82 uses a four-byte count followed by 38-byte records. The final two counters are reported increments. Pipit does not accumulate totals or infer reporting frequency.
 

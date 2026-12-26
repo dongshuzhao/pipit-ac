@@ -14,6 +14,8 @@ Keep custom markup and CSS scoped to Pipit features that need them, such as the 
 
 Use the [hardware test stages](docs/compatibility.md#recording-a-hardware-result) to report progress for each model and firmware build.
 
+Follow [Submit a run](docs/testing.md#submit-a-run) to append a sanitized run to the AP model file and link that run from the compatibility matrix. See the [worked example](docs/reports/example.md) for a failed join and blocked stages.
+
 Report the model family, hardware revision, firmware version, driver, failing phase and expected result. Distinguish a synthetic test from an observation on hardware. Prefer a minimal synthetic fixture that reproduces one event.
 
 Use an isolated network and a device you control. Keep captures, firmware, configuration backups, screenshots and personal notes in a restricted directory **outside the checkout**. Do not paste raw browser exports, station lists, logs, API responses, private keys or session tokens into issues.

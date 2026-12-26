@@ -73,6 +73,7 @@ jobs:
           tar -xzf dist/*-musl-static.tar.gz -C "$RUNNER_TEMP"
           cmp build/pipit-ac-static "$RUNNER_TEMP/pipit-ac-static"
           node tests/view.js
+          node tests/lab.js
           sh tests/openwrt-init.sh
           for mode in probe legacy modern; do
             PIPIT_TEST_DRIVER=$mode node tests/native.js "$RUNNER_TEMP/pipit-ac-static"
@@ -113,8 +114,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang gawk gettext libncurses-dev libssl-dev \
-            rsync unzip wget zstd file flex bison swig xsltproc
-          tools/ci-openwrt.sh "${{ matrix.variant }}" "${{ matrix.target }}"
+            rsync unzip wget zstd file flex bison swig xsltproc qemu-user
+          PIPIT_TEST_APK_DTLS=1 tools/ci-openwrt.sh "${{ matrix.variant }}" "${{ matrix.target }}"
       - if: >-
           github.event_name == 'workflow_dispatch' ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||

@@ -229,6 +229,56 @@ void serve(Config cfg, string file, string dir, string path) {
   unlink(path.c_str());
   ac.save();
 }
+// Exercise this binary's own DTLS implementation without network or state I/O.
+J checkDtls() {
+  auto server = serverContext("", true);
+  Context client(SSL_CTX_new(DTLS_client_method()), SSL_CTX_free);
+  require(client && SSL_CTX_set_min_proto_version(client.get(), DTLS1_2_VERSION) &&
+              SSL_CTX_set_max_proto_version(client.get(), DTLS1_2_VERSION) &&
+              X509_STORE_add_cert(SSL_CTX_get_cert_store(client.get()),
+                                  SSL_CTX_get0_certificate(server.get())),
+          "DTLS self-test client setup failed");
+  SSL_CTX_set_verify(client.get(), SSL_VERIFY_PEER, nullptr);
+  unsigned char cookie[16];
+  Handshake trace;
+  unique_ptr<SSL, decltype(&SSL_free)> ac(SSL_new(server.get()), SSL_free),
+      ap(SSL_new(client.get()), SSL_free);
+  require(ac && ap && RAND_bytes(cookie, sizeof cookie) == 1, "DTLS setup failed");
+  trace.attach(ac.get());
+  SSL_set_app_data(ac.get(), cookie);
+  SSL_set_options(ac.get(), SSL_OP_COOKIE_EXCHANGE);
+  SSL_set_accept_state(ac.get());
+  SSL_set_connect_state(ap.get());
+  for (auto *s : {ac.get(), ap.get()}) {
+    SSL_set_options(s, SSL_OP_NO_QUERY_MTU);
+    SSL_set_mtu(s, 1440);
+    SSL_set_bio(s, BIO_new(BIO_s_mem()), BIO_new(BIO_s_mem()));
+    require(SSL_get_rbio(s) && SSL_get_wbio(s), "DTLS self-test buffer failed");
+  }
+  for (int round = 0; round < 32; ++round) {
+    SSL *src = round % 2 ? ac.get() : ap.get();
+    SSL *dst = round % 2 ? ap.get() : ac.get();
+    ERR_clear_error();
+    int n = SSL_do_handshake(src);
+    int error = SSL_get_error(src, n);
+    if (n != 1 && error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
+      trace.finish(trace.reason(ERR_peek_last_error()));
+      return trace.status();
+    }
+    if (SSL_is_init_finished(ac.get()) && SSL_is_init_finished(ap.get())) {
+      trace.finish();
+      auto result = trace.status();
+      result["version"] = SSL_get_version(ac.get());
+      result["cipher"] = SSL_get_cipher_name(ac.get());
+      return result;
+    }
+    char buffer[4096];
+    while ((n = BIO_read(SSL_get_wbio(src), buffer, sizeof buffer)) > 0)
+      require(BIO_write(SSL_get_rbio(dst), buffer, n) == n, "DTLS self-test transfer failed");
+  }
+  trace.finish("timeout");
+  return trace.status();
+}
 int main(int argc, char **argv) {
   umask(0077);
   string name = fs::path(argv[0]).filename(),
@@ -243,6 +293,11 @@ int main(int argc, char **argv) {
       auto out = client(args, path);
       cout << out.dump() << endl;
       return !rpc && out.contains("error");
+    }
+    if (args == vector<string>{"--check-dtls"}) {
+      auto result = checkDtls();
+      cout << result.dump() << endl;
+      return result.at("state") != "established";
     }
     string file, dir = "/etc/pipit";
     bool validate = false, uci = false;

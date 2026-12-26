@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "protocol.hpp"
+#include "dtls.hpp"
 #include <chrono>
 #include <filesystem>
 #include <openssl/pem.h>
@@ -21,11 +21,11 @@ void saveFile(string path, string data) {
           "Cannot persist " + path);
 }
 using Context = unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
-Context serverContext(string dir) {
+Context serverContext(string dir, bool ephemeral = false) {
   string key = dir + "/pipit-ac.key", cert = dir + "/pipit-ac.crt";
   Context ctx(SSL_CTX_new(DTLS_server_method()), SSL_CTX_free);
   require(bool(ctx), "DTLS unavailable");
-  if (!fs::exists(key) && !fs::exists(cert)) {
+  if (ephemeral || (!fs::exists(key) && !fs::exists(cert))) {
     unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> p(EVP_RSA_gen(2048),
                                                      EVP_PKEY_free);
     unique_ptr<X509, decltype(&X509_free)> x(X509_new(), X509_free);
@@ -43,25 +43,29 @@ Context serverContext(string dir) {
     X509_set_issuer_name(x.get(), name);
     require(X509_sign(x.get(), p.get(), EVP_sha256()) > 0,
             "Certificate signing failed");
-    unique_ptr<BIO, decltype(&BIO_free)> b(BIO_new(BIO_s_mem()), BIO_free);
-    require(b && PEM_write_bio_PrivateKey(b.get(), p.get(), nullptr, nullptr, 0,
-                                          nullptr, nullptr),
-            "Key generation failed");
-    char *data = nullptr;
-    auto len = BIO_get_mem_data(b.get(), &data);
-    saveFile(key, string(data, len));
-    (void)BIO_reset(b.get());
-    require(PEM_write_bio_X509(b.get(), x.get()),
-            "Certificate encoding failed");
-    len = BIO_get_mem_data(b.get(), &data);
-    saveFile(cert, string(data, len));
+    if (ephemeral) {
+      require(SSL_CTX_use_certificate(ctx.get(), x.get()) &&
+              SSL_CTX_use_PrivateKey(ctx.get(), p.get()), "DTLS self-test identity failed");
+    } else {
+      unique_ptr<BIO, decltype(&BIO_free)> b(BIO_new(BIO_s_mem()), BIO_free);
+      require(b && PEM_write_bio_PrivateKey(b.get(), p.get(), nullptr, nullptr, 0,
+                                            nullptr, nullptr),
+              "Key generation failed");
+      char *data = nullptr;
+      auto len = BIO_get_mem_data(b.get(), &data);
+      saveFile(key, string(data, len));
+      (void)BIO_reset(b.get());
+      require(PEM_write_bio_X509(b.get(), x.get()),
+              "Certificate encoding failed");
+      len = BIO_get_mem_data(b.get(), &data);
+      saveFile(cert, string(data, len));
+    }
   }
-  require(
-      SSL_CTX_use_certificate_file(ctx.get(), cert.c_str(), SSL_FILETYPE_PEM) &&
-          SSL_CTX_use_PrivateKey_file(ctx.get(), key.c_str(),
-                                      SSL_FILETYPE_PEM) &&
-          SSL_CTX_check_private_key(ctx.get()),
-      "Invalid certificate or key");
+  if (!ephemeral)
+    require(SSL_CTX_use_certificate_file(ctx.get(), cert.c_str(), SSL_FILETYPE_PEM) &&
+                SSL_CTX_use_PrivateKey_file(ctx.get(), key.c_str(), SSL_FILETYPE_PEM) &&
+                SSL_CTX_check_private_key(ctx.get()),
+            "Invalid certificate or key");
   SSL_CTX_set_cookie_generate_cb(ctx.get(),
                                  [](SSL *s, unsigned char *out, unsigned *len) {
                                    memcpy(out, SSL_get_app_data(s), 16);
@@ -75,6 +79,7 @@ Context serverContext(string dir) {
   return ctx;
 }
 struct Session {
+  Handshake handshake;
   unique_ptr<SSL, decltype(&SSL_free)> ssl;
   unsigned char cookie[16];
   sockaddr_in remote;
@@ -84,12 +89,14 @@ struct Session {
   bool started = false;
   Queue q;
   string result = "waiting", provisionResult = "waiting";
-  J joinReport;
+  J joinReport, statistics;
+  long statisticsAt = 0;
   J observedRadios = J::array();
   J slots = J::object();
   Session(SSL_CTX *c, int fd, sockaddr_in addr)
       : ssl(SSL_new(c), SSL_free), remote(addr), fd(fd) {
     require(ssl && RAND_bytes(cookie, 16) == 1, "DTLS setup failed");
+    handshake.attach(ssl.get());
     SSL_set_app_data(ssl.get(), cookie);
     SSL_set_options(ssl.get(), SSL_OP_COOKIE_EXCHANGE | SSL_OP_NO_QUERY_MTU);
     SSL_set_mtu(ssl.get(), 1440);
@@ -109,8 +116,11 @@ struct Session {
       size_t n = 13 + num(data, p + 11);
       require(p + n <= data.size());
       string packet = word(0x01000000) + data.substr(p, n);
-      sendto(fd, packet.data(), packet.size(), 0, (sockaddr *)&remote,
-             sizeof remote);
+      if (sendto(fd, packet.data(), packet.size(), 0, (sockaddr *)&remote,
+                 sizeof remote) < 0 && !ready()) {
+        handshake.finish("transport");
+        throw runtime_error("DTLS datagram send failed");
+      }
       p += n;
     }
   }
@@ -124,6 +134,10 @@ struct Session {
       ERR_clear_error();
       int n = SSL_read(s, buffer, sizeof buffer);
       int err = SSL_get_error(s, n);
+      if (ready())
+        handshake.finish();
+      else if (n <= 0 && err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE)
+        handshake.finish(handshake.reason(ERR_peek_last_error()));
       flush();
       if (n > 0) {
         last = nowSec();
@@ -132,7 +146,9 @@ struct Session {
       }
       if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
         break;
-      throw runtime_error("DTLS connection closed or handshake rejected");
+      if (handshake.failure)
+        throw runtime_error(string("DTLS handshake failed: ") + handshake.failure);
+      throw runtime_error("DTLS session closed");
     }
     return messages;
   }
@@ -341,8 +357,13 @@ struct Session {
     while (!recent.empty() && recent.front().until <= nowSec())
       recent.pop_front();
     if (!ready()) {
-      if (DTLSv1_handle_timeout(ssl.get()) < 0)
-        last = 0;
+      ERR_clear_error();
+      long timer = DTLSv1_handle_timeout(ssl.get());
+      if (timer < 0) {
+        handshake.finish(handshake.reason(ERR_peek_last_error()));
+        throw runtime_error("DTLS timer failed");
+      }
+      if (timer > 0) ++handshake.retransmits;
       flush();
     } else if (!q.empty() && !sent) {
       transmit();

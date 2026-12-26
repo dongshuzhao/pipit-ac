@@ -12,9 +12,6 @@ msgstr "你沒有執行此操作的權限。"
 msgid "Wireless traffic by AP"
 msgstr "各 AP 無線流量"
 
-msgid "Rates sum client reports less than two minutes old. Coverage shows reporting clients out of connected clients."
-msgstr "速率為最近兩分鐘內用戶端回報的速率之和。回報比例為已回報的用戶端數與已連線的用戶端數之比。"
-
 msgid "Unknown network"
 msgstr "未知網路"
 
@@ -1043,3 +1040,117 @@ msgstr "未回報"
 
 msgid "Last IP"
 msgstr "上次 IP"
+
+msgid "Negotiated transport"
+msgstr "協商的傳輸協定"
+
+msgid "DTLS handshake"
+msgstr "DTLS 握手"
+
+msgid "Incompatible DTLS version"
+msgstr "DTLS 版本不相容"
+
+msgid "No DTLS protocol available. Run pipit-ac --check-dtls on the controller."
+msgstr "沒有可用的 DTLS 協定。請在控制器上執行 pipit-ac --check-dtls。"
+
+msgid "No shared cipher suite"
+msgstr "沒有共同的加密套件"
+
+msgid "No compatible signature algorithm"
+msgstr "沒有相容的簽章演算法"
+
+msgid "Certificate rejected. Check trust and device clocks."
+msgstr "憑證遭拒。請檢查憑證信任設定和裝置時間。"
+
+msgid "DTLS cookie mismatch"
+msgstr "DTLS Cookie 不相符"
+
+msgid "The AP sent a DTLS alert."
+msgstr "存取點發出了 DTLS 警示。"
+
+msgid "The controller could not send a DTLS datagram."
+msgstr "控制器無法傳送 DTLS 資料包。"
+
+msgid "Handshake timed out. Check the AP link and UDP 5246."
+msgstr "握手逾時。請檢查存取點連線和 UDP 5246 連接埠。"
+
+msgid "A new connection replaced this attempt."
+msgstr "新的連線取代了這次嘗試。"
+
+msgid "Retransmissions"
+msgstr "重傳次數"
+
+msgid "Attempts / failures / timeouts"
+msgstr "嘗試 / 失敗 / 逾時"
+
+msgid "Handshake completed"
+msgstr "握手已完成"
+
+msgid "Handshake in progress"
+msgstr "正在握手"
+
+msgid "Last failed attempt"
+msgstr "上次失敗的嘗試"
+
+msgid "DTLS handshake failed"
+msgstr "DTLS 握手失敗"
+
+msgid "Last handshake message"
+msgstr "最後的握手訊息"
+
+msgid "Alert from AP"
+msgstr "存取點發出的警示"
+
+msgid "Alert from controller"
+msgstr "控制器發出的警示"
+
+msgid "Rates use complete radio reports when available. Otherwise, coverage shows reporting clients out of connected clients. Reports expire after two minutes."
+msgstr "優先彙整所有無線電的速率。若回報不全，則按用戶端彙整，並顯示回報數與已連線數。僅使用兩分鐘內的資料。"
+
+msgid "All radios"
+msgstr "所有無線電"
+
+msgid "Wi-Fi 7 reported. The standard radio template is untested on this AP and does not configure MLO."
+msgstr "此 AP 回報支援 Wi-Fi 7。標準無線電範本尚未在此 AP 上驗證，且不設定 MLO。"
+
+msgid "Several radios share this band. Check slot assignments before applying."
+msgstr "此頻段有多個無線電，請在套用前檢查槽位分配。"
+
+msgid "Retry (%)"
+msgstr "重傳率 (%)"
+
+msgid "Loss (%)"
+msgstr "丟包率 (%)"
+
+msgid "Load (%)"
+msgstr "頻道負載 (%)"
+
+msgid "Sample age (seconds)"
+msgstr "距上次取樣（秒）"
+
+msgid "IDs and channels are reported by the AP."
+msgstr "編號和頻道由 AP 回報。"
+
+msgid "WLAN ID"
+msgstr "WLAN 編號"
+
+msgid "Associations"
+msgstr "關聯成功"
+
+msgid "Failed associations"
+msgstr "關聯失敗"
+
+msgid "Authentication failures"
+msgstr "驗證失敗"
+
+msgid "DHCP failures"
+msgstr "DHCP 失敗"
+
+msgid "Changes during the reporting interval"
+msgstr "本次回報週期內的變化量"
+
+msgid "AP statistics"
+msgstr "AP 統計"
+
+msgid "Large firmware upgrade"
+msgstr "大容量韌體升級"

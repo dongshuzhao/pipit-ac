@@ -1,0 +1,147 @@
+# Hardware test checklist
+
+Follow the [lab guide](testing.md) for wiring, commands and rollback. Copy this worksheet outside the checkout. Use one copy per AP model, revision, firmware and Pipit build. Keep a separate record for simulations. For a first AP306I V3 session run **H01–H04 and D01–D02**, review discovery, then attempt **J01–J03**. Leave the remaining rows untouched until ready.
+
+## Run details
+
+| Field | Record before testing |
+| --- | --- |
+| Run ID, date (UTC), environment | Physical / simulated |
+| AP label, hardware revision, installed firmware, operating mode | |
+| Pipit commit, controller and LuCI package revisions | |
+| Router, OS build, target, architecture, package variant | |
+| Switch, PoE mode, negotiated speed, VLAN path | |
+| Driver after Probe, band, security, intended slots | |
+| Client OS, address behavior across SSIDs, other network paths disabled | |
+| Capture point, mirror directions, polling interval, observation windows | |
+| Prior AP state, saved adoptions, recovery method | |
+
+Use **U** Untested, **P** Passed, **F** Failed or **B** Blocked. Replace U in each attempted row and add a measurement or trial reference. Mark a missing prerequisite B and name it. Leave inapplicable optional tests U with a reason. Record all attempts, including intermittent failures. Stop a sequence at the first failure, preserve evidence and change one variable per retry.
+
+## Compatibility summary
+
+Fill this in last. Apply the [five stage definitions](compatibility.md#recording-a-hardware-result) on the same hardware and build. Only mark a stage Passed when its required observations are present. Report host, network and optional results separately. A failed DHCP check, for example, needs its own diagnosis even if Wi-Fi authentication passed. A previous failure followed by a pass needs both attempts in the log.
+
+| Stage | Cases | Result | Passed / attempted | Time to success or first failing case |
+| --- | --- | --- | --- | --- |
+| Discovery | D01–D02 | U | — | |
+| Join | J01–J03 | U | — | |
+| Provisioning | P01–P03 | U | — | |
+| Station tracking | S01–S05 | U | — | |
+| Recovery | R01–R03 | U | — | |
+
+## Reading the evidence
+
+- Start a fresh watch before each loop. Keep one watcher across a controller restart. Times are relative to the action. Allow five minutes per boot or rejoin and one minute per client action initially. Record extensions. Five-second polling can miss brief phases, retries or departures.
+- Compare discovery counter deltas within one controller instance. Use local `pipit-ctl status` for cipher, capability fields, slot results and counters omitted by the watcher. Use `pipit-ctl associations` for active ownership. Never publish these raw outputs.
+- Use A and B for disposable WLANs and C1 for a test client. Verify the same client address privately across A and B. If it changes, record separate connections and repeat the movement test with a stable-address lab client. Watcher identifiers only persist within one invocation.
+- Keep the phone on Wi-Fi with cellular fallback off. Validate link security and reachability from the phone. The management computer has a separate wired route.
+
+## Host preflight
+
+| ID | Action | Expected observation and measurement | Result / evidence |
+| --- | --- | --- | --- |
+| H01 | Leave AP power off. Check cables, routes, DHCP and management access. | WAN unplugged, no home bridge, one lab DHCP server, wired SSH and switch UI reachable. | U |
+| H02 | Compare router target and APK architecture. Simulate the offline transaction. | Matching packages, no unresolved dependencies, removals or unintended upgrades. Record available overlay and RAM. | U |
+| H03 | Install reviewed packages. Run `pipit-ac --check-dtls` and the UCI check before starting. | Local DTLS 1.2 handshake established, UCI check succeeds, service initially disabled, no saved adoptions or unintended WLANs. Record storage delta. | U |
+| H04 | Start on the isolated bridge in discovery-only mode. Compare CLI, ubus and LuCI. | Same passive state, no devices, zero replies. No restart loop. Start watcher and optional capture. | U |
+
+## Baseline cases
+
+### Discovery and Probe
+
+| ID | Action | Expected observation and measurement | Result / evidence |
+| --- | --- | --- | --- |
+| D01 | Power one AP. Check link, address acquisition and new requests. | Correct pending AP appears. Compare identity locally against the label. Record first request time, request delta and any absent model, hardware or firmware fields. | U |
+| D02 | Remain passive through the observation window. | Reply delta zero, no session or provisioning. If mirrored, compare both directions. Investigate any unexpected responder before adoption. | U |
+| J01 | Check saved adoptions again. Follow the guide to disable passive mode and adopt only the observed AP in Probe. | Active discovery reply and session for that AP. Record time to first reply and any repeated discovery. | U |
+| J02 | Inspect negotiated transport and join progress. | Connected, phase run over DTLS. Record [DTLS diagnostics](testing.md#diagnose-a-dtls-join), negotiated version and cipher, attempt number, last message, elapsed time and retransmissions. For failures include reason, alert direction and code when available. Packet record versions alone are insufficient. | U |
+| J03 | Leave Probe running for two minutes. | Stable session, apply observing, no provisioning queue or slot writes, no active association exported for this AP. Record any reconnects. After a retry check that the last failure remains separate from current success. | U |
+
+### Provision one WLAN
+
+For AP306I V3 use Legacy, radio 1, slot 1, 2.4 GHz, WPA2-PSK/AES and VLAN 0. Modern is blocked on this model. For other devices check the [model notes](compatibility.md) before choosing a driver.
+
+| ID | Action | Expected observation and measurement | Result / evidence |
+| --- | --- | --- | --- |
+| P01 | Configure A for this AP in Probe. Validate and preview the intended managed driver before switching. | Correct scope, slot, band and security. No key displayed. Resolve unexpected profiles, deletions or warnings before applying. | U |
+| P02 | Switch driver. Allow rediscovery. Check queue completion and scan independently. | Record provisioning outcome, slot operation, result code and retries. A appears on the intended band. Acknowledgement alone cannot establish visibility. | U |
+| P03 | Join A from C1 with fresh credentials. Inspect client link details. | Actual connection to the test AP using the requested security and band. Record time and negotiated mode. | U |
+| N01 | Check lease and reach the lab router from C1 over Wi-Fi. | Expected untagged subnet and DHCP server, router reachable. Record lease time and local reachability separately. Internet access is unnecessary. | U |
+
+### Station tracking
+
+| ID | Action | Expected observation and measurement | Result / evidence |
+| --- | --- | --- | --- |
+| S01 | Add B on radio 1 slot 2, keeping A. Reconnect C1 to A after provisioning. | Both WLANs available. Exactly one active C1 binding to A, mapped join on slot 1. An IP or statistics sample alone is insufficient. | U |
+| S02 | Move C1 to B and wait for a stable association. | One active binding to slot 2. Record time to update and whether generation changed within the same instance. | U |
+| S03 | Check again after the previous connection has cleared. | B still active. No duplicate ownership. Record any observed late departure for A. Leave delayed-event coverage untested if none occurred. | U |
+| S04 | Move C1 back to A. Compare CLI, LuCI Clients and Overview. | Active binding returns to slot 1. Record movement time and any stale UI counts after refresh. | U |
+| S05 | Disconnect C1 with AP still running. Check active bindings and display separately. | Active binding disappears on departure. Display history may remain for the configured grace interval. Record both times and whether a leave was observed. | U |
+
+### Recovery
+
+Repeat the controller restart loop three times when practical. Use separate trial rows. Keep AP power steady during each restart.
+
+| ID | Action | Expected observation and measurement | Result / evidence |
+| --- | --- | --- | --- |
+| R01 | Disconnect C1. Record the instance and driver. Restart only Pipit while watching. | New controller instance. Adoption, assigned profiles and driver retained. No stale active C1 binding. | U |
+| R02 | Wait without manual adoption or reapply. | Automatic AP rejoin, run and completed provisioning. Record downtime and any intervention. | U |
+| R03 | Reconnect C1 to B. Check ownership and local connectivity. | Fresh join and correct slot under the new instance. Record association and reachability separately. Do not compare generation numbers across instances. | U |
+
+## Extended checks
+
+Select cases by hardware and failure symptoms. Restore the baseline between experiments. These rows do not grant or remove a baseline pass.
+
+### Controller and WLAN behavior
+
+| ID | Action | Evidence to record | Result / evidence |
+| --- | --- | --- | --- |
+| E01 | Inspect discovery and Probe reports for vendor element 81 and radio state. | Compare radio IDs, bands, limits, operational state and cause with the firmware profile. Distinguish absent from false. Record invalid report counts. | U |
+| E02 | Preview overlapping profile slots and an AP-specific assignment. | Record resolved slots, default profile retention and capability warnings. Verify unexpected settings were never applied. | U |
+| E03 | Change only B’s disposable passphrase. Forget the saved client network and reconnect. | Old key fails on a fresh join, new key works, A remains usable. Never record either key. | U |
+| E04 | Remove B with AP online. | Delete acknowledgement, B absent on a fresh scan, A usable. Reapply and check for duplicates or reappearance. | U |
+| E05 | Restore B and verify it. Take AP offline, remove B, restart Pipit and reconnect AP. | Remembered slot deletion retried, B gone and A usable after rejoin. Record each slot outcome. | U |
+| E06 | If an apply fails or times out, inspect state before retrying. Correct the cause and reload. | Record first failing slot, code, remaining queue, actual partial state and full retry result. Check each WLAN independently. No automatic rollback assumed. | U |
+| E07 | If duplicates, delayed events or retries occur, compare counters and bindings. | No duplicate client or loss of a newer binding. Log observed counts only. Use simulation for deterministic replay and timeout coverage. | U |
+| E08 | On an idle managed AP toggle LED, observe physically, then restore it. | Record physical effect and last command result separately from unchanged provisioning outcome. | U |
+| E09 | After writes finish, cycle only AP power. Repeat separately with a data-only interruption if possible. | Record whether PoE stayed up, session expiry, rejoin, retained WLANs and fresh client mapping. | U |
+| E10 | Observe 30 minutes idle, then reconnect C1. | Record reconnect count, memory change, errors and client usability. Extend overnight separately. | U |
+| E11 | With an authorized client, compare AP Details, Overview and local radio observations during traffic and idle time. | Record type 84 presence, age, radio and WLAN counts, measured channel agreement and rate source. Check expiry after a reporting gap and absence after disconnect. Mark missing samples unobserved. | |
+
+### OpenWrt and LuCI
+
+| ID | Action | Evidence to record | Result / evidence |
+| --- | --- | --- | --- |
+| O01 | Stop the service and visit each tab. Restart and resume polling. | Clear stopped state, no repeated errors or stale live counts, data returns without resetting configuration. | U |
+| O02 | Save a local AP alias and edit a disposable WLAN. Test cancel, Save and Save & Apply individually. | Compare pending edits, UCI, reload result, actual provisioning and persistence after restart. | U |
+| O03 | Use a dedicated monitoring account without wildcard privileges. Compare with administrator access. | Monitoring can inspect status. UCI keys and write actions unavailable. Check backend permissions as well as visible controls. | U |
+| O04 | Compare topology, matrix, events and client rates with fresh status. | Correct AP, band, configured channel, slot and client totals. Missing or stale traffic samples distinguished from zero. | U |
+| O05 | If using a logical network, interrupt and restore only the test interface with separate management available. | Daemon waits for IPv4 and rebinds on return. Record restart, AP rejoin and management continuity. Skip on the sole management path. | U |
+
+### Additional hardware
+
+| ID | Action | Evidence to record | Result / evidence |
+| --- | --- | --- | --- |
+| M01 | On a compatible Modern AP provision distinct names on each band, then a shared name. | Independently verify both bands, security and resolved radio slots. Record per-band client results and merged LuCI display. | U |
+| M02 | On supported hardware test mixed mode with WPA2 and SAE clients separately. | Record actual negotiated security per client. A capability flag or successful connection alone cannot prove SAE. | U |
+| M03 | Apply a permitted channel override on one test radio. Remove the last override and rejoin. | Measure actual channel independently before, during and after. Compare inherited defaults and other radio behavior. | U |
+| M04 | With two isolated APs move C1 between them on one WLAN. | One current owner, correct AP and slot, no stale departure removing the new binding. Record interruption separately from movement detection. | U |
+
+## Trial log and failure handoff
+
+For a public summary, follow the [report submission guide](testing.md#submit-a-run) and [worked example](reports/example.md).
+
+Duplicate a row per attempt. Keep earlier failures when retesting a fix. Use a new worksheet for a changed build.
+
+| Attempt / case | Single change | Last good case | Expected | Observed / elapsed | Result | Recovery or next experiment |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 / D01 | AP cold boot | H04 | New request | | U | |
+
+- First failing case, last phase, numeric result, affected slot and repeat rate
+- Independent observation from client or AP and any disagreement with controller state
+- Evidence gaps including missing watcher samples, capture drops, truncation, unparsed frames and elapsed observation window
+- Prior working build, smallest reproduction, synthetic regression case and retest reference
+- Cleanup completed per [lab guide](testing.md#stop-and-report), test AP disconnected and bench left isolated
+
+Share only reviewed observations and relative times. Remove actual network names, addresses, aliases, serials, credentials, paths, raw logs, packet captures and screenshots.

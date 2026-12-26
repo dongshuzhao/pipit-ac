@@ -6,6 +6,8 @@ Use a spare AP, an isolated interface with an IPv4 address and a separate manage
 
 Build and install [the packages](build.md) for your target. The controller runs without LuCI. The optional app appears under **Network → AP Controller**. If rpcd was already running when you installed the package, restart it to load the plugin.
 
+Run `pipit-ac --check-dtls` to exercise the installed binary offline. See the [DTLS guide](testing.md#diagnose-a-dtls-join) if the self-test or an AP handshake fails. Both read-only Details and Manage → Diagnostics show the latest handshake information.
+
 The package ships with the service disabled and discovery_only enabled. For an isolated lab bridge named br-lab, the corresponding UCI section in `/etc/config/pipit` is
 
 ```uci
@@ -123,6 +125,10 @@ Model and listing comparisons ignore case and normalize whitespace, PoEDC spelli
 The catalog is the Pipit AP handoff v1 snapshot of TP-Link China listings. AP details put reported model, hardware revision, firmware and capabilities first, with published hardware specifications shown separately. A model shared by several editions shows common values unless the AP identifies its edition. Catalog PHY rates are published radio speeds. The Clients tab shows reported link speeds. Pipit uses neither catalog edition labels nor reference specifications to provision an AP or set client limits. The controller also runs without the catalog.
 
 The topology map shows controller relationships. Each AP card shows the IPv4 source address of its latest discovery packet, when available. **Last IP** marks the last known address of an offline AP. Expand an AP to see its networks and clients. Matching SSIDs share one band summary. Each client on a dual-band network shows its own band. Physical switches, mesh parents and uplink paths are unknown.
+
+**Wireless traffic by AP** uses the last radio report when the number of distinct radio IDs matches the current join report or, in its absence, the configured radio count. Otherwise it sums recent client reports and shows how many connected clients contributed. These sources are never added together. Both expire after two minutes. A dash indicates missing data.
+
+When available, **Access points → Details → AP statistics** shows a snapshot of the measured channels, load, rates, WLAN client counts and interval counters. Reopen Details for a new snapshot. The IDs come directly from the AP. Compare them with the physical AP before assuming they match the configured slots. **Manage → Preview** shows the merged radio settings for a planned type 118 command, including inherited defaults. A Wi-Fi 7 warning means that MLO is outside this template.
 
 The matrix uses one row per adopted AP. Matching SSIDs share one heading with separate band columns. CH shows the configured channel on Modern APs, which may differ from the live operating channel. Legacy and Probe omit this value. Columns distinguish enabled assignments by effective slot, SSID, VLAN and security code. A network moved to another slot by profile merging can appear in two columns. Counts use connected client reports for each slot. Green highlights any positive count. The client limit applies to the whole radio and may span multiple SSIDs. A dash means unassigned. An offline AP retains its assignments without a live count. Assignments describe controller intent and do not confirm what an AP broadcasts.
 

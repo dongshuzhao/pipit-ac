@@ -66,9 +66,56 @@ struct EventBatch {
     return true;
   }
 
+  J statistics;
+
+  // Vendor 84 is a single snapshot. The packed header has no alignment
+  // padding. Keep wire IDs separate from configured slots and station state.
+  bool apStatistics(const string &v) {
+    if (!statistics.is_null() || v.size() < 42)
+      return false;
+    unsigned radios = u(v, 0), wlans = u(v, 1);
+    if (radios > 8 || wlans > 64 || u(v, 2) > 8 ||
+        v.size() != 42 + 32 * radios + 28 * wlans)
+      return false;
+    J snapshot = {{"radios", J::array()}, {"wlans", J::array()},
+                  {"associated", wide(v, 14)}, {"failed", wide(v, 18)},
+                  {"auth_failed", wide(v, 22)}, {"dhcp_failed", wide(v, 30)}};
+    set<unsigned> ids, slots;
+    auto percent = [&](size_t pos) {
+      return u(v, pos) <= 100 ? J(u(v, pos)) : J(nullptr);
+    };
+    size_t pos = 42;
+    for (unsigned i = 0; i < radios + wlans; ++i) {
+      unsigned id = u(v, pos);
+      J row = {{"radio", id}, {"retry_pct", percent(pos + 10)},
+               {"loss_pct", percent(pos + 11)},
+               {"up_kbps", wide(v, pos + 12)},
+               {"down_kbps", wide(v, pos + 16)}};
+      if (i < radios) {
+        if (!ids.insert(id).second)
+          return false;
+        row["channel"] = u(v, pos + 1);
+        row["load_pct"] = percent(pos + 9);
+        snapshot["radios"].push_back(move(row));
+        pos += 32;
+      } else {
+        if (!slots.insert(num(v, pos)).second)
+          return false;
+        row["wlan"] = u(v, pos + 1);
+        row["clients"] = num(v, pos + 8);
+        snapshot["wlans"].push_back(move(row));
+        pos += 28;
+      }
+    }
+    statistics = move(snapshot);
+    return true;
+  }
+
   bool report(int type, const string &v) {
     if (type == 1 || type == 2 || type == 3 || type == 138)
       return stationRequest(type, v);
+    if (type == 84)
+      return apStatistics(v);
     if (type == 31) {
       if (v.size() < 6 || 6 + 6ULL * wide(v, 2) != v.size())
         return false;
@@ -139,7 +186,8 @@ struct EventBatch {
       string v = b.substr(10);
       if (p == 56 && v.size() == 4)
         led = wide(v, 0) ? "on" : "off";
-      if ((u(m, 11) == 9 || p == 31 || p == 77 || p == 82) && !report(p, v))
+      if ((u(m, 11) == 9 || p == 31 || p == 77 || p == 82 || p == 84) &&
+          !report(p, v))
         ++rejected;
     }
   }

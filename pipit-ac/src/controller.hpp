@@ -23,6 +23,20 @@ struct AP {
   string country, led, desired, name;
   long last = nowSec();
   unique_ptr<Session> session;
+  J lastFailure;
+  unsigned attempts = 0, failures = 0, timeouts = 0;
+
+  void closeSession(const char *reason) {
+    if (session && !session->handshake.complete) {
+      auto &h = session->handshake;
+      h.finish(reason);
+      lastFailure = h.status();
+      lastFailure["attempt"] = attempts;
+      ++failures;
+      if (string(h.failure) == "timeout") ++timeouts;
+    }
+    session.reset();
+  }
   bool online() const { return session && session->ready(); }
 };
 struct Client {
@@ -127,9 +141,17 @@ struct Controller {
         }
       // A report can contain several radios for a band. Slot numbering has
       // not been verified for those models.
+      if (matches > 1)
+        warnings.push_back({{"code", "ambiguous_band"}, {"band_ghz", band},
+                            {"source", report.at("source")}});
       if (matches != 1)
         continue;
       J common = {{"band_ghz", band}, {"source", report.at("source")}};
+      if (!legacy && match->value("be", false)) {
+        auto warning = common;
+        warning["code"] = "be_unverified";
+        warnings.push_back(move(warning));
+      }
       unsigned count = 0;
       for (const auto &[key, net] : nets) {
         if (key[5] != '0' + radio)
@@ -186,6 +208,13 @@ struct Controller {
                 {"country", a.country},
                 {"stations", J::array()},
                 {"apply_slots", J::object()}});
+      if (a.attempts) {
+        J diag = {{"attempts", a.attempts}, {"failures", a.failures},
+                  {"timeouts", a.timeouts}};
+        if (a.session) diag["current"] = a.session->handshake.status();
+        if (!a.lastFailure.is_null()) diag["last_failure"] = a.lastFailure;
+        d["dtls"] = move(diag);
+      }
       if (a.session) {
         d["apply_status"] = a.session->result;
         if (a.driver != "probe")
@@ -193,7 +222,14 @@ struct Controller {
         if (a.online())
           d["transport"] = {
               {"version", SSL_get_version(a.session->ssl.get())},
-              {"cipher", SSL_get_cipher_name(a.session->ssl.get())}};
+              {"cipher", SSL_get_cipher_name(a.session->ssl.get())},
+              {"cipher_id", SSL_CIPHER_get_protocol_id(
+                                SSL_get_current_cipher(a.session->ssl.get()))}};
+        long age = nowSec() - a.session->statisticsAt;
+        if (a.online() && !a.session->statistics.is_null() && age >= 0 && age < 120) {
+          d["statistics"] = a.session->statistics;
+          d["statistics"]["age"] = age;
+        }
         d["observed_radios"] = a.session->observedRadios;
         d["phase"] = a.session->phase;
         d["operation"] = a.session->operation;
@@ -442,9 +478,24 @@ struct Controller {
                             {"security", net.at("security")},
                             {"vlan", net.at("vlan")},
                             {"element", driver == "legacy" ? 9 : 99}});
-          } else if (num(frame, 16) == 37)
-            plan.push_back({{"command", "wireless"}, {"element", 118}});
-          else
+          } else if (num(frame, 16) == 37) {
+            // Preview the same merged radio values as the type-118 writer.
+            // Never return the template or the WLAN credentials.
+            J radios = J::array();
+            for (int r = 1; r <= 2; ++r) {
+              auto settings = cfg.settings(id, r);
+              J safe = {{"radio", r}};
+              for (auto key : {"channel", "radio_max_sta", "airtime", "radio_isolate",
+                               "ofdma", "twt", "vhtmubfer", "beacon_intv", "dtim_period",
+                               "rssi_weak_kick", "rssi_weak_restrict",
+                               "rssi_weak_kick_val", "rssi_weak_restrict_val"})
+                if (settings.contains(key))
+                  safe[key] = settings.at(key);
+              radios.push_back(move(safe));
+            }
+            plan.push_back({{"command", "wireless"}, {"element", 118},
+                            {"radios", move(radios)}});
+          } else
             plan.push_back({{"command", "radio"}, {"country", a.country}});
         }
         if (!a.desired.empty())
@@ -499,6 +550,8 @@ struct Controller {
         a.desired = v;
       else if (op == "forget" && v == id) {
         a.session.reset();
+        a.lastFailure = nullptr;
+        a.attempts = a.failures = a.timeouts = 0;
         a.adopted = false;
         a.driver = "probe";
         a.profiles = {"default"};
@@ -680,6 +733,10 @@ struct Controller {
       return;
     EventBatch batch(m);
     s.rejected += batch.rejected;
+    if (!batch.statistics.is_null()) {
+      s.statistics = move(batch.statistics);
+      s.statisticsAt = nowSec();
+    }
     for (int p : batch.elements)
       if (s.elements.size() < 128 || s.elements.count(p))
         ++s.elements[p];
@@ -754,7 +811,9 @@ struct Controller {
                          cfg.merge(a.profiles, id));
           invalidate(id);
           a.epoch = ++generation;
+          a.closeSession("replaced");
           a.session = make_unique<Session>(ctx, fd, remote);
+          ++a.attempts;
         }
         if (!a.session || a.session->remote.sin_port != remote.sin_port)
           return;
@@ -768,7 +827,7 @@ struct Controller {
               ++a.session->rejected;
             }
         } catch (...) {
-          a.session.reset();
+          a.closeSession("handshake");
           invalidate(id);
           throw;
         }
@@ -818,9 +877,9 @@ struct Controller {
           if (previous != "timed_out" && a.session->result == "timed_out")
             event(it->first, "Timeout during " + a.session->operation);
           if (now - a.session->last > 120)
-            a.session.reset();
+            a.closeSession("timeout");
         } catch (...) {
-          a.session.reset();
+          a.closeSession("handshake");
         }
         if (!a.session) {
           invalidate(it->first);

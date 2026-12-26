@@ -1,5 +1,6 @@
 .github/workflows/ci.yml
 .gitignore
+AGENTS.md
 CONTRIBUTING.md
 LICENSE
 Makefile
@@ -15,6 +16,7 @@ design/pipit/pipit-wordmark.svg
 design/pipit/pipit.svg
 docs/architecture.md
 docs/build.md
+docs/checklist.md
 docs/compatibility.md
 docs/elements.csv
 docs/features.md
@@ -22,7 +24,10 @@ docs/openwrt-boundary.md
 docs/openwrt.md
 docs/protocol.md
 docs/releases.md
+docs/reports/example.md
+docs/reports/tl-xap1800gi-poe.md
 docs/specifications.md
+docs/testing.md
 luci-app-pipit/Makefile
 luci-app-pipit/htdocs/luci-static/resources/pipit/ap-catalog/catalog.json
 luci-app-pipit/htdocs/luci-static/resources/pipit/ap-catalog/icons/ceiling-rings.svg
@@ -64,6 +69,7 @@ pipit-ac/runtime-licenses/GCC-exception-3.1.txt
 pipit-ac/runtime-licenses/liblzma-0BSD.txt
 pipit-ac/src/capabilities.hpp
 pipit-ac/src/controller.hpp
+pipit-ac/src/dtls.hpp
 pipit-ac/src/events.hpp
 pipit-ac/src/main.cpp
 pipit-ac/src/protocol.hpp
@@ -115,6 +121,7 @@ pipit-ac/src/vendor/nlohmann/json_fwd.hpp
 pipit-ac/src/vendor/nlohmann/ordered_map.hpp
 pipit-ac/src/vendor/nlohmann/thirdparty/hedley/hedley.hpp
 pipit-ac/src/vendor/nlohmann/thirdparty/hedley/hedley_undef.hpp
+tests/lab.js
 tests/native.js
 tests/openwrt-init.sh
 tests/view.js
@@ -126,6 +133,8 @@ tools/build-apk.sh
 tools/build-musl.sh
 tools/check-source.sh
 tools/ci-openwrt.sh
+tools/lab-pcap.js
+tools/lab.js
 tools/package-static.sh
 tools/source-files
 tools/source.sh

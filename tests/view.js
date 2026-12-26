@@ -149,7 +149,9 @@ const rpc = {declare(spec) {
 			return statusOverride ?? data;
 		}
 		call = args;
-        if(args[0]==='preview')return {commands:[],warnings:[{code:'wpa3_unavailable',band_ghz:'2.4',source:'discovery'}]};
+        if(args[0]==='preview')return {commands:[{command:'wireless',element:118,
+			radios:[{radio:1,channel:'11',ofdma:'on',radio_max_sta:'128'}]}],warnings:[
+			{code:'be_unverified',band_ghz:'5',source:'join'},{code:'wpa3_unavailable',band_ghz:'2.4',source:'discovery'}]};
 		return {ok: true};
 	};
 }};
@@ -336,6 +338,17 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(!modal.textContent.includes('Mesh button'));
 	assert.deepEqual(modal.querySelectorAll('details').map(n=>[n.firstChild.textContent,n.open]),
 		[['Reported capabilities',true],['Hardware reference',false]]);
+	const sample={age:0,radios:[{radio:1,channel:11,load_pct:30,retry_pct:0,loss_pct:2,up_kbps:32,down_kbps:64}],
+		wlans:[{radio:1,wlan:3,clients:256,up_kbps:42,down_kbps:80}],associated:1,failed:0,auth_failed:0,dhcp_failed:0};
+	const originalConnected=currentAP.connected;
+	currentAP.connected=true;
+	currentAP.statistics=sample;
+	await polls.at(-1).fn();
+	tree.button('Details').click();
+	assert(modal.textContent.includes('AP statistics') && modal.textContent.includes('WLAN ID'));
+	assert(modal.textContent.includes('256') && modal.textContent.includes('DHCP failures'));
+	delete currentAP.statistics;
+	currentAP.connected=originalConnected;
 	const reported = currentAP.capabilities;
 	delete currentAP.capabilities;
 	tree.button('Details').click();
@@ -401,6 +414,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(call,['preview','AP1','probe']);
 	assert(JSON.stringify(modal).includes('Unverified discovery'));
 	assert(JSON.stringify(modal).includes('The radio reports no WPA3 support'));
+	assert(modal.textContent.includes('Wi-Fi 7 reported'));
+	assert(modal.textContent.includes('OFDMA On') && modal.textContent.includes('Client limit 128'));
 	tree.button('Manage').click();
 	data.devices[0].status = 'adopted';
 	await modal.button('Adopt AP').click();
@@ -409,6 +424,23 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	tree.button('Manage').click();
 	assert.equal(modal.button('LED on'),undefined);
 	assert.equal(modal.button('Factory reset'),undefined);
+	const diagnosticAP = data.devices[0];
+	const priorConnection = diagnosticAP.connected;
+	diagnosticAP.connected = false;
+	diagnosticAP.dtls = {attempts:1, failures:1, timeouts:0,
+		last_failure:{attempt:1,state:'failed',stage:'certificate',reason:'certificate',alert:48,
+			alert_from:'ap',client_version:'DTLSv1.2',elapsed_ms:320,retransmits:1}};
+	await polls.at(-1).fn();
+	assert(panel('aps').textContent.includes('DTLS handshake failed'));
+	tree.button('Details').click();
+	assert(modal.textContent.includes('Certificate rejected'));
+	assert(modal.textContent.includes('Alert from AP'));
+	assert(modal.textContent.includes('320 ms'));
+	tree.button('Manage').click();
+	assert(modal.querySelectorAll('details').some(g=>g.open && g.textContent.includes('DTLS handshake')));
+	diagnosticAP.connected = priorConnection;
+	diagnosticAP.dtls.attempts++;
+	diagnosticAP.dtls.current = {state:'established',stage:'finished',client_version:'DTLSv1.2',elapsed_ms:24,retransmits:0};
 	data.devices[0].driver='modern';
 	data.devices[0].hardware='3.0';
 	data.devices[0].firmware='1.2.3 Lab';
@@ -426,6 +458,10 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 		['Assigned wireless networks','Diagnostics','Maintenance']);
 	assert(groups.every(g=>!g.open));
 	assert(groups[1].textContent.includes('Reported firmware'));
+	assert(groups[1].textContent.includes('Handshake completed'));
+	assert(groups[1].textContent.includes('Last failed attempt #1'));
+	assert(!panel('aps').textContent.includes('DTLS handshake failed'));
+	delete diagnosticAP.dtls;
 	assert(groups[2].button('Factory reset'));
 	assert(modal.button('Radio overrides'));
 	assert(JSON.stringify(modal).includes('AP-reported radio state'));
@@ -502,7 +538,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',stations:[reportClient(0,30),reportClient(119,50),reportClient(120,99),
 			reportClient(null,77),reportClient(5,55,{evidence:'left'}),{slot:'radio1_wlan1'}]},
 		{...data.devices[0],name:'Office',source_ip:'192.0.2.12',connected:false,stations:[reportClient(1,77)]},
-		{...data.devices[0],name:'Study',stations:[reportClient(2,0)]}
+		{...data.devices[0],name:'Study',statistics:{...sample,age:120},radios:[{}],stations:[reportClient(2,0)]}
 	]};
 	await live.fn();
 	const traffic = [...panel('overview').walk()].find(n => n.tag === 'table' && n.textContent.includes('Upload (Kbps)'));
@@ -511,6 +547,17 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const rates=traffic.children[1].children.map(row=>row.children.map(cell=>cell.textContent));
 	assert.deepEqual(rates,[['Lobby','Online','5','2 / 5','80','160'],['Office','Offline','–','–','–','–'],
 		['Study','Online','1','1 / 1','0','0']]);
+	const trafficAP=statusOverride.devices[0];
+	const savedRadios=trafficAP.radios; trafficAP.radios=[{},{}];
+	trafficAP.statistics=sample;
+	await live.fn();
+	assert(!panel('overview').textContent.includes('All radios'));
+	trafficAP.statistics={...sample,radios:[...sample.radios,{radio:2,up_kbps:10,down_kbps:7}]};
+	await live.fn();
+	const totals=[...panel('overview').walk()].find(n=>n.tag==='tr' && n.textContent.includes('All radios'));
+	assert.deepEqual(totals.children.map(n=>n.textContent),['Lobby','Online','5','All radios','42','71']);
+	delete trafficAP.statistics;
+	trafficAP.radios=savedRadios;
 	assert(panel('overview').textContent.includes('Lab'));
 	assert(panel('overview').textContent.includes('No wireless networks assigned.'));
 	const lab={slot:'radio1_wlan1',ssid:'Lab',vlan:0,security:1};
@@ -798,6 +845,9 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(free(split).error);
 	assert(!free(split,{aps:[id]}).error);
 	devices[0].driver='modern';
+	devices[1].capabilities={radios:[{band_ghz:'2.4',max_ssids:1},{band_ghz:'2.4',max_ssids:7}]};
+	const ambiguous=free([w(1)],{aps:[id2]});
+	assert(ambiguous.uncertain && !ambiguous.error);
 	devices[1].capabilities={radios:[{band_ghz:'2.4',max_ssids:2}]};
 	assert(free([w(1),w(2)]).error);
 	const third={...devices[0],identity:'02:00:00:00:00:03',radios:[{radio:1},{radio:2}]};

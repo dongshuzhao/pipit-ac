@@ -56,3 +56,20 @@ if [ "$kind" = bundled ]; then
   done
 fi
 "$root/tools/audit-binary.sh" "$kind" "$tmp/usr/sbin/pipit-ac"
+
+# Test the exact extracted executable against the matching SDK libraries.
+if [ -n "${PIPIT_TEST_SDK:-}" ]; then
+  case "$arch" in
+    aarch64_cortex-a53) emulator=qemu-aarch64 ;;
+    mips_24kc) emulator=qemu-mips ;;
+    *) echo 'No DTLS test emulator for this target' >&2; exit 1 ;;
+  esac
+  set -- "$PIPIT_TEST_SDK"/staging_dir/toolchain-*/lib/libc.so
+  test "$#" = 1 && test -f "$1" || exit 1
+  toolchain=${1%/lib/libc.so}
+  set -- "$PIPIT_TEST_SDK"/staging_dir/target-*/usr/lib/libcrypto.so.3
+  test "$#" = 1 && test -f "$1" || exit 1
+  libs=${1%/libcrypto.so.3}
+  "$emulator" -L "$toolchain" -E "LD_LIBRARY_PATH=$libs:$toolchain/lib" \
+    "$tmp/usr/sbin/pipit-ac" --check-dtls
+fi

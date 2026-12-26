@@ -78,4 +78,5 @@ for package in "${packages[@]}"; do
   archives+=("${files[0]}")
   cp "${files[0]}" "$root/dist/openwrt-$release-$target_name$suffix-${files[0]##*/}"
 done
+if [[ ${PIPIT_TEST_APK_DTLS:-0} == 1 ]]; then export PIPIT_TEST_SDK=$sdk; fi
 PIPIT_ARCH=$arch PIPIT_VARIANT=$variant APK=$sdk/staging_dir/host/bin/apk "$root/tools/audit-apks.sh" "${archives[@]}"

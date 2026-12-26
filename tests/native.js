@@ -45,16 +45,17 @@ async function call(method,value='',identity=id){
  c.on('data',b=>text+=b);
  c.write(JSON.stringify({method,identity,value})+'\n');await once(c,'end');return JSON.parse(text);
 }
-function report(radios=1,version=0,limited=false){
+function report(radios=1,version=0,limited=false,seven=false){
  const header=Buffer.alloc(16);
- header[0]=version;header[2]=3;header.writeUInt32BE(0x81234567,4);
- header[15]=3+radios;
+ header[0]=version;header[2]=seven?1:3;header.writeUInt32BE(seven?505821461:0x81234567,4);
+ header[15]=4+radios;
  const radio=band=>{
-  const body=Buffer.from([band,9,0,0,1,2,0,limited?1:7,2,2,limited?0:1,limited?8:0,3,2,0,22,4,2,0,3,
-   10,1,1,18,1,band,16,1,2,17,1,2,201,1,7]);
+  const body=seven ? Buffer.from([band,11,0,0,1,2,0,7,2,2,1,0,3,2,0,band?25:24,4,2,0,band?5:3,
+   6,1,band,9,1,band,10,1,1,16,1,band?3:2,17,1,band?3:2,18,1,1,21,1,1]) : Buffer.from([band,10,0,0,1,2,0,limited?1:7,2,2,limited?0:1,limited?8:0,3,2,0,22,4,2,0,3,
+   10,1,1,18,1,band,16,1,2,17,1,2,21,1,version,201,1,7]);
   return Buffer.concat([Buffer.from([7,body.length]),body]);
  };
- const payload=Buffer.concat([header,Buffer.from([12,1,1,9,32]),Buffer.alloc(32,88),
+ const payload=Buffer.concat([header,Buffer.from([12,1,1,16,1,1,9,32]),Buffer.alloc(32,88),
   Buffer.from([1,7]),Buffer.from('TL-FAKE'),...Array.from({length:radios},(_,i)=>radio(i%2))]);
  const envelope=Buffer.from('0025000012345678005100510000','hex');
  envelope.writeUInt16BE(payload.length+10,2);envelope.writeUInt16BE(payload.length,12);
@@ -87,6 +88,15 @@ function discover(extra=Buffer.alloc(0)){
  udp.send(message,5246,'127.0.0.1');
 }
 async function exercise(){
+ if(driver==='probe'){
+  const self=run('--check-dtls');
+  assert.equal(self.status,0,self.stdout+self.stderr);
+  const info=JSON.parse(self.stdout);
+  assert.equal(info.state,'established');
+  assert.equal(info.version,'DTLSv1.2');
+  assert.equal(info.client_version,'DTLSv1.2');
+  assert(info.cipher && info.elapsed_ms>=0);
+ }
  config([...rows,wlan]);assert.equal(run('--config',file,'--check').status,1);
  for(const bad of [[{...main,reboot:1,reboot_time:'24:00:00',day:1}],[main,{...wlan,rekey:29}], [main,{...wlan,max_sta:129}], [main,{...wlan,auth:'sae-mixed',cipher:'tkip'}],
   [main,{...wlan,aps:['invalid']}],[main,{type:'radio',radio:1,channel:149}]]){
@@ -136,9 +146,11 @@ async function exercise(){
  assert.deepEqual(JSON.parse(reply),{error:"Invalid JSON data"});
  assert.equal(fs.statSync(sock).mode & 0o077,0);
  assert.equal(fs.statSync(dir+"/pipit-ac.key").mode & 0o077,0);
- let responses=0;
+ let responses=0, dropFlight=false;
  udp.on('message',packet=>{
   if(packet[0]===0){assert.equal(packet[11],2);responses++;return;}
+  // Optional idle-expiry test. Forward the cookie challenge alone.
+  if(dropFlight && !(packet[4]===22 && packet[17]===3))return;
   if(peer)proxy.send(packet.subarray(4),peer.port,peer.address);
  });
  discover();await delay(250);
@@ -158,6 +170,17 @@ async function exercise(){
  await delay(250);
  assert.equal((await device()).invalid_capabilities,6);
  assert.equal((await device()).capabilities,undefined);
+ if(driver==='modern'){
+  // Synthetic version-0 report built from the two 7AP radio declarations.
+  discover(report(2,0,false,true));await delay(250);
+  const seven=(await device()).capabilities;
+  assert.equal(seven.model_id,505821461);
+  assert.deepEqual(seven.radios.map(r=>[r.band_ghz,r.max_ssids,r.max_stations,r.be,r.tx_streams]),
+    [['2.4',7,256,true,2],['5',7,256,true,3]]);
+  assert.equal((await call('preview','modern')).warnings.filter(w=>w.code==='be_unverified').length,2);
+  discover(report(3));await delay(250);
+  assert((await call('preview','modern')).warnings.some(w=>w.code==='ambiguous_band'));
+ }
  discover(report());await delay(250);
  const observedAP=await device();
  assert.equal(observedAP.capabilities.source,'discovery');
@@ -219,6 +242,11 @@ async function exercise(){
  assert(preview.warnings.every(w=>w.source==='discovery'));
  assert.equal(preview.commands.filter(x=>x.command==='wlan').length,2);
  if(driver==='modern'){
+  const effective=preview.commands.find(x=>x.element===118).radios;
+  assert.equal(effective[0].channel,'11');
+  assert.equal(effective[0].radio_max_sta,'16');
+  assert.equal(effective[1].radio_max_sta,'128');
+  assert(!JSON.stringify(preview).includes(wlan.key));
   assert((await call('preview','legacy')).error);
   assert.equal(preview.commands.find(x=>x.ssid==='Guest').security,4);
  }
@@ -229,6 +257,47 @@ async function exercise(){
  // Only relay the CAPWAP transport prefix. OpenSSL handles both ends of DTLS.
  proxy.on('message',(packet,r)=>{peer=r;udp.send(Buffer.concat([Buffer.from([1,0,0,0]),packet]),5246,'127.0.0.1');});
  proxy.bind(0,'127.0.0.1');await once(proxy,'listening');
+ const timedOut=driver==='probe' && process.env.PIPIT_TEST_DTLS_TIMEOUT==='1' ? 1 : 0;
+ if(timedOut){
+  dropFlight=true;
+  tls=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+proxy.address().port]);
+  for(let i=0;i<100 && (await device()).dtls?.current?.stage!=='certificate';i++)await delay(100);
+  assert.equal((await device()).dtls.current.stage,'certificate');
+  tls.kill();
+  for(let i=0;i<135 && !(await device()).dtls.timeouts;i++)await delay(1000);
+  const expired=(await device()).dtls;
+  assert.equal(expired.timeouts,1);
+  assert.equal(expired.last_failure.reason,'timeout');
+  assert(expired.last_failure.retransmits>0);
+  assert(expired.last_failure.elapsed_ms>0);
+  dropFlight=false;
+ }
+ if(driver==='probe'){
+  // The server identity is RSA. A client offering only ECDSA cannot match it.
+  tls=cp.spawn('openssl',['s_client','-dtls1_2','-cipher','ECDHE-ECDSA-AES128-GCM-SHA256',
+    '-quiet','-connect','127.0.0.1:'+proxy.address().port]);
+  for(let i=0;i<100 && tls.exitCode===null;i++)await delay(100);
+  assert(tls.exitCode>0,'incompatible identity should be rejected');
+  const incompatible=(await device()).dtls;
+  assert.equal(incompatible.last_failure.reason,'no_shared_cipher');
+  assert.equal(incompatible.last_failure.alert_from,'controller');
+  // An independent client rejects our self-signed certificate. The reason
+  // must remain visible after the failed session has been released.
+  tls=cp.spawn('openssl',['s_client','-dtls1_2','-verify_return_error','-quiet',
+    '-connect','127.0.0.1:'+proxy.address().port]);
+  for(let i=0;i<100 && tls.exitCode===null;i++)await delay(100);
+  assert(tls.exitCode>0,'untrusted certificate should be rejected');
+  for(let i=0;i<20 && (await device()).dtls.failures<2+timedOut;i++)await delay(100);
+  const rejected=await device();
+  assert.equal(rejected.connected,false);
+  assert.equal(rejected.phase,undefined);
+  assert.equal(rejected.dtls.current,undefined);
+  assert.equal(rejected.dtls.failures,2+timedOut);
+  assert.equal(rejected.dtls.last_failure.reason,'certificate');
+  assert.equal(rejected.dtls.last_failure.alert_from,'ap');
+  assert.equal(rejected.dtls.last_failure.client_version,'DTLSv1.2');
+  assert.equal(rejected.dtls.last_failure.attempt,2+timedOut);
+ }
  tls=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+proxy.address().port]);
  let received=Buffer.alloc(0);
  tls.stdout.on('data',b=>received=Buffer.concat([received,b]));
@@ -240,6 +309,19 @@ async function exercise(){
  const transport=(await device()).transport;
  assert.equal(transport.version,'DTLSv1.2');
  assert(transport.cipher.length);
+ assert(transport.cipher_id>0);
+ const diagnostic=(await device()).dtls;
+ assert.equal(diagnostic.current.state,'established');
+ assert.equal(diagnostic.current.client_version,'DTLSv1.2');
+ assert.equal(diagnostic.current.stage,'finished');
+ assert(diagnostic.current.elapsed_ms>=0);
+ assert.equal(diagnostic.timeouts,timedOut);
+ if(driver==='probe'){
+  assert.equal(diagnostic.attempts,3+timedOut);
+  assert.equal(diagnostic.last_failure.reason,'certificate');
+  const safe=require('../tools/lab').observer()(await call('status'));
+  assert.equal(safe.devices[0].dtls.last_failure.reason,'certificate');
+ }
  let pos=16;
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
@@ -264,12 +346,27 @@ async function exercise(){
    assert.equal(caps.radios[1].max_stations,256);
    assert.equal(caps.radios[1].band_ghz,'5');
    assert.equal(caps.radios[1].wpa3,true);
+   assert.equal(caps.radios[1].be,true);
+   assert.equal(caps.large_fw_upgrade,true);
+   if(driver==='modern')
+    assert.equal((await call('preview')).warnings.filter(w=>w.code==='be_unverified').length,2);
  }
  tls.stdin.write(Buffer.from('00104300000000000000000906000300','hex'));
  await delay(400);
  if(driver==='probe'){
    assert.equal((await take())[11],10);
    assert.equal((await call('status')).devices[0].apply_status,'observing');
+   // Echo measurements are read-only even in Probe. The AP writer puts
+   // zero in the reserved word preceding the nested type.
+   const statsEcho=eventFrame(84,'010001'+'00'.repeat(39)+'0106'+'00'.repeat(30),7);
+   statsEcho[11]=13;
+   statsEcho.writeUInt16BE(0,24);
+   tls.stdin.write(statsEcho);
+   assert.equal((await take())[11],14);
+   const measured=await device();
+   assert.equal(measured.statistics.radios[0].channel,6);
+   assert.equal(measured.apply_status,'observing');
+   assert.equal(measured.stations.length,0);
    for(const op of ['reapply','led','reboot','factory_reset','country','assign'])
      assert((await call(op,id)).error);
    await delay(250);assert.equal(pos,received.length);
@@ -339,6 +436,10 @@ async function exercise(){
  assert.equal(networks,2);
  const applied=(await call('status')).devices[0];
  assert.equal(applied.apply_status,'confirmed');
+ const summary=require('../tools/lab').observer()(await call('status'));
+ assert.equal(summary.devices[0].provisioning,'confirmed');
+ assert.equal(summary.devices[0].phase,'run');
+ assert(!JSON.stringify(summary).includes(id));
  assert.equal(applied.apply_slots.radio1_wlan2.ssid,'Guest');
  tls.stdin.write(Buffer.from('001043000000000000000009070021000025001a123456780002000200100101020000000003ffffffb000000000','hex'));
  const firstJoin=await take();
@@ -364,6 +465,29 @@ async function exercise(){
   return take();
  }
  const lab='0101020000000003', guest='0102020000000003';
+ // Vendor 84. The records have different strides, and WLAN data must
+ // never create an association or disclose a BSSID.
+ const sample=Buffer.alloc(42+2*32+28);
+ sample.set([2,1,4]); sample.writeUInt32BE(13,14); sample.writeUInt32BE(7,30);
+ sample.set([1,11],42); sample.set([45,3,1],51);
+ sample.writeUInt32BE(12345,54);
+ sample.set([2,149],74); sample[83]=255; sample.writeUInt32BE(67890,90);
+ sample.set([2,3,2,3,4,5,6,7,1,0,4,2],106); sample.writeUInt32BE(77,118);
+ const beforeStats=await device();
+ await stationEvent(84,sample.toString('hex'));
+ const statsAP=await device(), snap=statsAP.statistics;
+ assert(snap.age>=0 && snap.age<120);
+ assert.equal(snap.associated,13);assert.equal(snap.dhcp_failed,7);
+ assert.deepEqual(snap.radios[0],{radio:1,channel:11,load_pct:45,retry_pct:3,loss_pct:1,up_kbps:12345,down_kbps:0});
+ assert.equal(snap.radios[1].load_pct,null);assert.equal(snap.radios[1].down_kbps,67890);
+ assert.deepEqual(snap.wlans,[{radio:2,wlan:3,clients:256,retry_pct:4,loss_pct:2,up_kbps:77,down_kbps:0}]);
+ assert.equal(statsAP.stations.length,beforeStats.stations.length);
+ const dup=Buffer.from(sample);dup[74]=1;
+ for(const invalid of [dup,sample.subarray(0,-1),Buffer.concat([sample,Buffer.alloc(1)])])
+  await stationEvent(84,invalid.toString('hex'));
+ const afterStats=await device();
+ assert.equal(afterStats.rejected,statsAP.rejected+3);
+ assert.deepEqual(afterStats.statistics.radios,snap.radios);
  const moved=await stationEvent(2,guest+'000000022000');
  assert.equal(moved.subarray(38).toString('hex'),guest+'00000000000000022000');
  assert.equal((await call('status')).devices[0].stations[0].ssid,'Guest');
@@ -552,6 +676,7 @@ async function exercise(){
  await stop();
  config(rows.filter(row=>row.profile!=='guest'));
  await start();
+ assert.equal((await device()).statistics,undefined);
  const cleanup=await call('preview',driver);
  assert(cleanup.commands.some(c=>c.command==='delete_wlan' && c.slot==='radio1_wlan2'));
  // After all networks and overrides are gone, a managed Modern AP still

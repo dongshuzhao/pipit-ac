@@ -30,7 +30,8 @@ function allocation(rows, w, radio, devices) {
 	let limit = 7, limiting = w.profile;
 	let uncertain = !matched.length || ids.some(id => !matched.some(a => a.identity.toLowerCase() === id));
 	for (const a of matched) {
-		const report = a.capabilities?.radios?.find(r => Number(r.band_ghz) === (radio === '1' ? 2.4 : 5));
+		const candidates = (a.capabilities?.radios || []).filter(r => Number(r.band_ghz) === (radio === '1' ? 2.4 : 5));
+		const report = candidates.length === 1 ? candidates[0] : null;
 		const cap = legacy(a) ? (radio === '1' ? 4 : 0) : 7;
 		const max = report?.max_ssids > 0 ? Math.min(cap, report.max_ssids) : cap;
 		if (!legacy(a) && !(report?.max_ssids > 0)) uncertain = true;

@@ -56,8 +56,9 @@ J capabilityReport(const string &v) {
       auto &radios = report["radios"];
       require(radios.size() < 8);
       radios.push_back(radioLimits(b));
-    } else if (k == 5 || k == 8 || k == 12) {
-      auto key = k == 5 ? "trunk" : k == 8 ? "cloud_upgrade" : "mesh";
+    } else if (k == 5 || k == 8 || k == 12 || k == 16) {
+      auto key = k == 5 ? "trunk" : k == 8 ? "cloud_upgrade" :
+                 k == 12 ? "mesh" : "large_fw_upgrade";
       require(b.size() == 1 && !report.contains(key));
       report[key] = u(b, 0) != 0;
     }
