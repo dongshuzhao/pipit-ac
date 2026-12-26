@@ -276,8 +276,11 @@ msgstr "请输入 AP 标识以确认"
 msgid "Forget"
 msgstr "忘记"
 
-msgid "Type the AP identity to forget it"
-msgstr "请输入 AP 标识以忘记此设备"
+msgid "Diagnostics"
+msgstr "诊断"
+
+msgid "Country"
+msgstr "国家或地区"
 
 msgid "Close"
 msgstr "关闭"
@@ -579,9 +582,6 @@ msgstr "请检查所选频段和信道。"
 msgid "Choose at least one setting to override."
 msgstr "请至少选择一项要覆盖的设置。"
 
-msgid "Advanced"
-msgstr "高级"
-
 msgid "Edit existing override"
 msgstr "编辑现有规则"
 
@@ -723,12 +723,6 @@ msgstr "AP 专属设置优先于共享设置。未更改的字段继承原设置
 msgid "Experimental. Verify device support and local channel rules."
 msgstr "实验性功能。请核实设备支持情况和当地信道规定。"
 
-msgid "Only effective when the corresponding weak-client control is on."
-msgstr "仅在相应的弱信号控制开启时生效。"
-
-msgid "Enforcement may disconnect clients or prevent association."
-msgstr "执行此规则可能导致客户端断开连接或无法接入。"
-
 msgid "Template"
 msgstr "模板"
 
@@ -759,17 +753,11 @@ msgstr "只监听，不回复。关闭活动会话并暂停定时操作。"
 msgid "OpenWrt network"
 msgstr "OpenWrt 网络"
 
-msgid "Takes precedence over the direct device. Clear to bind directly."
-msgstr "优先于直接指定的设备。清空以直接绑定设备。"
-
 msgid "Use direct device"
 msgstr "直接指定设备"
 
-msgid "Direct device"
-msgstr "直接绑定的设备"
-
-msgid "Used when OpenWrt network is blank."
-msgstr "OpenWrt 网络为空时使用。"
+msgid "Bind device"
+msgstr "绑定设备"
 
 msgid "Departure grace (seconds)"
 msgstr "离线宽限时间（秒）"
@@ -830,15 +818,6 @@ msgstr "下次执行时间（浏览器时区）"
 
 msgid "Online now"
 msgstr "当前在线"
-
-msgid "Unsaved edits"
-msgstr "未保存的编辑"
-
-msgid "No unsaved edits"
-msgstr "没有未保存的编辑"
-
-msgid "Save & Apply includes all pending LuCI changes."
-msgstr "保存并应用会包含所有待应用的 LuCI 更改。"
 
 msgid "Save in progress"
 msgstr "正在保存"
@@ -963,12 +942,6 @@ msgstr "管理接入点、无线网络和已连接的终端。"
 msgid "Controller status"
 msgstr "控制器状态"
 
-msgid "Network device"
-msgstr "网络设备"
-
-msgid "OpenWrt could not identify the device for this network."
-msgstr "OpenWrt 无法确定此网络对应的设备。"
-
 msgid "Hardware reference"
 msgstr "硬件参考"
 
@@ -1040,3 +1013,33 @@ msgstr "目录值"
 
 msgid "Device information"
 msgstr "设备信息"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Advanced network settings"
+msgstr "高级网络设置"
+
+msgid "Advanced security"
+msgstr "高级安全设置"
+
+msgid "Advanced radio settings"
+msgstr "高级射频设置"
+
+msgid "Weak signal controls"
+msgstr "弱信号控制"
+
+msgid "Thresholds apply only when their control is on. These settings can disconnect clients or prevent them from joining."
+msgstr "阈值仅在对应控制项开启时生效。这些设置可能断开客户端连接或阻止其接入。"
+
+msgid "Report source"
+msgstr "报告来源"
+
+msgid "Radio limits"
+msgstr "射频限制"
+
+msgid "Not reported"
+msgstr "未上报"
+
+msgid "Last IP"
+msgstr "上次 IP"

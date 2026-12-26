@@ -276,8 +276,11 @@ msgstr "請輸入 AP 標識以確認"
 msgid "Forget"
 msgstr "忘記"
 
-msgid "Type the AP identity to forget it"
-msgstr "請輸入 AP 標識以忘記此裝置"
+msgid "Diagnostics"
+msgstr "診斷"
+
+msgid "Country"
+msgstr "國家或地區"
 
 msgid "Close"
 msgstr "關閉"
@@ -579,9 +582,6 @@ msgstr "請檢查所選頻段和頻道。"
 msgid "Choose at least one setting to override."
 msgstr "請至少選擇一項要覆蓋的設定。"
 
-msgid "Advanced"
-msgstr "高階"
-
 msgid "Edit existing override"
 msgstr "編輯現有規則"
 
@@ -723,12 +723,6 @@ msgstr "AP 專屬設定優先於共享設定。未更改的欄位繼承原設定
 msgid "Experimental. Verify device support and local channel rules."
 msgstr "實驗性功能。請核實裝置支援情況和當地頻道規定。"
 
-msgid "Only effective when the corresponding weak-client control is on."
-msgstr "僅在相應的弱訊號控制開啟時生效。"
-
-msgid "Enforcement may disconnect clients or prevent association."
-msgstr "執行此規則可能導致用戶端斷開連線或無法接入。"
-
 msgid "Template"
 msgstr "模板"
 
@@ -759,17 +753,11 @@ msgstr "只監聽，不回覆。關閉活動會話並暫停定時操作。"
 msgid "OpenWrt network"
 msgstr "OpenWrt 網路"
 
-msgid "Takes precedence over the direct device. Clear to bind directly."
-msgstr "優先於直接指定的裝置。清空以直接繫結裝置。"
-
 msgid "Use direct device"
 msgstr "直接指定裝置"
 
-msgid "Direct device"
-msgstr "直接繫結的裝置"
-
-msgid "Used when OpenWrt network is blank."
-msgstr "OpenWrt 網路為空時使用。"
+msgid "Bind device"
+msgstr "繫結裝置"
 
 msgid "Departure grace (seconds)"
 msgstr "離線寬限時間（秒）"
@@ -830,15 +818,6 @@ msgstr "下次執行時間（瀏覽器時區）"
 
 msgid "Online now"
 msgstr "當前線上"
-
-msgid "Unsaved edits"
-msgstr "未儲存的編輯"
-
-msgid "No unsaved edits"
-msgstr "沒有未儲存的編輯"
-
-msgid "Save & Apply includes all pending LuCI changes."
-msgstr "儲存並套用會包含所有待應用的 LuCI 更改。"
 
 msgid "Save in progress"
 msgstr "正在儲存"
@@ -963,12 +942,6 @@ msgstr "管理存取點、無線網路和已連線的用戶端。"
 msgid "Controller status"
 msgstr "控制器狀態"
 
-msgid "Network device"
-msgstr "網路裝置"
-
-msgid "OpenWrt could not identify the device for this network."
-msgstr "OpenWrt 無法判斷此網路對應的裝置。"
-
 msgid "Hardware reference"
 msgstr "硬體參考"
 
@@ -1040,3 +1013,33 @@ msgstr "目錄值"
 
 msgid "Device information"
 msgstr "裝置資訊"
+
+msgid "Save"
+msgstr "儲存"
+
+msgid "Advanced network settings"
+msgstr "進階網路設定"
+
+msgid "Advanced security"
+msgstr "進階安全性設定"
+
+msgid "Advanced radio settings"
+msgstr "進階無線電設定"
+
+msgid "Weak signal controls"
+msgstr "弱訊號控制"
+
+msgid "Thresholds apply only when their control is on. These settings can disconnect clients or prevent them from joining."
+msgstr "門檻值僅在對應控制項啟用時生效。這些設定可能中斷用戶端連線或阻止其連線。"
+
+msgid "Report source"
+msgstr "報告來源"
+
+msgid "Radio limits"
+msgstr "無線電限制"
+
+msgid "Not reported"
+msgstr "未回報"
+
+msgid "Last IP"
+msgstr "上次 IP"
