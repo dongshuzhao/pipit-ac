@@ -469,7 +469,7 @@ string handshakeReply(int t, int seq, const string &ip, bool legacy) {
 }
 Queue provision(const Config &cfg, const Nets &old, const Nets &nets,
                 const string &id, const string &country, bool legacy,
-                bool full) {
+                bool full, bool refreshWireless) {
   Queue q;
   // Restrict radio writes to explicit country selection. Do not replay
   // captured portal, IPTV, password, debug or mesh-control commands.
@@ -482,8 +482,12 @@ Queue provision(const Config &cfg, const Nets &old, const Nets &nets,
   for (auto &[s, n] : nets)
     if (full || !old.count(s) || old.at(s) != n)
       q.push_back(wlan(s, 0, n, legacy));
-  if (!legacy && (!nets.empty() || !old.empty() || !cfg.overrides.empty() ||
-                  cfg.radio != J::parse(radioJSON)))
-    q.push_back(configMessage(cfg, nets, id, 0));
+  if (!legacy) {
+    static const J defaults = J::parse(radioJSON);
+    bool hasOverrides = cfg.overrides.count({id, 1}) || cfg.overrides.count({id, 2});
+    if (refreshWireless || !nets.empty() || !old.empty() ||
+        hasOverrides || cfg.radio != defaults)
+      q.push_back(configMessage(cfg, nets, id, 0));
+  }
   return q;
 }

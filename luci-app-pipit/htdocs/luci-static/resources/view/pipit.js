@@ -6,6 +6,7 @@
 'require poll';
 'require dom';
 'require pipit.policy as policy';
+'require pipit.catalog as catalog';
 
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
 const stoppedService = message=>/no such file or directory|connection refused/i.test(message);
@@ -136,20 +137,23 @@ function overview(notice, details) {
 				]))
 			]);
 		});
-		const heading = [
-			E('span',{class:'pipit-ap-name'},[text(ap.displayName)]),
-			E('span',{class:'pipit-ap-state'},[text(state(ap))])
-		];
-		const body = [
-			...(ap.model ? [E('small',{},[text(ap.model)])] : []),
-			E('span',{class:'pipit-ap-count'},[text(ap.connected ? _('Clients')+' · '+ap.stations.length : _('No live data'))])
-		];
+		const heading = E('div',{class:'pipit-ap-heading'},[
+			deviceIcon(ap.model),
+			E('div',{},[
+				E('div',{class:'pipit-ap-name'},[text(ap.displayName)]),
+				E('div',{class:'pipit-ap-state'},[text(state(ap) + ' · ' +
+					(ap.connected ? _('Clients') + ' ' + ap.stations.length : _('No live data')))])
+			])
+		]);
+		const model = text(ap.model || _('Unknown'));
 		const node = networks.length ?
 			E('details',{'data-ap':ap.identity,open:expanded.has(ap.identity)?'open':null},[
-				E('summary',{},[...heading,...body]),
+				E('summary',{},[model]),
 				E('ul',{},networks)
-			]) : E('div',{},[...heading,...body]);
-		return E('li',{class:ap.connected?'pipit-online':'pipit-offline'},[node]);
+			]) : E('div',{},[model]);
+		return E('li',{class:ap.connected?'pipit-online':'pipit-offline'},[
+			E('div',{class:'pipit-ap-card'},[heading,node])
+		]);
 	}
 	function drawMap(aps) {
 		// Polls can change client counts while a disclosure has keyboard focus.
@@ -305,15 +309,104 @@ function previewWarning(w) {
 		w.requested + ' / ' + w.reported].filter(Boolean).join(' · '))]);
 }
 
+function apModel(ap, icon) {
+	return E('span', {class:'pipit-ap-model'}, [
+		apIcon(icon), text(ap.model || _('Unknown'))
+	]);
+}
+
+function apIcon(icon) {
+	const path = catalog.iconPath(icon);
+	return E('span', {class:path ? 'pipit-ap-icon' : 'pipit-ap-icon pipit-ap-icon-generic',
+		'aria-hidden':'true',
+		style:path ? 'mask-image:url("' + L.resource(path) + '")' : null});
+}
+
+// Update only the decoration so late catalog responses preserve focus and selection.
+function deviceIcon(model) {
+	const slot = E('span', {class:'pipit-device-icon'}, [apIcon()]);
+	if (model) catalog.load().then(index => {
+		const icon = catalog.iconFor(index, model);
+		if (icon) dom.content(slot, apIcon(icon));
+	});
+	return slot;
+}
+
+function hardwareReference(hardware, reportedRadios) {
+	if (!hardware) return [];
+	const notes = [];
+	if (hardware.conflict)
+		return [E('h4', {}, [text(_('Hardware reference'))]),
+			E('p', {class:'description'}, [text(_('The catalog has conflicting model information.'))])];
+	if (hardware.selectedId == null)
+		notes.push(_('Edition unconfirmed. Showing shared catalog specifications.'));
+	const editions = {standard:_('Standard'), mesh:_('Mesh (易展)'), turbo:_('Mesh Turbo')};
+	// A partial report can contradict a known band. Missing flags or bands
+	// convey no information, and the catalog never fills them in.
+	const flag = {'802.11ac':'ac','802.11ax':'ax','802.11be':'be'}[hardware.standard];
+	const contradicted = band => {
+		const radios = reportedRadios.filter(r => Number(r.band_ghz) * 1000 === band);
+		return flag && radios.length && radios.every(r => r[flag] === false);
+	};
+	const ratesToShow = hardware.rates.filter(r => !contradicted(r.band));
+	const disputed = hardware.rates.length && !ratesToShow.length;
+	const rows = [
+		[_('Edition'), editions[hardware.edition]],
+		[_('Wi-Fi standard'), disputed ? null : hardware.standard],
+		[_('Marketing class'), disputed ? null : hardware.marketingClass]
+	];
+	const bandLabels = {2400:'2.4 GHz', 5000:'5 GHz', 6000:'6 GHz'};
+	const rates = ratesToShow.map(({band, radio, mbps}) =>
+		[bandLabels[band] || band + ' MHz', radio ? _('Radio %s').replace('%s', radio) : null,
+			mbps + ' Mbps'].filter(Boolean).join(' · '));
+	rows.push([_('Published PHY rates'), rates.join(' / ')]);
+	if (hardware.dimensions)
+		rows.push([_('Dimensions (W × H × D)'), hardware.dimensions.join(' × ') + ' mm']);
+	const connectors = {rj45:'RJ45', ethernet:_('Ethernet'), lan:'LAN', 'wan/lan':'WAN/LAN',
+		sc:'SC', sfp:'SFP', 'sfp+':'SFP+', hybrid:_('Hybrid'), optical:_('Optical')};
+	const positions = {face:_('Front'), rear:_('Rear'), bottom:_('Bottom')};
+	const ports = (hardware.ports || []).filter(g => Number.isInteger(g.count) && Object.hasOwn(connectors,g.kind))
+		.map(({count,kind,position,speeds}) =>
+			[count + ' × ' + connectors[kind], Object.hasOwn(positions,position) ? positions[position] : null,
+				speeds?.length ? speeds.join('/') + ' Mbps' : null].filter(Boolean).join(' · '));
+	rows.push([_('Network ports'), ports.join(' / ')], ['PoE', hardware.power?.join(', ')],
+		[_('Mesh button'), hardware.buttonListed ? _('Listed') : null]);
+	const visible = rows.filter(([,value]) => value);
+	return [
+		E('h4', {}, [text(_('Hardware reference'))]),
+		...notes.map(note => E('p', {class:'description'}, [text(note)])),
+		...(visible.length ? [table([_('Specification'), _('Catalog value')], visible)] : [])
+	];
+}
+
+function deviceInformation(ap) {
+	return E('div', {}, [
+		E('p', {}, [text([ap.name, ap.identity, ap.source_ip].filter(Boolean).join(' · '))]),
+		table([_('Device information'), _('Value')], [
+			[_('Model'), E('span', {class:'pipit-ap-model'}, [deviceIcon(ap.model), text(ap.model || _('Unknown'))])],
+			...(ap.hardware ? [[_('Hardware revision'), ap.hardware]] : []),
+			...(ap.firmware ? [[_('Reported firmware'), ap.firmware]] : [])
+		])
+	]);
+}
+
+function showDetails(ap) {
+	const details = deviceInformation(ap);
+	const report = reportedCapabilities(ap);
+	if (report) details.append(report);
+	const reference = E('div', {class:'pipit-hardware-reference'});
+	details.append(reference, E('div', {class:'right'}, [button(_('Close'), () => ui.hideModal())]));
+	ui.showModal(_('Details'), [details]);
+	catalog.load().then(index => {
+		dom.content(reference, hardwareReference(catalog.match(index, ap.model), ap.capabilities?.radios || []));
+	});
+}
+
 function manage(ap, data, refresh, openRadio) {
 	const pending = ap.status === 'pending';
 	const id = ap.identity;
-	const details = E('div', {}, [
-		E('p', {}, [text([id, ap.source_ip].filter(Boolean).join(' · '))]),
-		table([_('Model'), _('Hardware revision'), _('Reported firmware')],
-			[[ap.model || '—', ap.hardware || '—', ap.firmware || '—']]),
-		E('p', {class:'description'}, [text(_('For manual updates, confirm the hardware revision on the device and use its supported update tool. Pipit does not download or install firmware.'))])
-	]);
+	const details = deviceInformation(ap);
+	details.append(E('p', {class:'description'}, [text(_('For manual updates, confirm the hardware revision on the device and use its supported update tool. Pipit does not download or install firmware.'))]));
 	async function send(action, value = '') {
 		try {
 			const result = await actionCall(action, id, value);
@@ -363,6 +456,8 @@ function manage(ap, data, refresh, openRadio) {
 			[[ap.phase, ap.operation, (ap.apply_status || '–') + (ap.result_code ? ' (' + ap.result_code + ')' : ''),
 				ap.remaining, ap.retries, ap.duplicates, ap.rejected]]));
 	}
+	if (ap.transport?.version)
+		details.append(E('p', {}, [text([ap.transport.version, ap.transport.cipher].filter(Boolean).join(' · '))]));
 	if (ap.observed_radios?.length) {
 		const causes = [_('Normal'), _('Radio failure'), _('Software failure'), _('Administrative setting')];
 		details.append(E('h4', {}, [_('AP-reported radio state at join')]),
@@ -501,6 +596,7 @@ function listing(title, headers, filters, placeholder, empty, rows, extra) {
 	search.oninput = filter.onchange = () => { page = 0; draw(); };
 	return {node:E('div', {class:'cbi-section'}, [count, tools, body, pager]),
 		find(value) { search.value=value; filter.value=''; search.oninput(); search.focus(); },
+		redraw() { preserve(body,draw); },
 		update(snapshot) {
 			data = snapshot;
 			preserve(body,draw);
@@ -515,9 +611,9 @@ function exportEvents(events) {
 	setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-function reportedModel(ap) {
+function reportedCapabilities(ap) {
 	const c = ap.capabilities;
-	if (!c?.radios?.length) return ap.model;
+	if (!c?.radios?.length) return null;
 	const flags = (obj, names) => Object.entries(names)
 		.filter(([k]) => typeof obj[k] === 'boolean')
 		.map(([k,label]) => label + ' ' + (obj[k] ? _('Yes') : _('No'))).join(' · ') || '—';
@@ -527,16 +623,17 @@ function reportedModel(ap) {
 		(r.tx_streams ?? '—') + ' / ' + (r.rx_streams ?? '—'),
 		flags(r,{ac:'11ac',ax:'11ax',be:'11be',wpa3:'WPA3',mhz160:'160 MHz',mhz80p80:'80+80 MHz',mhz240:'240 MHz'})
 	]);
-	return E('div', {}, [text(ap.model), E('details', {}, [
-		E('summary', {}, [text(_('Reported capabilities'))]),
+	return E('div', {}, [
+		E('h4', {}, [text(_('Reported capabilities'))]),
 		E('div', {}, [text([c.source === 'join' ? _('DTLS join') : _('Unverified discovery'),
 			_('Model ID') + ' ' + c.model_id, _('Hardware') + ' ' + c.hardware].join(' · '))]),
 		E('div', {}, [text(flags(c,{mesh:_('Mesh'),trunk:_('Trunk'),cloud_upgrade:_('Cloud upgrade')}))]),
 		table([_('Band'), _('Max SSIDs'), _('Max clients'), _('TX range'), _('TX / RX streams'), _('Features')], rows)
-	])]);
+	]);
 }
 
 function monitoring(refresh, admin, go, openRadio, openNetwork) {
+	let reference = null, catalogRequest;
 	const aps = listing(_('Access points'), [_('Name / MAC'), _('Model'), 'IPv4', _('State'),
 		_('Band · configured channel · clients / limit'), _('Profiles'), _('Apply'), ''],
 		[['online', _('Online')], ['offline', _('Offline')], ['pending', _('Pending')]],
@@ -545,12 +642,21 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 				const count = a.stations.filter(s => s.slot?.startsWith('radio' + r.radio + '_')).length;
 				return E('div', {}, [text((r.radio === 1 ? '2.4' : '5') + ' GHz · ' + r.channel + ' · ' + count + ' / ' + r.limit)]);
 			});
+			const actions = [button(_('Details'), () => showDetails(a))];
+			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio)));
 			return {tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
 				search:[a.name,a.identity,a.model,a.source_ip], cells:[
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
-				reportedModel(a), a.source_ip, state(a), a.status === 'pending' ? null : E('div', {}, radios),
-				a.profiles.join(', '), [a.driver,a.apply_status].filter(Boolean).join(' · '), admin ? button(_('Manage'), () => manage(a, data, refresh, openRadio)) : null]};
+				apModel(a, catalog.iconFor(reference, a.model)), a.source_ip, state(a), a.status === 'pending' ? null : E('div', {}, radios),
+				a.profiles.join(', '), [a.driver,a.provision_status ?? a.apply_status].filter(Boolean).join(' · '), actions]};
 		}));
+	aps.loadCatalog = () => catalogRequest ??= catalog.load().then(index => {
+		if (index) {
+			reference = index;
+			aps.redraw();
+		}
+		return index;
+	});
 	const clients = listing(_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',
 		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
 		_('Name, MAC, AP or SSID'), _('No clients reported yet'), data => data.devices.flatMap(a => a.stations.map(s => ({
@@ -795,7 +901,7 @@ function editors(getStatus, changed) {
 						refresh();
 					}});
 				el.checked = selected.has(id);
-				return E('label',{},[el,text(' '+label(id))]);
+				return E('label',{},[el,deviceIcon(find(id)?.model),E('span',{},[text(label(id))])]);
 			});
 			dom.content(options,nodes.length ? nodes : text(_('No access points available')));
 			query.oninput = () => nodes.forEach(n=>{ n.hidden = !n.textContent.toLowerCase().includes(query.value.toLowerCase()); });
@@ -1313,6 +1419,7 @@ return view.extend({
 			...(editor ? [['controller',_('Controller'),editor.node]] : [])
 		], key => {
 			openController.hidden = key==='controller';
+			if (key==='aps') entries.aps.loadCatalog();
 			this.settingsActions.hidden = !['controller','wireless','radio'].includes(key);
 		});
 		const heading = E('h2', {class:'pipit-title'}, [

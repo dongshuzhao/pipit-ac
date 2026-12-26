@@ -88,7 +88,7 @@ After editing, run `pipit-ac --uci --check` and `/etc/init.d/pipit reload`. Relo
 pipit-ctl preview 02:00:00:00:00:01 legacy
 ```
 
-Preview displays the full join plan without keys. To apply legacy settings to the isolated AP, run `pipit-ctl driver 02:00:00:00:00:01 legacy`. Verify the result for each slot and test the actual SSID with a client. Keep a rollback path. The status API reports the outcome of the most recent daemon reload as `config_reload`. LuCI flags failures and the system log provides details. A failed preflight check is reported by the init command before it signals the daemon. A successful reload or AP acknowledgement alone cannot establish that a WLAN took effect.
+Preview displays the full join plan without keys. To apply legacy settings to the isolated AP, run `pipit-ctl driver 02:00:00:00:00:01 legacy`. Verify the result for each slot and test the actual SSID with a client. Keep a rollback path. The status API reports the outcome of the most recent daemon reload as `config_reload`. **Apply** in the AP list tracks provisioning. **Manage** shows the latest AP command result and the negotiated DTLS details for the current session. LuCI flags failures and the system log provides details. A failed preflight check is reported by the init command before it signals the daemon. A successful reload or AP acknowledgement alone cannot establish that a WLAN took effect.
 
 ## Operations
 
@@ -115,6 +115,12 @@ In LuCI, open **Access points → Manage** or run `pipit-ctl status` to see the 
 Use the manufacturer's supported update procedure for that exact AP model, hardware revision and operating mode. Verify the device label before selecting an image. Pipit cannot upload or install it. OpenWrt sysupgrade updates the router itself and must never receive an AP image. After the AP returns, check a fresh discovery report and confirm client connectivity.
 
 ## Editing from LuCI
+
+LuCI loads a local display catalog once on demand for the Overview topology, Access points tab and AP selectors. The read-only **Details** button shows reported capabilities and hardware reference data. **Manage** is reserved for administrators.
+
+Model and listing comparisons ignore case and normalize whitespace, PoEDC spelling and trailing hardware versions such as V2.0. They require the entire name. For icons alone, LuCI also tries the model without the TL prefix or power suffix, then a family sharing the series, last model digit and chassis letters. A family needs at least two distinct models with unanimous icons. Conflicts and unknown families use the generic icon. These fallbacks never provide specifications.
+
+The catalog is the Pipit AP handoff v1 snapshot of TP-Link China listings. AP details put reported model, hardware revision, firmware and capabilities first, with published hardware specifications shown separately. A model shared by several editions shows common values unless the AP identifies its edition. Catalog PHY rates are published radio speeds. The Clients tab shows reported link speeds. Pipit uses neither catalog edition labels nor reference specifications to provision an AP or set client limits. The controller also runs without the catalog.
 
 The topology map shows controller relationships. Expand an AP to see its networks and clients. Matching SSIDs share one band summary. Each client on a dual-band network shows its own band. Physical switches, mesh parents and uplink paths are unknown.
 

@@ -10,7 +10,7 @@ After publication, configure GitHub rulesets to require pull requests and the so
 
 The [workflow](../.github/workflows/ci.yml) builds and tests pull requests targeting `main` without uploading artifacts. On pushes to `main` and manual runs, each successful build job uploads its artifacts for **14 days**. These runs never create releases.
 
-To download the controller and LuCI APKs, open **Actions → Build and release**, select the run and choose **openwrt-qualcommax-ipq60xx** under **Artifacts**. Choose **openwrt-qualcommax-ipq60xx-bundled** instead on targets missing libstdcpp6 or liblzma. See [runtime variants](build.md#openwrt-runtime-variants). The two Linux archives and the source archive are available separately. Anyone with repository read access can download the artifacts while signed in.
+To download the controller and LuCI APKs, open **Actions → Build and release**, select the run and choose **openwrt-qualcommax-ipq60xx** under **Artifacts**. Choose **openwrt-qualcommax-ipq60xx-bundled** instead on targets missing libstdcpp6 or liblzma. See [runtime variants](build.md#openwrt-runtime-variants). Choose **openwrt-ath79-nand** for the Netgear WNDR4300 lab. Each OpenWrt artifact contains four APKs, including both Chinese translations. The two Linux archives and the source archive are available separately. Anyone with repository read access can download the artifacts while signed in.
 
 A version tag push uploads artifacts and publishes a release only when the tag matches the package version and the repository variable `PIPIT_RELEASES_ENABLED` is set to `true`. Only the final publication job has write access.
 
@@ -18,10 +18,10 @@ A version tag push uploads artifacts and publishes a release only when the tag m
 | --- | --- |
 | Source | Require matching controller and LuCI versions. Compare the index and normalized source archive, check notices and private paths, and scan with Gitleaks. |
 | Linux | Build stripped musl static executables on native x86-64 and ARM64 runners. Run the LuCI mock and Probe, Legacy and Modern simulations on each. |
-| OpenWrt | Build controller and LuCI APKs with the checksum-pinned [OpenWrt 25.12.2 SDK](https://downloads.openwrt.org/releases/25.12.2/targets/qualcommax/ipq60xx/). Check ARM64 and library linkage. |
-| Release | Collect the source archive, two Linux archives and two APK pairs. Generate SHA256SUMS and GitHub release notes. |
+| OpenWrt | Build with checksum-pinned SDKs for [ARM64 qualcommax/ipq60xx](https://downloads.openwrt.org/releases/25.12.2/targets/qualcommax/ipq60xx/) and [MIPS ath79/nand](https://downloads.openwrt.org/releases/25.12.7/targets/ath79/nand/). Check package architecture, ELF linkage and the compiled LuCI catalogs. |
+| Release | Collect the source archive, two Linux archives and three sets of four APKs. Generate SHA256SUMS and GitHub release notes. |
 
-The OpenWrt artifacts target `qualcommax/ipq60xx`. For these builds the SDK compiles OpenSSL with DTLS and links libssl into the controller, retaining dynamic system libcrypto and liblzma. Regular SDK builds keep system libssl by default. Rebuild bundled code when OpenSSL receives fixes. The CI packages have no trusted feed signature. Check target ABI and package dependencies before installing on any router, especially ImmortalWrt snapshots. See the [build guide](build.md) for other targets and [compatibility matrix](compatibility.md) for hardware validation.
+The OpenWrt artifacts target `qualcommax/ipq60xx` and `ath79/nand`. For these builds the SDK compiles OpenSSL with DTLS and links libssl into the controller, retaining dynamic system libcrypto and liblzma. Regular SDK builds keep system libssl by default. Rebuild bundled code when OpenSSL receives fixes. The CI packages have no trusted feed signature. Check target ABI and package dependencies before installing on any router, especially ImmortalWrt snapshots. See the [build guide](build.md) for other targets and [compatibility matrix](compatibility.md) for hardware validation.
 
 ## Versioning and publication
 
@@ -37,4 +37,4 @@ git tag -a "v$version" -m "Pipit $version" &&
 git push origin "refs/tags/v$version"
 ```
 
-With the opt-in enabled, a matching tag push rebuilds everything and publishes automatically after all jobs pass. A mismatched or malformed version fails validation. Use `sha256sum -c SHA256SUMS` in a directory containing all seven downloaded assets. For a transient failure rerun failed jobs. If a code change is needed, release a new version and preserve the old tag.
+With the opt-in enabled, a matching tag push rebuilds everything and publishes automatically after all jobs pass. A mismatched or malformed version fails validation. Use `sha256sum -c SHA256SUMS` in a directory containing the downloaded assets. For a transient failure rerun failed jobs. If a code change is needed, release a new version and preserve the old tag.

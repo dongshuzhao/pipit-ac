@@ -4,10 +4,16 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+arch=${PIPIT_ARCH:-aarch64_cortex-a53}
 kind=openwrt
 if [ "${PIPIT_VARIANT:-standard}" = bundled ]; then kind=bundled; fi
 for archive do
   "${APK:-apk}" adbdump "$archive" > "$tmp/metadata"
+  if grep -Fqx '  name: pipit-ac' "$tmp/metadata" &&
+     ! grep -Fqx "  arch: $arch" "$tmp/metadata"; then
+    echo "Controller APK architecture does not match $arch" >&2
+    exit 1
+  fi
   if grep -Eq '^    - (curl|ca-bundle)([<>=~]|$)' "$tmp/metadata"; then
     echo 'Unexpected online firmware dependency' >&2
     exit 1
@@ -19,9 +25,21 @@ for archive do
     fi
   fi
   "${APK:-apk}" extract --no-chown --allow-untrusted --destination "$tmp" "$archive"
+  for locale in zh-cn zh-tw; do
+    if grep -Fqx "  name: luci-i18n-pipit-$locale" "$tmp/metadata" &&
+       ! test -s "$tmp/usr/lib/lua/luci/i18n/pipit.$locale.lmo"; then
+      echo "Missing compiled Pipit translation for $locale" >&2
+      exit 1
+    fi
+  done
 done
-for asset in view/pipit.js pipit/policy.js pipit/dashboard.css pipit/logo.svg; do
+for asset in view/pipit.js pipit/policy.js pipit/catalog.js pipit/dashboard.css pipit/ap-generic.svg pipit/logo.svg; do
   test -s "$tmp/www/luci-static/resources/$asset"
+done
+catalog=luci-static/resources/pipit/ap-catalog
+for file in "$root/luci-app-pipit/htdocs/$catalog/catalog.json" "$root/luci-app-pipit/htdocs/$catalog/icons/"*.svg; do
+  path=${file#"$root/luci-app-pipit/htdocs/"}
+  cmp "$file" "$tmp/www/$path"
 done
 licenses=$tmp/usr/share/licenses
 cmp "$root/LICENSE" "$licenses/luci-app-pipit/GPL-3.0.txt"

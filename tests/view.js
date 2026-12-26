@@ -39,6 +39,17 @@ class Element {
 const fields = [];
 const E = (...args) => new Element(...args);
 const policy = new Function('baseclass','_',fs.readFileSync(file.replace('view/pipit.js','pipit/policy.js'),'utf8'))({extend:v=>v},s=>s);
+const resourceRoot = 'luci-app-pipit/htdocs/luci-static/resources/';
+const catalogRaw = JSON.parse(fs.readFileSync(resourceRoot + 'pipit/ap-catalog/catalog.json', 'utf8'));
+const loadCatalogModule = get => new Function('baseclass','request','L',
+	fs.readFileSync(resourceRoot + 'pipit/catalog.js','utf8'))(
+	{extend:v=>v}, {get}, {resource:path=>'/luci-static/resources/'+path});
+let catalogRequests = 0, finishCatalogRequest;
+const catalog = loadCatalogModule(path => {
+	assert.equal(path,'/luci-static/resources/pipit/ap-catalog/catalog.json');
+	catalogRequests++;
+	return new Promise(resolve => { finishCatalogRequest=resolve; });
+});
 const config = {main:{'.type':'controller','.name':'main', enabled:'0',interface:'br-lan'}};
 let configReads=0, saves=0, applies=0, invalid;
 const uci = {
@@ -103,8 +114,8 @@ const schedule = (fn, delay) => {
 	timers.add(timer);
 	return timer;
 };
-const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui','form','E','document','Node','_','poll','dom','prompt','L',
-	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,{extend: v => v}, rpc,
+const view = new Function('setTimeout','clearTimeout','policy','catalog','view','rpc','ui','form','E','document','Node','_','poll','dom','prompt','L',
+	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,{extend: v => v}, rpc,
 	{changes:{apply(checked){assert(checked);applies++;}},tabs:{initTabGroup(){}}, showModal(title, children) { modal = children[0]; }, hideModal(){}, addNotification(){}},
 	form, E, {createTextNode: s => s, createDocumentFragment: () => E('fragment')}, Element, s => s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }}, () => "wrong",
@@ -114,19 +125,107 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	assert(!acl['luci-app-pipit'].read.uci);
 	assert(!acl['luci-app-pipit'].read.ubus.pipit.includes('action'));
 	assert.deepEqual(acl['pipit-settings'].read.uci,['pipit']);
+	const product = id => catalogRaw.products.find(p => p.id===id);
+	const index = catalog.createIndex(catalogRaw);
+	assert.equal(index.products.size,246);
+	assert.equal(index.lookup.size,181);
+	const lookup = model => catalog.match(index,model);
+	const wall = lookup('TL-AP306I-PoE');
+	assert.equal(wall.selectedId,910);
+	assert.equal(wall.icon,'wall-two');
+	assert.deepEqual(wall.dimensions,[86,87.5,33]);
+	assert.deepEqual(wall.rates,[{band:2400,radio:null,mbps:300}]);
+	const ceiling = lookup(product(1706).model);
+	assert.deepEqual(ceiling.candidateIds,[1706,1782]);
+	assert.equal(ceiling.selectedId,null);
+	assert.equal(ceiling.edition,null);
+	assert.equal(ceiling.buttonListed,null);
+	assert.equal(ceiling.icon,'ceiling-rings');
+	assert.equal(ceiling.marketingClass,'AX1800');
+	assert.deepEqual(ceiling.rates.map(r=>r.mbps),[574,1201]);
+	assert.equal(lookup(product(1706).listing).edition,'standard');
+	assert.equal(lookup(product(1706).listing).selectedId,1706);
+	const mesh = lookup(product(1782).model+'易展版');
+	assert.deepEqual(mesh.candidateIds,[1706,1782]);
+	assert.equal(mesh.selectedId,1782);
+	assert.equal(mesh.edition,'mesh');
+	assert.equal(mesh.buttonListed,true);
+	assert.equal(lookup(product(2872).listing).edition,'turbo');
+	assert.deepEqual(lookup(product(3113).model).rates,[{band:5000,radio:1,mbps:5765}]);
+	assert.deepEqual(lookup(product(2410).model).rates,[]);
+	assert.deepEqual(lookup(product(3949).model).rates,[]);
+	assert.deepEqual(lookup(product(4565).model),{candidateIds:[4565],selectedId:null,conflict:true});
+	assert.equal(lookup('TL-XAP1807GC'),null);
+	const iconFor = model => catalog.iconFor(index,model);
+	assert.equal(lookup(' tl-ap306i - POE V3.0 ').selectedId,910);
+	assert.equal(lookup('TL-xap1807gc-poedc').selectedId,null);
+	assert.equal(lookup('tl-xap1807gc-poe / dc 易展版 V2').selectedId,1782);
+	assert.equal(lookup(product(1706).listing.toLowerCase()).selectedId,1706);
+	for (const p of catalogRaw.products)
+		assert(lookup(p.model.toLowerCase()).candidateIds.includes(p.id));
+	assert.equal(iconFor('TL-XAP1807GC'),'ceiling-rings');
+	assert.equal(iconFor('ap306i'),'wall-two');
+	assert.equal(iconFor('TL-XAP9907GC-PoE/DC'),'ceiling-rings');
+	assert.equal(iconFor('TL-XAP9906GC'),'ceiling-square');
+	assert.equal(iconFor('TL-XAP9900GI'),'wall-edge');
+	assert.equal(iconFor('TL-AP1205I'),null);
+	assert.equal(iconFor('TL-XAP9999XX'),null);
+	assert.equal(iconFor(product(4565).model),null);
+	assert.equal(catalog.iconFor(null,'TL-XAP1807GC'),null);
+	for (const name of ['TL-XAP9907GC-PoE/DC','TL-AP306I-PoE Plus','foo TL-AP306I-PoE','TL-AP306I-PoE2','AP306I']) {
+		assert.equal(lookup(name),null);
+	}
+	assert.equal(iconFor('foo TL-AP306I-PoE'),null);
+	assert.equal(iconFor('TL-AP306I-PoE Plus'),null);
+	assert.equal(lookup('constructor'),null);
+	assert.equal(lookup('unlisted <img src=x>'),null);
+	assert.equal(catalog.createIndex({schema_version:2}),null);
+	assert.equal(catalog.match(null,wall.model),null);
+	const iconDir = resourceRoot + 'pipit/ap-catalog/icons/';
+	const referencedIcons = [...new Set(catalogRaw.products.map(p => p.icon))].sort();
+	assert.deepEqual(referencedIcons.map(key=>key+'.svg'),fs.readdirSync(iconDir).sort());
+	assert.equal(referencedIcons.length,16);
+	const genericPath = 'pipit/ap-generic.svg';
+	assert(fs.readFileSync(resourceRoot+'pipit/dashboard.css','utf8').includes('url("ap-generic.svg")'));
+	for (const icon of [...referencedIcons, null]) {
+		const path = icon ? catalog.iconPath(icon) : genericPath;
+		if (icon) assert.equal(path,'pipit/ap-catalog/icons/'+icon+'.svg');
+		const svg = fs.readFileSync(resourceRoot+path,'utf8');
+		const svgTags = Array.from(svg.matchAll(/<\/?([a-zA-Z][a-zA-Z0-9]*)/g),m=>m[1]);
+		assert(svgTags.length>2 && svgTags.every(tag=>['svg','rect','circle','ellipse','path'].includes(tag)));
+		assert(!/\b(?:href|on\w+)=|url\(/i.test(svg));
+	}
+	assert.equal(catalog.iconPath('../wall-two'),null);
+	const unavailable = loadCatalogModule(async () => { throw Error('missing'); });
+	assert.equal(unavailable.load(),unavailable.load());
+	assert.equal(await unavailable.load(),null);
+	assert.equal(await loadCatalogModule(async()=>({ok:false})).load(),null);
+	assert.equal(await loadCatalogModule(async()=>({ok:true,json(){throw Error('invalid');}})).load(),null);
 	admin = false;
 	data.config_reload = {result:'failed'};
 	const monitor = await view.render();
 	assert.equal(fields.length,0);
 	assert.equal(configReads,0);
 	assert(!monitor.button('Manage'));
+	assert.equal(catalogRequests,0);
 	assert([...monitor.walk()].some(n => n.role === 'status' &&
 		n.children.includes('Pipit could not finish reloading settings. Check the system log before retrying.')));
 	delete data.config_reload;
-	const report = [...monitor.walk()].find(n => n.tag === 'details');
+	assert(!monitor.textContent.includes('Reported capabilities'));
+	monitor.button('Details').click();
+	assert(!modal.button('Adopt AP'));
+	assert(modal.button('Close'));
+	const report = modal;
 	assert(JSON.stringify(report).includes('Unverified discovery'));
 	assert(JSON.stringify(report).includes('WPA3 No'));
 	assert(!JSON.stringify(report).includes('11ax'));
+	// Overview requests icons even before the Access points tab opens.
+	statusOverride={devices:[{...data.devices[0],status:'adopted',model:product(1706).model}],events:[]};
+	await polls.at(-1).fn();
+	const pendingIcon=monitor.querySelector('.pipit-device-icon');
+	assert(pendingIcon.firstChild.class.includes('generic'));
+	assert.equal(catalogRequests,1);
+	statusOverride=undefined;
 	delete data.devices[0].capabilities;
 	assert(![...monitor.walk()].some(n => n['data-pipit-panel']==='controller'));
 	admin = true;
@@ -157,6 +256,46 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	tab('overview').keydown({key:'ArrowRight',preventDefault() {}});
 	assert.equal(tab('aps')['aria-selected'],'true');
 	assert(tab('aps').focused);
+	assert.equal(catalogRequests,1);
+	const injectedModel = '<test>';
+	const currentAP = data.devices[0];
+	currentAP.model = product(1706).model;
+	currentAP.capabilities = {source:'join',model_id:1706,hardware:'4.0',mesh:true,radios:[
+		{band_ghz:'2.4',max_ssids:2,max_stations:8,min_tx_power:3,max_tx_power:20,wpa3:false}
+	]};
+	await polls.at(-1).fn();
+	assert(!panel('aps').textContent.includes('Reported capabilities'));
+	tree.button('Details').click();
+	assert(!modal.textContent.includes('Hardware reference'));
+	finishCatalogRequest({ok:true,json:()=>catalogRaw});
+	await catalog.load();
+	await new Promise(resolve=>setImmediate(resolve));
+	assert.match(pendingIcon.firstChild.style,/ceiling-rings\.svg/);
+	assert(modal.textContent.includes('Edition unconfirmed'));
+	assert(modal.textContent.includes('AX1800'));
+	assert(modal.textContent.includes('Published PHY rates'));
+	assert(modal.textContent.includes('WPA3 No'));
+	assert(!modal.textContent.includes('Mesh button'));
+	currentAP.capabilities.radios[0].ax = false;
+	tree.button('Details').click();
+	await new Promise(resolve=>setImmediate(resolve));
+	assert(!modal.textContent.includes('574 Mbps'));
+	assert(modal.textContent.includes('1201 Mbps'));
+	assert(modal.textContent.includes('11ax No'));
+	assert.equal([...panel('aps').walk()].find(n=>n.class==='pipit-ap-icon').style,
+		'mask-image:url("/luci-static/resources/pipit/ap-catalog/icons/ceiling-rings.svg")');
+	assert.equal(catalogRequests,1);
+	currentAP.model='TL-XAP9907GC';
+	await polls.at(-1).fn();
+	tree.button('Details').click();
+	await new Promise(resolve=>setImmediate(resolve));
+	assert.match(modal.querySelector('.pipit-ap-icon').style,/ceiling-rings\.svg/);
+	assert(!modal.textContent.includes('Hardware reference'));
+	assert(modal.textContent.includes('Reported capabilities'));
+	currentAP.model=injectedModel;
+	delete currentAP.capabilities;
+	await polls.at(-1).fn();
+	assert([...panel('aps').walk()].some(n=>n.class==='pipit-ap-icon pipit-ap-icon-generic'));
 	tab('controller').click();
 	assert.equal(panel('controller').hidden,false);
 	let footers=0;
@@ -200,6 +339,12 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	data.devices[0].driver='modern';
 	data.devices[0].hardware='3.0';
 	data.devices[0].firmware='1.2.3 Lab';
+	data.devices[0].transport={version:'DTLSv1.2',cipher:'ECDHE-RSA-AES256-GCM-SHA384'};
+	data.devices[0].provision_status='confirmed';
+	data.devices[0].apply_status='failed';
+	await polls.at(-1).fn();
+	assert(panel('aps').textContent.includes('modern · confirmed'));
+	assert(!panel('aps').textContent.includes('modern · failed'));
 	data.devices[0].observed_radios=[{radio:2,state:2,cause:3}];
 	tree.button('Manage').click();
 	assert(modal.button('Reapply configuration'));
@@ -211,6 +356,7 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	assert.equal(call[0], 'led');
 	assert.equal(modal.button('Check vendor firmware'), undefined);
 	assert(JSON.stringify(modal).includes('Reported firmware'));
+	assert(modal.textContent.includes('DTLSv1.2 · ECDHE-RSA-AES256-GCM-SHA384'));
 	assert(JSON.stringify(modal).includes('1.2.3 Lab'));
 	assert(JSON.stringify(modal).includes('3.0'));
 	const names = [...tree.walk()].filter(e=>e['data-pipit-panel']).map(e=>e['data-pipit-panel']);
@@ -308,7 +454,13 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	const lobby=[...panel('overview').walk()].find(n=>n.tag==='details');
 	assert(lobby.textContent.includes('2.4 GHz / 5 GHz'));
 	assert.equal([...lobby.walk()].filter(n=>n.tag==='strong' && n.textContent==='Lab').length,1);
-	assert(lobby.textContent.includes('<test>'));
+	assert.equal(lobby.querySelector('summary').textContent,'<test>');
+	const card=lobby.parentNode;
+	assert.equal(card.firstChild.class,'pipit-ap-heading');
+	assert.equal(card.firstChild.firstChild.class,'pipit-device-icon');
+	assert.equal(card.querySelector('.pipit-ap-name').textContent,'Lobby');
+	assert.equal(card.querySelector('.pipit-ap-state').textContent,'Online · Clients 5');
+	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Offline · No live data');
 	statusOverride.devices[0].radios=[{radio:1,channel:'6'},{radio:2,channel:'44'}];
 	statusOverride.devices[1].driver='legacy';
 	await live.fn();
@@ -448,7 +600,7 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	await view.handleReset();
 	assert.equal(view.editor.lists.rows().wlan.length,2);
 	const id='02:00:00:00:00:01', id2='02:00:00:00:00:02';
-	const devices=[id,id2].map((identity,i)=>({identity,name:'AP '+i,driver:'modern',status:'adopted',connected:true,
+	const devices=[id,id2].map((identity,i)=>({identity,model:i?'unknown':product(1706).model,name:'AP '+i,driver:'modern',status:'adopted',connected:true,
 		profiles:['default','office'],stations:[],radios:[{radio:1,channel:'1'}]}));
 	// Refresh a modal in place. Never broaden an empty or missing selection.
 	statusOverride={error:'unavailable'};
@@ -462,6 +614,16 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	await live.fn();
 	assert.equal(get('Network name (SSID)').value,'selected');
 	const pick=()=>[...modal.walk()].find(el=>el.name==='pipit-target' && el.value===id);
+	const checkIcons = async container => {
+		await new Promise(resolve=>setImmediate(resolve));
+		const slots=container.querySelectorAll('.pipit-device-icon');
+		assert.equal(slots.length,2);
+		assert.match(slots[0].firstChild.style,/ceiling-rings\.svg/);
+		assert.equal(slots[1].firstChild.class,'pipit-ap-icon pipit-ap-icon-generic');
+		assert.equal(catalogRequests,1);
+	};
+	await checkIcons(panel('overview'));
+	await checkIcons(modal);
 	assert(modal.textContent.includes('AP 0'));
 	pick().checked=true;
 	pick().change();
@@ -488,6 +650,7 @@ const view = new Function('setTimeout','clearTimeout','policy','view','rpc','ui'
 	tree.button('Add radio override').click();
 	get('Applies to').value='one';
 	modal.onchange();
+	await checkIcons(modal);
 	pick().checked=true;
 	pick().change();
 	get('Band').value='1';

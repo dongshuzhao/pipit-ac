@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <openssl/pem.h>
+#include <openssl/rsa.h>
 #include <unistd.h>
 namespace fs = std::filesystem;
 long nowSec() {
@@ -82,7 +83,7 @@ struct Session {
   int retries = 0, fragment = 0;
   bool started = false;
   Queue q;
-  string result = "waiting";
+  string result = "waiting", provisionResult = "waiting";
   J joinReport;
   J observedRadios = J::array();
   J slots = J::object();
@@ -238,8 +239,10 @@ struct Session {
   void transmit() {
     if (q.empty()) {
       result = "confirmed";
-      if (operation == "provision")
+      if (operation == "provision") {
         configured = true;
+        provisionResult = result;
+      }
       return;
     }
     sent = nowSec();
@@ -265,10 +268,18 @@ struct Session {
     lastCode = retries = 0;
     if (q.empty()) {
       result = "idle";
+      if (action == "provision") {
+        configured = true;
+        provisionResult = "confirmed";
+      }
       return;
     }
     result = "pending";
-    transmit();
+    sent = 0;
+    if (action == "provision")
+      provisionResult = result;
+    else
+      transmit();
   }
   void finishStep(int code) {
     auto &a = q.front();
@@ -284,6 +295,8 @@ struct Session {
     if (code) {
       q.clear();
       result = code == -2 ? "timed_out" : "failed";
+      if (operation == "provision")
+        provisionResult = result;
       return;
     }
     q.pop_front();
@@ -291,18 +304,23 @@ struct Session {
     transmit();
   }
   string ack(const string &m) {
-    if (q.empty() || q.front()[12] != m[12])
+    if (q.empty() || !sent || q.front()[12] != m[12])
       return {};
     bool wlan = u(q.front(), 11) == 1;
     if (u(m, 11) != (wlan ? 2 : 8) || num(m, 9) != (wlan ? 0x33dd : 0))
       return {};
     int code = -1;
-    for (auto &[k, v] : fields(m, 16))
-      if (k == 33) {
-        code = v.size() == 4 ? int(wide(v, 0)) : -1;
-        if (code)
-          break;
+    bool seen = false;
+    for (auto &[k, v] : fields(m, 16)) {
+      if (k != 33)
+        continue;
+      if (seen || v.size() != 4) {
+        code = -1;
+        break;
       }
+      seen = true;
+      code = int(wide(v, 0));
+    }
     string removed;
     if (!code && wlan && num(q.front(), 16) == 1027) {
       unsigned radio = u(q.front(), 20), index = u(q.front(), 21);
@@ -326,6 +344,8 @@ struct Session {
       if (DTLSv1_handle_timeout(ssl.get()) < 0)
         last = 0;
       flush();
+    } else if (!q.empty() && !sent) {
+      transmit();
     } else if (!q.empty() && nowSec() - sent >= 4) {
       if (++retries > 4) {
         finishStep(-2);

@@ -24,8 +24,20 @@ for bin do
       fi ;;
     openwrt|bundled)
       readelf -h "$bin" > "$tmp/header"
-      grep -q 'Machine:.*AArch64' "$tmp/header"
-      grep -Fq '/lib/ld-musl-aarch64.so.1' "$tmp/elf"
+      case "${PIPIT_ARCH:-aarch64_cortex-a53}" in
+        aarch64_cortex-a53)
+          grep -q 'Machine:.*AArch64' "$tmp/header"
+          grep -Fq '/lib/ld-musl-aarch64.so.1' "$tmp/elf"
+          ;;
+        mips_24kc)
+          grep -q 'Class:.*ELF32' "$tmp/header"
+          grep -q 'Data:.*big endian' "$tmp/header"
+          grep -q 'Machine:.*MIPS' "$tmp/header"
+          grep -q 'Flags:.*mips32r2' "$tmp/header"
+          grep -Fq '/lib/ld-musl-mips-sf.so.1' "$tmp/elf"
+          ;;
+        *) echo "Unsupported OpenWrt package architecture" >&2; exit 2 ;;
+      esac
       grep -Fq '[libcrypto.so.3]' "$tmp/elf"
       if [ "$kind" = bundled ]; then
         if grep -Eq 'NEEDED.*(liblzma|libstdc[+][+]|libpipit-ssl)' "$tmp/elf"; then

@@ -141,7 +141,7 @@
 .pipit-branches > li:last-child::after { inset-inline-end: 50%; }
 .pipit-branches > .pipit-offline::before { border-inline-start-style: dashed; }
 
-.pipit-branches > li > :is(details,div) {
+.pipit-ap-card {
 	border: 1px solid var(--edge);
 	border-radius: .5em;
 	padding: .8em 1em;
@@ -152,10 +152,28 @@
 	cursor: pointer;
 }
 
-.pipit-branches small, .pipit-ap-count {
+.pipit-branches small {
 	display: block;
 	margin-top: .25em;
 	font-weight: normal;
+}
+
+.pipit-ap-heading {
+	display: flex;
+	align-items: center;
+	gap: .6em;
+	margin-block-end: .55em;
+}
+
+.pipit-ap-heading .pipit-device-icon,
+.pipit-ap-heading .pipit-ap-icon {
+	inline-size: 3.4em;
+	block-size: 3.4em;
+}
+
+#pipit-panel-aps .pipit-ap-icon {
+	inline-size: 2.85em;
+	block-size: 2.85em;
 }
 
 .pipit-ap-name {
@@ -163,9 +181,7 @@
 }
 
 .pipit-ap-state {
-	margin-inline-start: .75em;
-	font-size: .9em;
-	white-space: nowrap;
+	font-size: .95em;
 }
 
 .pipit-ap-state::before {
@@ -510,4 +526,43 @@
 
 .pipit-editor:has(.pipit-empty) .cbi-section-create {
 	padding-inline-start: 0;
+}
+
+.pipit-picker label:not([hidden]) {
+	display: flex;
+	align-items: center;
+	gap: .45em;
+	overflow-wrap: anywhere;
+}
+
+.pipit-device-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	vertical-align: middle;
+	flex: none;
+	inline-size: 1.9em;
+	block-size: 1.9em;
+}
+
+.pipit-ap-model {
+	display: inline-flex;
+	align-items: center;
+	gap: .45em;
+	overflow-wrap: anywhere;
+}
+
+.pipit-ap-icon {
+	display: inline-block;
+	flex: none;
+	inline-size: 1.9em;
+	block-size: 1.9em;
+	background-color: currentColor;
+	mask-position: center;
+	mask-repeat: no-repeat;
+	mask-size: contain;
+}
+
+.pipit-ap-icon-generic {
+	mask-image: url("ap-generic.svg");
 }

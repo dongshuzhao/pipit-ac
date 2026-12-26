@@ -3,9 +3,18 @@
 #include "capabilities.hpp"
 #include "events.hpp"
 #include "session.hpp"
+struct ManagedConfig {
+  set<string> slots;
+  bool wireless = false;
+
+  bool operator!=(const ManagedConfig &other) const {
+    return slots != other.slots || wireless != other.wireless;
+  }
+};
+
 struct AP {
   J info, discoveryReport;
-  set<string> managedSlots;
+  ManagedConfig managed;
   unsigned invalidReports = 0;
   vector<string> profiles = {"default"};
   bool adopted = false;
@@ -61,8 +70,9 @@ struct Controller {
         for (int wlan = 1; wlan <= 7; ++wlan) {
           auto key = slot(radio, wlan);
           if (known.count(key))
-            a.managedSlots.insert(key);
+            a.managed.slots.insert(key);
         }
+      a.managed.wireless = d.value("managed_wireless", false);
       a.driver = val(d, "driver", "probe");
       a.adopted = true;
       a.country = val(d, "country");
@@ -84,7 +94,8 @@ struct Controller {
       if (a.adopted)
         data["devices"][id] = {
             {"info", a.info},   {"driver", a.driver}, {"country", a.country},
-            {"led", a.desired}, {"name", a.name},     {"profiles", a.profiles}, {"managed_slots", a.managedSlots}};
+            {"led", a.desired},  {"name", a.name},     {"profiles", a.profiles},
+            {"managed_slots", a.managed.slots}, {"managed_wireless", a.managed.wireless}};
     saveFile(state, data.dump(-1, ' ', false, J::error_handler_t::replace));
   }
   void event(string id, string title) {
@@ -177,6 +188,12 @@ struct Controller {
                 {"apply_slots", J::object()}});
       if (a.session) {
         d["apply_status"] = a.session->result;
+        if (a.driver != "probe")
+          d["provision_status"] = a.session->provisionResult;
+        if (a.online())
+          d["transport"] = {
+              {"version", SSL_get_version(a.session->ssl.get())},
+              {"cipher", SSL_get_cipher_name(a.session->ssl.get())}};
         d["observed_radios"] = a.session->observedRadios;
         d["phase"] = a.session->phase;
         d["operation"] = a.session->operation;
@@ -253,36 +270,49 @@ struct Controller {
   }
   Nets recoverySlots(const AP &a, Nets old, const Nets &desired,
                      bool legacy) const {
-    for (const auto &key : a.managedSlots)
+    for (const auto &key : a.managed.slots)
       if (!desired.count(key) &&
           (!legacy || (key[5] == '1' && key[11] <= '4')))
         old.try_emplace(key, nullptr);
     return old;
   }
 
+  ManagedConfig plannedConfig(const AP &a, const Queue &q) const {
+    auto known = a.managed;
+    for (const auto &frame : q) {
+      if (u(frame, 11) == 1)
+        known.slots.insert(slot(u(frame, 20), u(frame, 21)));
+      else if (u(frame, 11) == 7 && num(frame, 16) == 37 && num(frame, 26) == 118)
+        known.wireless = true;
+    }
+    return known;
+  }
+
+  void queueProvision(const string &id, Queue q) {
+    invalidate(id);
+    aps.at(id).session->start(move(q));
+  }
+
   void startProvision(const string &id, Queue q) {
     auto &a = aps.at(id);
     require(a.session->q.empty(), "AP busy");
-    auto known = a.managedSlots;
-    for (const auto &frame : q)
-      if (u(frame, 11) == 1)
-        known.insert(slot(u(frame, 20), u(frame, 21)));
-    if (known != a.managedSlots) {
-      a.managedSlots.swap(known);
+    auto known = plannedConfig(a, q);
+    if (known != a.managed) {
+      swap(a.managed, known);
       try {
         save();
       } catch (...) {
-        a.managedSlots.swap(known);
+        swap(a.managed, known);
         throw;
       }
     }
-    invalidate(id);
-    a.session->start(move(q));
+    queueProvision(id, move(q));
   }
 
   void reload(Config next) {
     require(cfg.device == next.device, "Restart to change device");
     map<string, Queue> work;
+    map<string, ManagedConfig> managed;
     map<string, vector<string>> names;
     for (auto &[id, a] : aps)
       if (a.adopted) {
@@ -295,26 +325,52 @@ struct Controller {
         bool radioChange = a.driver == "modern" &&
                            (cfg.settings(id, 1) != next.settings(id, 1) ||
                             cfg.settings(id, 2) != next.settings(id, 2));
-        if (!next.discoveryOnly && a.driver != "probe" && a.online() &&
-            a.session->started && (before != after || radioChange)) {
-          require(a.session->q.empty(), "AP busy, retry reload");
-          bool legacy = a.driver == "legacy";
-          work[id] = provision(next, recoverySlots(a, before, after, legacy),
-                               after, id, a.country, legacy, false);
-        }
+        if (next.discoveryOnly || a.driver == "probe" || !a.online() ||
+            !a.session->started)
+          continue;
+        const auto &result = a.session->provisionResult;
+        if (before == after && !radioChange && result != "failed" &&
+            result != "timed_out")
+          continue;
+        require(a.session->q.empty(), "AP busy, retry reload");
+        bool legacy = a.driver == "legacy", full = !a.session->configured;
+        auto &q = work[id];
+        q = provision(next, recoverySlots(a, before, after, legacy),
+                      after, id, a.country, legacy, full, radioChange || a.managed.wireless);
+        if (full && !a.desired.empty())
+          q.push_back(ledMsg(a.desired));
+        managed[id] = plannedConfig(a, q);
       }
+    // Commit the profile and slot records together before publishing the
+    // new config or making any provisioning queues eligible to send.
+    auto swapState = [&] {
+      for (auto &[id, n] : names)
+        aps.at(id).profiles.swap(n);
+      for (auto &[id, nextManaged] : managed)
+        swap(aps.at(id).managed, nextManaged);
+    };
+    bool changed = any_of(names.begin(), names.end(), [&](const auto &entry) {
+      return aps.at(entry.first).profiles != entry.second;
+    }) || any_of(managed.begin(), managed.end(), [&](const auto &entry) {
+      return aps.at(entry.first).managed != entry.second;
+    });
+    if (changed) {
+      swapState();
+      try {
+        save();
+      } catch (...) {
+        swapState();
+        throw;
+      }
+    }
     cfg = move(next);
-    for (auto &[id, n] : names)
-      aps[id].profiles = n;
-    save();
     if (cfg.discoveryOnly)
       for (auto &[id, a] : aps) {
         a.session.reset();
         invalidate(id);
       }
-    for (auto &[id, q] : work) {
-      startProvision(id, move(q));
-    }
+    for (auto &[id, q] : work)
+      queueProvision(id, move(q));
   }
   string ledMsg(string v) {
     return msg(7, 230, tlv(37, string(6, 0) + tlv(57, word(v == "on"))));
@@ -325,8 +381,10 @@ struct Controller {
             "Managed session required");
     validateDriver(a.driver, val(a.info, "model"), nets);
     bool legacy = a.driver == "legacy";
+    const auto &result = a.session->provisionResult;
+    full = full || result == "failed" || result == "timed_out";
     Queue q = provision(cfg, recoverySlots(a, old, nets, legacy), nets,
-                        id, a.country, legacy, full);
+                        id, a.country, legacy, full, a.managed.wireless);
     if (full && !a.desired.empty())
       q.push_back(ledMsg(a.desired));
     startProvision(id, move(q));
@@ -370,7 +428,7 @@ struct Controller {
       if (driver != "probe") {
         bool legacy = driver == "legacy";
         for (auto &frame : provision(cfg, recoverySlots(a, {}, nets, legacy),
-                                     nets, id, a.country, legacy, true)) {
+                                     nets, id, a.country, legacy, true, a.managed.wireless)) {
           if (u(frame, 11) == 1) {
             string key = slot(u(frame, 20), u(frame, 21));
             if (num(frame, 16) == 1027) {
@@ -444,7 +502,7 @@ struct Controller {
         a.adopted = false;
         a.driver = "probe";
         a.profiles = {"default"};
-        a.managedSlots.clear();
+        a.managed = {};
         a.country = a.desired = a.name = "";
         for (auto it = clients.begin(); it != clients.end();)
           if (it->second.owner == id)
@@ -580,11 +638,11 @@ struct Controller {
     int t = u(m, 11), x = u(m, 12);
     if (t == 8 || t == 2) {
       auto prior = s.result;
-      if (auto removed = s.ack(m); !removed.empty() && a.managedSlots.erase(removed)) {
+      if (auto removed = s.ack(m); !removed.empty() && a.managed.slots.erase(removed)) {
         try {
           save();
         } catch (...) {
-          a.managedSlots.insert(removed);
+          a.managed.slots.insert(removed);
           throw;
         }
       }

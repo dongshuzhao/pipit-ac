@@ -968,3 +968,75 @@ msgstr "網路裝置"
 
 msgid "OpenWrt could not identify the device for this network."
 msgstr "OpenWrt 無法判斷此網路對應的裝置。"
+
+msgid "Hardware reference"
+msgstr "硬體參考"
+
+msgid "The catalog has conflicting model information."
+msgstr "產品目錄中此型號的資訊有衝突。"
+
+msgid "Edition unconfirmed. Showing shared catalog specifications."
+msgstr "版本未確認，僅顯示各版本共有的規格。"
+
+msgid "Standard"
+msgstr "標準版"
+
+msgid "Mesh (易展)"
+msgstr "易展版"
+
+msgid "Mesh Turbo"
+msgstr "易展 Turbo 版"
+
+msgid "Edition"
+msgstr "版本"
+
+msgid "Wi-Fi standard"
+msgstr "Wi-Fi 標準"
+
+msgid "Marketing class"
+msgstr "標稱速率等級"
+
+msgid "Radio %s"
+msgstr "無線電 %s"
+
+msgid "Published PHY rates"
+msgstr "公布的實體層速率"
+
+msgid "Dimensions (W × H × D)"
+msgstr "尺寸（寬 × 高 × 深）"
+
+msgid "Ethernet"
+msgstr "乙太網路"
+
+msgid "Hybrid"
+msgstr "混合"
+
+msgid "Optical"
+msgstr "光纖"
+
+msgid "Front"
+msgstr "正面"
+
+msgid "Rear"
+msgstr "背面"
+
+msgid "Bottom"
+msgstr "底部"
+
+msgid "Network ports"
+msgstr "網路連接埠"
+
+msgid "Mesh button"
+msgstr "易展按鈕"
+
+msgid "Listed"
+msgstr "規格有列出"
+
+msgid "Specification"
+msgstr "規格"
+
+msgid "Catalog value"
+msgstr "目錄值"
+
+msgid "Device information"
+msgstr "裝置資訊"

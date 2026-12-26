@@ -16,10 +16,10 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | --- | --- | --- |
 | Passive discovery and AP inventory | Implemented | Listen without replying. Show identity, model, firmware, hardware and source IP when supplied. |
 | Adoption, driver selection and forgetting | Implemented | Manual adoption defaults to Probe. Forgetting removes local state without restoring AP settings. |
-| Join, configuration handshake and keepalive | Implemented | Probe, Legacy and Modern use DTLS over IPv4 UDP 5246. Probe joins without provisioning. |
+| Join, configuration handshake and keepalive | Implemented | Probe, Legacy and Modern use DTLS over IPv4 UDP 5246. Probe joins without provisioning. Status and LuCI report the negotiated version and cipher. |
 | Session and command handling | Implemented | Idle expiry, bounded fragment reassembly, duplicate event replies, retries and per-slot results. See [failure handling](protocol.md#failure-boundaries). |
-| Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. |
-| WLAN removal recovery | Implemented | Remembers slots from provisioning queues across restarts. A full apply retries remembered slots absent from the desired configuration. Physical AP behavior remains unverified. |
+| Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. Reload retries a failed or timed-out apply in full. LuCI separates provisioning status from the last AP action. |
+| WLAN removal recovery | Implemented | Remembers slots from provisioning queues across restarts. A full apply retries remembered slots absent from the desired configuration. Modern APs with remembered private configuration receive inherited radio defaults after the last override is removed. Physical AP behavior remains unverified. |
 | Radio operational-state readback | Partial | Current DTLS session reports enabled or disabled radio state and cause when supplied. No live channel or WLAN readback. |
 | Configuration drift correction and rollback | Missing | Acknowledgements alone cannot establish the running configuration or undo a partial update. |
 | AP search, filters, aliases and profiles | Implemented | Names are local. The default profile always applies. |

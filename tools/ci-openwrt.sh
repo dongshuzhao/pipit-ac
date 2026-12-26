@@ -9,12 +9,24 @@ case "$variant" in
   bundled) suffix=-bundled ;;
   *) echo "Expected standard or bundled" >&2; exit 2 ;;
 esac
+target=${2:-qualcommax/ipq60xx}
+case "$target" in
+  qualcommax/ipq60xx)
+    release=25.12.2
+    arch=aarch64_cortex-a53
+    digest=9a37b407c4611910b9021c8a07d4e1938f69678681f30ae396fbec6c5ca6f9cd
+    ;;
+  ath79/nand)
+    release=25.12.7
+    arch=mips_24kc
+    digest=579f50295c6c1d26f733b767341957c01f2344c6b453e57bb2a36282749e789c
+    ;;
+  *) echo "Expected qualcommax/ipq60xx or ath79/nand" >&2; exit 2 ;;
+esac
+target_name=${target//\//-}
+archive=openwrt-sdk-$release-${target_name}_gcc-14.3.0_musl.Linux-x86_64.tar.zst
 sdk=$(mktemp -d)
 trap 'rm -rf "$sdk"' EXIT
-release=25.12.2
-target=qualcommax/ipq60xx
-archive=openwrt-sdk-$release-qualcommax-ipq60xx_gcc-14.3.0_musl.Linux-x86_64.tar.zst
-digest=9a37b407c4611910b9021c8a07d4e1938f69678681f30ae396fbec6c5ca6f9cd
 cd "$sdk"
 curl --retry 3 -fsSL "https://downloads.openwrt.org/releases/$release/targets/$target/$archive" -o sdk.tar.zst
 echo "$digest  sdk.tar.zst" | sha256sum -c -
@@ -64,6 +76,6 @@ for package in "${packages[@]}"; do
     exit 1
   fi
   archives+=("${files[0]}")
-  cp "${files[0]}" "$root/dist/openwrt-$release-qualcommax-ipq60xx$suffix-${files[0]##*/}"
+  cp "${files[0]}" "$root/dist/openwrt-$release-$target_name$suffix-${files[0]##*/}"
 done
-PIPIT_VARIANT=$variant APK=$sdk/staging_dir/host/bin/apk "$root/tools/audit-apks.sh" "${archives[@]}"
+PIPIT_ARCH=$arch PIPIT_VARIANT=$variant APK=$sdk/staging_dir/host/bin/apk "$root/tools/audit-apks.sh" "${archives[@]}"

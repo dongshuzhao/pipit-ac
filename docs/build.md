@@ -92,4 +92,6 @@ Run `tools/ci-openwrt.sh standard` or `tools/ci-openwrt.sh bundled` on an SDK bu
 - Standard uses the distribution's libstdc++ and liblzma.
 - Bundled links the C++ runtime and liblzma into the controller. It still requires compatible system musl, libgcc, libcrypto and the declared OpenWrt services. Rebuild to pick up fixes to the embedded libraries.
 
-Both CI recipes embed DTLS. Compare the APK dependency list and simulate installation on the actual router before installing. If a feed provides the same package name it may replace a bundled build with the standard build during upgrades.
+For the Netgear WNDR4300 lab, run `tools/ci-openwrt.sh standard ath79/nand` on an SDK build host, or use the **openwrt-ath79-nand** CI artifact. It targets OpenWrt 25.12.7 and `mips_24kc`. The artifact contains the controller, LuCI and both Chinese translation APKs. Check `/etc/openwrt_release` for the target and architecture. Test installation and discovery on an isolated LAN before adopting the AP.
+
+The CI recipes embed DTLS. Compare the APK dependency list and simulate installation on the actual router before installing. If a feed provides the same package name it may replace a bundled build with the standard build during upgrades.

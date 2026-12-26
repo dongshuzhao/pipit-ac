@@ -24,8 +24,20 @@ function config(data){fs.writeFileSync(file,JSON.stringify(data));}
 function run(...args){return cp.spawnSync(exe[0],[...exe.slice(1),...args],{encoding:'utf8'});}
 async function start(source=['--config',file]){
  server=cp.spawn(exe[0],[...exe.slice(1),...source,'--state',dir,'--socket',sock],{stdio:'inherit'});
- for(let i=0;i<200&&!fs.existsSync(sock);i++){assert.equal(server.exitCode,null);await delay(50);}
- assert(fs.existsSync(sock));
+ for(let i=0;i<200;i++){
+  assert.equal(server.exitCode,null);
+  if(fs.existsSync(sock)){
+   try {
+    const status=await call('status');
+    assert(Array.isArray(status.devices));
+    return;
+   } catch(e) {
+    if(e.code!=='ECONNREFUSED' && e.code!=='ENOENT')throw e;
+   }
+  }
+  await delay(50);
+ }
+ throw Error('Controller did not accept local status requests');
 }
 async function stop(){const ended=once(server,'exit');server.kill();assert.equal((await ended)[0],0);server=null;}
 async function call(method,value='',identity=id){
@@ -48,10 +60,29 @@ function report(radios=1,version=0,limited=false){
  envelope.writeUInt16BE(payload.length+10,2);envelope.writeUInt16BE(payload.length,12);
  return Buffer.concat([envelope,payload]);
 }
+function discoveryElement(id, value) {
+ const header=Buffer.alloc(4);
+ header.writeUInt16BE(id);
+ header.writeUInt16BE(value.length,2);
+ return Buffer.concat([header,value]);
+}
 function discover(extra=Buffer.alloc(0)){
- const h=Buffer.from('0010430000000000000000010100000000000000000026000e0000000000040006020000000001','hex');
- const model=Buffer.from(driver==='modern'?'TL-XAP3000GI-PoE':'TL-AP306I-PoE');
- const message=Buffer.concat([h,Buffer.from([0,37,0,model.length]),model,extra]);
+ const h=Buffer.from('00104300000000000000000101000000','hex');
+ const tlv=discoveryElement;
+ // Use the field lengths observed in stock discovery, with synthetic values.
+ const board=Buffer.concat([Buffer.alloc(4),tlv(0,Buffer.alloc(4)),
+  tlv(1,Buffer.alloc(16)),tlv(4,Buffer.from(id.replaceAll(':',''),'hex'))]);
+ const descriptorField=(id,value)=>Buffer.concat([Buffer.alloc(4),tlv(id,value)]);
+ const descriptor=Buffer.concat([Buffer.alloc(6),
+  descriptorField(0,Buffer.from('00030002','hex')),
+  descriptorField(1,Buffer.from('00010002000307e8010200000007','hex')),
+  descriptorField(2,Buffer.alloc(4))]);
+ const vendor=(subtype,value)=>Buffer.concat([Buffer.from('123456780000','hex'),tlv(subtype,value)]);
+ const model=Buffer.alloc(24);
+ model.write(driver==='modern'?'TL-XAP3000GI-PoE':'TL-AP306I-PoE');
+ const message=Buffer.concat([h,tlv(20,Buffer.alloc(1)),tlv(38,board),tlv(39,descriptor),
+  tlv(41,Buffer.alloc(1)),tlv(1048,Buffer.alloc(5)),tlv(1048,Buffer.alloc(5)),
+  tlv(44,Buffer.alloc(1)),tlv(37,vendor(0,Buffer.alloc(4))),tlv(37,vendor(26,model)),extra]);
  message.writeUInt16BE(message.length-13,13);
  udp.send(message,5246,'127.0.0.1');
 }
@@ -114,7 +145,10 @@ async function exercise(){
  assert.equal(responses,0);
  assert.equal((await call('status')).devices[0].identity,id);
  const device=async()=> (await call('status')).devices[0];
- assert.equal((await device()).capabilities,undefined);
+ const discovered=await device();
+ assert.equal(discovered.hardware,'3.2');
+ assert.equal(discovered.firmware,'1.2.3 Build 20240102 Rel.7');
+ assert.equal(discovered.capabilities,undefined);
  const badCount=report(),badLen=report(),duplicate=report();
  badCount[29]++;
  badLen[12]=1;
@@ -203,6 +237,9 @@ async function exercise(){
  for(let i=0;i<60&&received.length<16;i++)await delay(100);
  assert.equal(received[11],14,'DTLS echo');
  assert.equal(received[12],5);
+ const transport=(await device()).transport;
+ assert.equal(transport.version,'DTLSv1.2');
+ assert(transport.cipher.length);
  let pos=16;
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
@@ -421,11 +458,17 @@ async function exercise(){
  const failed=(await call('status')).devices[0];
  assert.equal(failed.apply_status,'failed');
  assert.equal(failed.result_code,3);
+ assert.equal(failed.provision_status,'failed');
  assert.equal(failed.remaining,0);
  assert.equal((await call('associations')).associations.length,0);
- assert((await call('reapply')).ok);
+
+ // Reload the same desired configuration. The AP rejected the first write,
+ // so a delta against the previously accepted settings cannot recover it.
+ server.kill('SIGHUP');
  await ackConfig();await delay(150);
- assert.equal((await call('status')).devices[0].configured,true);
+ assert.equal((await call('status')).config_reload.result,'accepted');
+ assert.equal((await device()).configured,true);
+ assert.equal((await device()).provision_status,'confirmed');
  await stationEvent(2,lab+'000000020000');
  assert.equal((await call('status')).devices[0].stations[0].name,'Desk');
  assert.equal((await call('associations')).associations.length,1);
@@ -435,6 +478,15 @@ async function exercise(){
  const bare=Buffer.from('00104300000000000000000800000300','hex');
  bare[12]=command[12];tls.stdin.write(bare);await delay(120);
  assert.equal((await call('status')).devices[0].apply_status,'failed');
+ assert.equal((await device()).provision_status,'confirmed');
+ assert((await call('led','on')).ok);
+ const ledAgain=await take();
+ const duplicateResult=Buffer.from('0010430000000000000000080000130000210004000000000021000400000000','hex');
+ duplicateResult[12]=ledAgain[12];
+ tls.stdin.write(duplicateResult);
+ await delay(150);
+ assert.equal((await device()).apply_status,'failed');
+ assert.equal((await device()).result_code,-1);
  // An LED operation must not erase confirmed WLAN mappings.
  assert.equal((await call('associations')).associations.length,1);
  if(process.env.PIPIT_TEST_TIMEOUT==='1') {
@@ -446,6 +498,18 @@ async function exercise(){
   assert.equal(timeoutState.apply_status,'timed_out');
   assert.equal(timeoutState.remaining,0);
  }
+ // A durable state write failure must keep the prior config and send no
+ // provisioning command. Removing the guest profile would change both.
+ fs.mkdirSync(dir+'/native.json.new');
+ config(rows.filter(row=>row.profile!=='guest'));
+ server.kill('SIGHUP');
+ await delay(1450);
+ assert.equal((await call('status')).config_reload.result,'failed');
+ assert.deepEqual((await device()).profiles,['default','guest']);
+ assert.equal((await device()).networks.length,2);
+ assert.equal((await device()).provision_status,'confirmed');
+ assert.equal(pos,received.length);
+ fs.rmdirSync(dir+'/native.json.new');
  // Schedule only this disposable loopback peer. Observe the command on the
  // simulated DTLS session and confirm reload does not send a second command.
  const when=new Date(Date.now()+4000);
@@ -490,6 +554,17 @@ async function exercise(){
  await start();
  const cleanup=await call('preview',driver);
  assert(cleanup.commands.some(c=>c.command==='delete_wlan' && c.slot==='radio1_wlan2'));
+ // After all networks and overrides are gone, a managed Modern AP still
+ // needs the controller's default wireless section after a restart.
+ await stop();
+ const savedState=JSON.parse(fs.readFileSync(dir+'/native.json','utf8'));
+ assert.equal(savedState.devices[id].managed_wireless,driver==='modern');
+ if(driver==='modern')savedState.devices[id].managed_slots=[];
+ fs.writeFileSync(dir+'/native.json',JSON.stringify(savedState));
+ config([main]);
+ await start();
+ const emptyPlan=await call('preview',driver);
+ assert.equal(emptyPlan.commands.some(c=>c.element===118),driver==='modern');
  assert(!JSON.stringify(cleanup).includes(wlan.key));
  assert((await call('forget',id)).ok);
  await stop();
