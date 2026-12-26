@@ -28,6 +28,9 @@ cp -R "$root/pipit-ac" "$root/luci-app-pipit" package/
 if [[ $variant == bundled ]]; then
   sed -i "s/^PIPIT_BUNDLE_RUNTIME?=0/PIPIT_BUNDLE_RUNTIME?=1/" package/pipit-ac/Makefile
 fi
+packages=(pipit-ac luci-app-pipit luci-i18n-pipit-zh-cn luci-i18n-pipit-zh-tw)
+# The SDK exposes these language switches as booleans. LuCI uses them to
+# select the hidden translation packages at the app's build level.
 cat > .config <<'CONFIG'
 # CONFIG_ALL is not set
 # CONFIG_ALL_KMODS is not set
@@ -35,16 +38,14 @@ cat > .config <<'CONFIG'
 # CONFIG_SIGNED_PACKAGES is not set
 CONFIG_PACKAGE_pipit-ac=m
 CONFIG_PACKAGE_luci-app-pipit=m
-CONFIG_LUCI_LANG_zh_Hans=m
-CONFIG_PACKAGE_luci-i18n-pipit-zh-cn=m
-CONFIG_LUCI_LANG_zh_Hant=m
-CONFIG_PACKAGE_luci-i18n-pipit-zh-tw=m
+CONFIG_LUCI_LANG_zh_Hans=y
+CONFIG_LUCI_LANG_zh_Hant=y
 CONFIG_OPENSSL_WITH_DTLS=y
 CONFIG_PACKAGE_libopenssl=m
 CONFIG_PACKAGE_liblzma=m
 CONFIG
 make defconfig
-for package in pipit-ac luci-app-pipit; do
+for package in "${packages[@]}"; do
   grep -Eq "^CONFIG_PACKAGE_${package}=(m|y)$" .config || {
     echo "SDK did not select $package" >&2
     exit 1
@@ -56,9 +57,12 @@ for package in pipit-ac luci-app-pipit; do
 done
 archives=()
 mkdir -p "$root/dist"
-for package in pipit-ac luci-app-pipit luci-i18n-pipit-zh-cn luci-i18n-pipit-zh-tw; do
+for package in "${packages[@]}"; do
   mapfile -t files < <(find bin/packages -name "$package-*.apk" -type f)
-  test "${#files[@]}" -eq 1
+  if (( ${#files[@]} != 1 )); then
+    printf 'Expected exactly one APK for %s, found %d\n' "$package" "${#files[@]}" >&2
+    exit 1
+  fi
   archives+=("${files[0]}")
   cp "${files[0]}" "$root/dist/openwrt-$release-qualcommax-ipq60xx$suffix-${files[0]##*/}"
 done
