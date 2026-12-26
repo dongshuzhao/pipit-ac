@@ -63,6 +63,10 @@ function observer() {
         transport: version(d.transport?.version), cipher_id: number(d.transport?.cipher_id),
         dtls: diagnostics(d.dtls),
         apply: outcome(d.apply_status), provisioning: outcome(d.provision_status),
+        multi_link: Array.isArray(d.multi_link_requests) ? {
+          requests: d.multi_link_requests.length,
+          links: d.multi_link_requests.reduce((n,r)=>n+(Array.isArray(r?.links) ? r.links.length : 0),0)
+        } : null,
         statistics: d.statistics ? {
           age: number(d.statistics.age),
           radios: number(d.statistics.radios?.length),

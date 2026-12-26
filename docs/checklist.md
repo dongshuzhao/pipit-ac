@@ -108,6 +108,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E09 | After writes finish, cycle only AP power. Repeat separately with a data-only interruption if possible. | Record whether PoE stayed up, session expiry, rejoin, retained WLANs and fresh client mapping. | U |
 | E10 | Observe 30 minutes idle, then reconnect C1. | Record reconnect count, memory change, errors and client usability. Extend overnight separately. | U |
 | E11 | With an authorized client, compare AP Details, Overview and local radio observations during traffic and idle time. | Record type 84 presence, age, radio and WLAN counts, measured channel agreement and rate source. Check expiry after a reporting gap and absence after disconnect. Mark missing samples unobserved. | |
+| E12 | In an isolated, already configured multi-link lab, observe a request in Probe. Compare AP Details with the test client. | Record device and link counts, repeated request replacement and 120-second expiry. Verify the request alone creates no association or WLAN write. Mark unavailable if no report arrives. | |
 
 ### OpenWrt and LuCI
 

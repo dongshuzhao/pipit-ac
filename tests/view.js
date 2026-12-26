@@ -343,10 +343,17 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const originalConnected=currentAP.connected;
 	currentAP.connected=true;
 	currentAP.statistics=sample;
+	currentAP.multi_link_requests=[{mld:'02:00:00:00:00:ab',age:5,links:[
+		{radio:1,wlan:1,peer:'02:00:00:00:00:cd',rssi:-51},
+		{radio:2,wlan:3,peer:'02:00:00:00:00:ef',rssi:-63}]}];
 	await polls.at(-1).fn();
 	tree.button('Details').click();
 	assert(modal.textContent.includes('AP statistics') && modal.textContent.includes('WLAN ID'));
 	assert(modal.textContent.includes('256') && modal.textContent.includes('DHCP failures'));
+	assert(modal.textContent.includes('Multi-link requests'));
+	assert(modal.textContent.includes('02:00:00:00:00:cd') && modal.textContent.includes('02:00:00:00:00:ef'));
+	assert(modal.textContent.includes('-63'));
+	delete currentAP.multi_link_requests;
 	delete currentAP.statistics;
 	currentAP.connected=originalConnected;
 	const reported = currentAP.capabilities;

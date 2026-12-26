@@ -59,7 +59,7 @@ The examined 7AP uses an Airoha EN7563 target, 32-bit ARM, musl and a 5.4.55 ker
 
 - The registry includes 9, 99 and 118. The 118 handler accepts several mesh control operations including configuration data. Recognition of this envelope does not verify the contents of Pipit’s Modern template.
 - The local radio configuration lists eight SSID positions per band. The AP database declares seven. Use seven as the controller ceiling. The 256-station field is per radio. Keep the existing 128 configuration ceiling until write and readback are verified. No 6 GHz radio appears in this image. A 160 MHz feature flag coexists with a shorter list of manually selectable widths.
-- The wireless template has independent MLO and link fields. Element 182 handles a one-byte MLO switch and 192 handles a WLAN service extension. Neither is sent. Model multi-link devices separately from their individual link addresses before accepting multi-link station events. Keep type 138 single-link handling conservative.
+- The wireless template has independent MLO and link fields. Element 182 handles a one-byte MLO switch and 192 handles a WLAN service extension. Neither is sent. Pipit records device and peer addresses separately in the [request history](protocol.md#multi-link-association-requests). Keep type 138 single-link handling conservative.
 - Compare elements 81 and 84 with the physical radio settings in Probe. Verify WLAN IDs and the reporting interval before interpreting per-WLAN measurements as configured networks. Test a disposable untagged WLAN only after reviewing a separate provisioning plan.
 
 ## Simulation results
@@ -72,7 +72,7 @@ The examined 7AP uses an Airoha EN7563 target, 32-bit ARM, musl and a 5.4.55 ker
 | Legacy | TL-AP306I-PoE | Passed | Type 9 PSK settings, slot assignment, station events and failure recovery |
 | Modern | TL-XAP3000GI-PoE | Passed | Type 99 PSK and mixed-mode encoding, compressed wireless configuration, station events and failure recovery |
 
-The managed tests include replayed and fragmented events, two WLANs on the same radio, delayed departures, IPv4/IPv6 reports, element 84 statistics and single-link 138/139. These results do not establish dual-band operation, SAE negotiation or which association format a particular AP sends. See [protocol notes](protocol.md) and [build and test instructions](build.md).
+The managed tests include replayed and fragmented events, two WLANs on the same radio, delayed departures, IPv4/IPv6 reports, element 84 statistics, single-link 138/139 and read-only MLD requests. These results do not establish dual-band operation, SAE negotiation or which association format a particular AP sends. See [protocol notes](protocol.md) and [build and test instructions](build.md).
 
 ## Reference controllers
 

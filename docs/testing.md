@@ -147,6 +147,8 @@ Use a fresh private [checklist](checklist.md) for each AP revision, firmware and
 
 For E11 inspect AP Details for an optional statistics sample. The sanitized observer keeps its age and record counts only. Compare the AP's channel with a client observation. Overview sums radio rates when the radio count matches the expected count, otherwise it sums recent client reports. A measured zero is valid. A missing sample is inconclusive. Check that a sample at least 120 seconds old is omitted on the next poll. Closing and reopening Details refreshes its snapshot.
 
+For E12 use a Wi-Fi 7 AP and a client already authorized for an isolated lab. Leave MLO settings unchanged. In **Access points → Details → Multi-link requests** compare the latest reported links per device with the client locally. The lab observer exports only request and link counts. Keep addresses private. Reopen the dialog after a reporting gap. The entry should disappear after 120 seconds. Probe does not approve the request.
+
 After the baseline, test secondary WLAN removal and reapply, controlled reload, LuCI persistence and a 30-minute idle run. Change one thing per trial. Reserve Modern, dual-band and multi-AP cases for compatible spare hardware. Keep optional VLAN 100 routing, same-AP forwarding and SSID-aware DHCP outside baseline results.
 
 ## Stop and report

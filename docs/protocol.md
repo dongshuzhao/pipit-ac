@@ -49,11 +49,23 @@ Read `devices[].capabilities` in status or expand **Reported capabilities** in t
 | 82 | Station statistics | Decode RSSI, negotiated rate, retry, loss, throughput and traffic deltas. |
 | 84 | AP statistics | Read interval counters and per-radio and per-WLAN measurements from events and echoes. |
 | 118 | Private configuration | Send a compressed wireless section for modern profiles. |
-| 138 → 139 | Extended association | Single-link requests only. Reject unhandled multi-link data. |
+| 138 → 139 | Extended association | Reply to single-link requests. Observe multi-link requests separately. |
 
 Legacy type 2 starts with radio and slot bytes followed by a six-byte MAC. The optional signed 32-bit measurement precedes a 32-bit length and opaque data. The decoder requires exactly one length layout to match. Preserving the returned bytes matters because AP firmware can use the first halfword as the management subtype.
 
-Type 138 has a 17-byte prefix containing the same identity, a measurement, a reassociation flag and a nested data length. Request subelement 0 maps to result subelement 1. Malformed requests receive no station success element. The generic event acknowledgement can still be sent. Managed mode returns success for understood station requests. This is not a full authorization policy.
+Type 138 has a 17-byte prefix containing the same identity, a measurement, a reassociation flag and a nested data length. Request subelement 0 maps to result subelement 1. Malformed requests receive no station success element. The generic event acknowledgement can still be sent. Managed mode returns success for understood single-link station requests. This is not a full authorization policy.
+
+### Multi-link association requests
+
+In the 7AP5100HI V1 writer, local event 2 maps to vendor element 138. Nested type 1 carries a six-byte multi-link device (MLD) address, one byte of link count and 12 bytes per link. Each link contains the radio ID, WLAN ID, six-byte peer address and signed big-endian 32-bit RSSI. Keep the station address from the outer request separate from the MLD and peer addresses. Raw IDs do not establish band or SSID membership.
+
+The R5010 controller builds a zero-length type 2 result inside 139 for a type 1 request. The AP checks for that specific result before forwarding acceptance locally. Pipit sends only the generic event acknowledgement for these requests. It never substitutes a single-link success. Provisioning and authorization need separate verification.
+
+Pipit accepts one complete type 1 record with 1–8 links, distinct radio IDs and distinct unicast peer addresses. Unknown or combined subelements are rejected. A new request replaces the previous snapshot for that MLD on the same AP. Status exposes at most 64 devices per session for 120 seconds under `devices[].multi_link_requests`. A fresh join or provisioning cycle clears the window. A departure does not erase the request history. This history cannot confirm a connection or change DHCP ownership.
+
+The one-byte global MLO switch (182) and per-service extension (192) have different scopes. The R5010 service path emits 192 with an eight-byte extension containing an option with ID 3. The global switch alone cannot describe the WLAN pair. Pipit sends neither setting.
+
+### Radio and station statistics
 
 Type 84 uses a packed 42-byte header, followed by 32 bytes per radio and 28 per WLAN. This layout was cross-checked against the 7AP writer and R5010 controller reader. At offsets 0, 1 and 2 are the radio, WLAN and CPU counts. Multi-byte fields are big-endian. Association success, failure, authentication failure and DHCP failure increments start at offsets 14, 18, 22 and 30.
 

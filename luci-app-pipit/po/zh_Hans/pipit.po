@@ -1154,3 +1154,18 @@ msgstr "AP 统计"
 
 msgid "Large firmware upgrade"
 msgstr "大容量固件升级"
+
+msgid "Multi-link requests"
+msgstr "多链路关联请求"
+
+msgid "Latest request per device in the last two minutes. Requests do not confirm a connection."
+msgstr "显示最近两分钟内各设备的最后一次请求。收到请求并不表示连接已建立。"
+
+msgid "Device address (MLD)"
+msgstr "设备地址 (MLD)"
+
+msgid "Link address"
+msgstr "链路地址"
+
+msgid "Age (s)"
+msgstr "距今（秒）"

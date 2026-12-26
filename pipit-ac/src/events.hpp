@@ -4,7 +4,7 @@
 
 // Transport-independent input to the controller. An observation must never
 // replace an association to another endpoint.
-enum class Evidence { Join, Leave, Sample, Address };
+enum class Evidence { Join, Leave, Sample, Address, MultiLink };
 struct StationEvent {
   Evidence kind;
   string addr;
@@ -14,6 +14,7 @@ struct StationEvent {
   int codec = 0;
   bool reassociated = false;
   J metrics = nullptr;
+  J multiLink = nullptr;
 };
 
 struct EventBatch {
@@ -22,6 +23,38 @@ struct EventBatch {
   vector<int> elements;
   int rejected = 0;
   bool sync = false;
+
+  // Type 138 subelement 1 carries a device MAC and a counted peer list.
+  // Keep requests distinct from confirmed station ownership.
+  bool multiLinkRequest(const string &v, StationEvent &e) {
+    if (v.size() < 28)
+      return false;
+    unsigned count = u(v, 27);
+    if (!count || count > 8 || v.size() != 28 + 12 * count)
+      return false;
+    auto unicast = [&](size_t pos) {
+      return !(u(v, pos) & 1) && v.compare(pos, 6, string(6, 0)) != 0;
+    };
+    if (!unicast(2) || !unicast(21))
+      return false;
+    J links = J::array();
+    set<string> peers;
+    set<unsigned> radios;
+    for (size_t pos = 28; pos < v.size(); pos += 12) {
+      string peer = mac(v.substr(pos + 2, 6));
+      if (!unicast(pos + 2) || !peers.insert(peer).second ||
+          !radios.insert(u(v, pos)).second)
+        return false;
+      links.push_back({{"radio", u(v, pos)}, {"wlan", u(v, pos + 1)},
+                       {"peer", peer}, {"rssi", int32_t(wide(v, pos + 8))}});
+    }
+    e.kind = Evidence::MultiLink;
+    e.multiLink = {{"mld", mac(v.substr(21, 6))}, {"station", e.addr},
+                   {"radio", e.radio}, {"wlan", e.network},
+                   {"reassociated", e.reassociated}, {"links", move(links)}};
+    events.push_back(move(e));
+    return true;
+  }
 
   bool stationRequest(int type, const string &v) {
     if (v.size() < 8)
@@ -41,10 +74,12 @@ struct EventBatch {
       e.rssi = int32_t(wide(v, 8));
       e.reassociated = u(v, 12);
       flag = v.substr(12, 1);
-      // Only single-link requests. Never acknowledge an unhandled MLO
-      // binding as if it were a complete single-link association.
       if (v.size() > 17) {
-        if (v.size() < 21 || num(v, 17) != 0 || num(v, 19) != v.size() - 21)
+        if (v.size() < 21 || num(v, 19) != v.size() - 21)
+          return false;
+        if (num(v, 17) == 1)
+          return multiLinkRequest(v, e);
+        if (num(v, 17) != 0)
           return false;
         data = tlv(1, v.substr(21));
       }

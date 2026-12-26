@@ -230,6 +230,16 @@ struct Controller {
           d["statistics"] = a.session->statistics;
           d["statistics"]["age"] = age;
         }
+        if (a.online() && !a.session->multiLinkRequests.empty()) {
+          long now = nowSec();
+          auto &requests = d["multi_link_requests"] = J::array();
+          for (const auto &[at, request] : a.session->multiLinkRequests) {
+            if (now - at >= 120)
+              continue;
+            requests.push_back(request);
+            requests.back()["age"] = now - at;
+          }
+        }
         d["observed_radios"] = a.session->observedRadios;
         d["phase"] = a.session->phase;
         d["operation"] = a.session->operation;
@@ -616,6 +626,10 @@ struct Controller {
       }
   }
   void station(const string &id, const StationEvent &e) {
+    if (e.kind == Evidence::MultiLink) {
+      aps.at(id).session->observeRequest(e.multiLink);
+      return;
+    }
     const auto &addr = e.addr;
     auto it = clients.find(addr);
     if (e.kind == Evidence::Address) {
@@ -711,8 +725,10 @@ struct Controller {
       return;
     }
     if (t == 3 || t == 5 || t == 11) {
-      if (t == 3)
+      if (t == 3) {
+        s.multiLinkRequests.clear();
         s.joinReport = readCapabilities(m, 16, a.invalidReports);
+      }
       if (t == 11) {
         try {
           auto report = readRadioState(m);

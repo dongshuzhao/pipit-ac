@@ -91,6 +91,25 @@ struct Session {
   string result = "waiting", provisionResult = "waiting";
   J joinReport, statistics;
   long statisticsAt = 0;
+  // A session-local window of association attempts, never a DHCP binding.
+  deque<pair<long, J>> multiLinkRequests;
+  void pruneRequests(long now) {
+    while (!multiLinkRequests.empty() && now - multiLinkRequests.front().first >= 120)
+      multiLinkRequests.pop_front();
+  }
+  void observeRequest(const J &request) {
+    long now = nowSec();
+    pruneRequests(now);
+    auto &requests = multiLinkRequests;
+    auto old = find_if(requests.begin(), requests.end(), [&](const auto &item) {
+      return item.second.at("mld") == request.at("mld");
+    });
+    if (old != requests.end())
+      requests.erase(old);
+    if (requests.size() >= 64)
+      requests.pop_front();
+    requests.emplace_back(now, request);
+  }
   J observedRadios = J::array();
   J slots = J::object();
   Session(SSL_CTX *c, int fd, sockaddr_in addr)
@@ -273,6 +292,7 @@ struct Session {
     require(q.empty(), "AP busy");
     operation = action;
     if (action == "provision") {
+      multiLinkRequests.clear();
       slots = J::object();
       configured = false;
     }
@@ -352,6 +372,7 @@ struct Session {
     return removed;
   }
   void tick() {
+    pruneRequests(nowSec());
     if (assembly.id >= 0 && nowSec() >= assembly.until)
       assembly = {};
     while (!recent.empty() && recent.front().until <= nowSec())

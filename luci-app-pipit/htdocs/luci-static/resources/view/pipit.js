@@ -545,6 +545,16 @@ function statisticsSection(s) {
 	return section(_('AP statistics'), rows, true);
 }
 
+function multiLinkSection(requests) {
+	const rows = requests.flatMap(request=>request.links.map(link=>[
+		request.mld, link.peer, link.radio, link.wlan, link.rssi, request.age
+	]));
+	return section(_('Multi-link requests'), [
+		E('p',{class:'description'},[text(_('Latest request per device in the last two minutes. Requests do not confirm a connection.'))]),
+		table([_('Device address (MLD)'),_('Link address'),_('Radio ID'),_('WLAN ID'),'RSSI',_('Age (s)')],rows)
+	],true);
+}
+
 function showDetails(ap) {
 	const details = E('div',{class:'pipit-dialog'},[deviceHeader(ap)]);
 	const versions = [
@@ -558,6 +568,8 @@ function showDetails(ap) {
 	if (report) details.append(report);
 	const sample = freshStatistics(ap);
 	if (sample) details.append(statisticsSection(sample));
+	if (ap.connected && ap.multi_link_requests?.length)
+		details.append(multiLinkSection(ap.multi_link_requests));
 	const reference = E('div', {class:'pipit-hardware-reference'});
 	details.append(reference, E('div', {class:'right pipit-toolbar'}, [cancelButton(_('Close'))]));
 	ui.showModal(_('Details'), [details], 'cbi-modal');

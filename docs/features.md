@@ -44,10 +44,10 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | Channel, country and per-radio client limit | Encoded | Modern only. Shared radio settings allow per-AP overrides. Country changes can include template radio parameters. |
 | Beacon interval, DTIM, airtime fairness and radio isolation | Encoded | Modern radio overrides. |
 | OFDMA, target wake time and MU beamforming | Encoded | Modern radio overrides. Support varies by AP. |
-| Wi-Fi 7 and MLO | Partial | Read 802.11be capabilities and warn in Modern preview. No MLO provisioning or multi-link tracking. |
+| Wi-Fi 7 and MLO | Partial | Read 802.11be capabilities and warn in Modern preview. Track recent MLD requests and per-link RSSI in AP Details. MLO provisioning and admission remain unverified. |
 | TX power, channel width, protocol mode and radio on/off | Missing | Reported power limits are read-only. |
 | WLAN schedules, bandwidth limits and MAC filters | Missing | No per-WLAN enforcement. |
-| 6 GHz and multi-link operation | Missing | Extended association handling covers single-link requests only. |
+| 6 GHz | Missing | No verified radio or slot mapping. |
 
 See [controller specifications](specifications.md) for driver limits and [firmware specifications](compatibility.md#ap-specifications-from-firmware) for the limits declared by individual APs.
 

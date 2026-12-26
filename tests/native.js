@@ -367,6 +367,19 @@ async function exercise(){
    assert.equal(measured.statistics.radios[0].channel,6);
    assert.equal(measured.apply_status,'observing');
    assert.equal(measured.stations.length,0);
+   const attempt=eventFrame(138,'0101020000000011ffffffcb000000001700010013'+
+     '02000000001001'+'0101020000000011ffffffcb',8);
+   tls.stdin.write(attempt);
+   const generic=await take();
+   assert.equal(generic.length,24);
+   tls.stdin.write(attempt);
+   assert.deepEqual(await take(),generic);
+   const observed=await device();
+   assert.equal(observed.multi_link_requests.length,1);
+   assert.equal(observed.multi_link_requests[0].links[0].rssi,-53);
+   assert.equal(observed.stations.length,0);
+   assert.equal(observed.apply_status,'observing');
+   assert.equal((await call('associations')).associations.length,0);
    for(const op of ['reapply','led','reboot','factory_reset','country','assign'])
      assert((await call(op,id)).error);
    await delay(250);assert.equal(pos,received.length);
@@ -507,6 +520,9 @@ async function exercise(){
  assert.equal(auth.subarray(38).toString('hex'),'01010200000000050000000000000002abcd');
  assert.equal((await call('associations')).associations.length,1);
  // Backfill type 0 becomes result type 1 in a single-link 138/139 exchange.
+ // Type 138/1 is an MLD request, never single-link backfill.
+ const peerA='0102020000000011ffffffcc',peerB='0203020000000012ffffffc1';
+ const mldFrame=guest+'ffffffcc01000000230001001f02000000001002'+peerA+peerB;
  const ext=guest+'ffffffcc0100000006000000022000';
  const extended=await stationEvent(138,ext);
  assert.equal(extended.readUInt16BE(34),139);
@@ -519,6 +535,28 @@ async function exercise(){
  assert.equal((await call('status')).devices[0].stations[0].rssi,-52);
  assert.equal((await stationEvent(138,guest+'ffffffcc0100000006000100022000')).length,24);
  assert.equal((await stationEvent(138,ext+'00')).length,24);
+ const priorRejected=(await device()).rejected;
+ assert.equal((await stationEvent(138,mldFrame)).length,24);
+ const requests=(await device()).multi_link_requests;
+ assert.equal(requests.length,1);
+ assert.equal(requests[0].mld,'02:00:00:00:00:10');
+ assert.equal(requests[0].reassociated,true);
+ assert.deepEqual(requests[0].links,[
+  {radio:1,wlan:2,peer:'02:00:00:00:00:11',rssi:-52},
+  {radio:2,wlan:3,peer:'02:00:00:00:00:12',rssi:-63}
+ ]);
+ for(const bad of [mldFrame.slice(0,-2),mldFrame.replace('001002'+peerA,'001003'+peerA),
+     mldFrame.replace(peerB,'01'+peerB.slice(2)),mldFrame.replace('0012ffffff','0011ffffff'),
+     mldFrame.replace('001f02','001f03')])
+  assert.equal((await stationEvent(138,bad)).length,24);
+ assert.equal((await device()).rejected,priorRejected+5);
+ assert.deepEqual((await device()).multi_link_requests[0].links,requests[0].links);
+ await stationEvent(138,mldFrame.slice(0,-2)+'c0');
+ const updated=await device();
+ assert.equal(updated.multi_link_requests.length,1);
+ assert.equal(updated.multi_link_requests[0].links[1].rssi,-64);
+ assert.equal((await call('associations')).associations[0].generation,binding.generation);
+ assert.equal(updated.stations.length,1);
  // Legacy sample 31 and IPv4/IPv6 records, followed by a truncated list.
  await stationEvent(31,'010200000002020000000003020000000004');
  const ipList='0000000302000000000301c000020102000000000401c00002020200000000030220010db8000000000000000000000001';
@@ -677,6 +715,7 @@ async function exercise(){
  config(rows.filter(row=>row.profile!=='guest'));
  await start();
  assert.equal((await device()).statistics,undefined);
+ assert.equal((await device()).multi_link_requests,undefined);
  const cleanup=await call('preview',driver);
  assert(cleanup.commands.some(c=>c.command==='delete_wlan' && c.slot==='radio1_wlan2'));
  // After all networks and overrides are gone, a managed Modern AP still
