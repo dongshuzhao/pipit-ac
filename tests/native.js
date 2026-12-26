@@ -98,7 +98,12 @@ async function exercise(){
   assert(info.cipher && info.elapsed_ms>=0);
  }
  config([...rows,wlan]);assert.equal(run('--config',file,'--check').status,1);
- for(const bad of [[{...main,reboot:1,reboot_time:'24:00:00',day:1}],[main,{...wlan,rekey:29}], [main,{...wlan,max_sta:129}], [main,{...wlan,auth:'sae-mixed',cipher:'tkip'}],
+ const paired={...rows[1],slot_5g:'radio2_wlan3'};
+ config([main,paired]);assert.equal(run('--config',file,'--check').status,0);
+ for(const bad of [[main,{...paired,slot_5g:'radio1_wlan3'}],
+  [main,{...paired,slot:'radio2_wlan1'}],[main,{...paired,slot_5g:'radio2_wlan8'}],
+  [main,paired,{...wlan,slot:paired.slot_5g}],
+  [main,{...wlan,slot:paired.slot_5g},paired],[{...main,reboot:1,reboot_time:'24:00:00',day:1}],[main,{...wlan,rekey:29}], [main,{...wlan,max_sta:129}], [main,{...wlan,auth:'sae-mixed',cipher:'tkip'}],
   [main,{...wlan,aps:['invalid']}],[main,{type:'radio',radio:1,channel:149}]]){
   config(bad);assert.equal(run('--config',file,'--check').status,1);
  }
@@ -454,6 +459,38 @@ async function exercise(){
  assert.equal(summary.devices[0].phase,'run');
  assert(!JSON.stringify(summary).includes(id));
  assert.equal(applied.apply_slots.radio1_wlan2.ssid,'Guest');
+ // Upgrade an existing 2.4 GHz definition and then narrow it again.
+ // The unchanged slot must never receive a delete or rekey.
+ const dualRows=rows.map(row=>row===rows[1]?paired:row);
+ if(driver==='modern'){
+  for(const adding of [true,false]){
+   config(adding?dualRows:rows);server.kill('SIGHUP');
+   const change=await take();
+   assert.equal(change.readUInt16BE(16),adding?1024:1027);
+   assert.equal(change[20],2);assert.equal(change[21],3);
+   if(adding){
+    const offset=24+change.readUInt16BE(18);
+    assert.equal(change.readUInt16BE(offset+12),19);
+    assert.equal(change[offset+17],1);
+    assert(change.includes(Buffer.from(wlan.key)));
+   }
+   const ok=Buffer.from('00104300000000000033dd0200000b000021000400000000','hex');
+   ok[12]=change[12];tls.stdin.write(ok);
+   const wireless=await take();assert.equal(wireless.readUInt16BE(26),118);
+   const done=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
+   done[12]=wireless[12];tls.stdin.write(done);await delay(150);
+   const view=await device();
+   assert.equal(view.provision_status,'confirmed');
+   assert.deepEqual(view.networks.filter(n=>n.ssid==='Lab').map(n=>n.slot),
+    adding?['radio1_wlan1','radio2_wlan3']:['radio1_wlan1']);
+   assert(!JSON.stringify(view).includes(wlan.key));
+  }
+ } else {
+  config(dualRows);server.kill('SIGHUP');await delay(450);
+  assert.equal((await call('status')).config_reload.result,'failed');
+  assert.equal((await device()).networks.length,2);
+  config(rows);
+ }
  tls.stdin.write(Buffer.from('001043000000000000000009070021000025001a123456780002000200100101020000000003ffffffb000000000','hex'));
  const firstJoin=await take();
  assert.equal(firstJoin.toString('hex'),'00104300000000000000000a0700290000210004000000000025001a1234567800040004001001010200000000030000000000000000');
@@ -612,6 +649,7 @@ async function exercise(){
  // A rejected update must stop the queue and revoke eligibility.
  assert((await call('reapply')).ok);
  const update=await take();
+ assert.equal((await device()).statistics,undefined);
  const reject=Buffer.from(update[11]===1?'00104300000000000033dd0200000b000021000400000003':'00104300000000000000000800000b000021000400000003','hex');
  reject[12]=(update[12]+1)%256;
  tls.stdin.write(reject);await delay(100);

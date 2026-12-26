@@ -221,10 +221,16 @@ struct Config {
                                            "JKLMNOPQRSTUVWXYZ0123456789_-") ==
                         string::npos,
                 "Invalid profile");
-        require(s.size() == 12 && s == slot(s[5] - 48, s[11] - 48) &&
-                    s[5] >= '1' && s[5] <= '2' && s[11] >= '1' &&
-                    s[11] <= '7' && !groups[name].count(s),
-                "Invalid or repeated slot");
+        auto available = [&](const string &k) {
+          return k.size() == 12 && k[5] >= '1' && k[5] <= '2' &&
+                 k[11] >= '1' && k[11] <= '7' &&
+                 k == slot(k[5] - '0', k[11] - '0') && !groups[name].count(k);
+        };
+        require(available(s), "Invalid or repeated slot");
+        const string second = val(r, "slot_5g");
+        if (!second.empty())
+          require(s[5] == '1' && available(second) && second[5] == '2',
+                  "Dual-band WLAN requires a free slot on each band");
         bool enabled = number(val(r, "enabled", "1"), 0, 1);
         require(!ssid.empty() && ssid.size() <= 32 &&
                     ((!enabled && key.empty()) ||
@@ -261,6 +267,10 @@ struct Config {
             {"security", mixed ? 4 : 1},
             {"auth", auth.at(val(r, "auth", "wpa2"))},
             {"cipher", cipher.at(val(r, "cipher", "aes"))}};
+        // Expand before profile merging so targeting, disabled reservations,
+        // reload comparisons and recovery work exactly as for individual WLANs.
+        if (!second.empty())
+          groups[name].emplace(second, groups[name].at(s));
       } else if (type == "radio") {
         int id = number(val(r, "radio"), 1, 2);
         string ap = val(r, "ap");

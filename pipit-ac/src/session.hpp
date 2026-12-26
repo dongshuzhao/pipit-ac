@@ -292,6 +292,8 @@ struct Session {
     require(q.empty(), "AP busy");
     operation = action;
     if (action == "provision") {
+      // A report from the previous configuration cannot verify this one.
+      statistics = nullptr;
       multiLinkRequests.clear();
       slots = J::object();
       configured = false;

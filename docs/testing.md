@@ -149,6 +149,8 @@ For E11 inspect AP Details for an optional statistics sample. The sanitized obse
 
 For E12 use a Wi-Fi 7 AP and a client already authorized for an isolated lab. Leave MLO settings unchanged. In **Access points → Details → Multi-link requests** compare the latest reported links per device with the client locally. The lab observer exports only request and link counts. Keep addresses private. Reopen the dialog after a reporting gap. The entry should disappear after 120 seconds. Probe does not approve the request.
 
+For E13 use a spare dual-band Modern AP after single-band provisioning passes. Select **Both bands** with WPA2-PSK and AES, no VLAN, and target only that AP. Check both slot results in the sanitized snapshot. Use a band-selectable client to verify each association and local traffic independently. Switch to one band and repeat, checking that only the removed band stops advertising the test SSID. Restore the baseline. This case does not test steering or MLO.
+
 After the baseline, test secondary WLAN removal and reapply, controlled reload, LuCI persistence and a 30-minute idle run. Change one thing per trial. Reserve Modern, dual-band and multi-AP cases for compatible spare hardware. Keep optional VLAN 100 routing, same-AP forwarding and SSID-aware DHCP outside baseline results.
 
 ## Stop and report

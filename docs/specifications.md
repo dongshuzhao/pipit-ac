@@ -29,6 +29,8 @@ The packaged service defaults to disabled with passive discovery selected. In st
 
 Both drivers accept SSIDs of 1–32 bytes and enabled network passphrases of 8–63 bytes. VLAN 0 means untagged. Tagged IDs range from 1 to 4094. A client limit of 0 selects the driver default. Per-SSID values do not increase the AP's aggregate capacity. Probe sends no WLAN provisioning commands.
 
+A Modern WLAN can pair a 2.4 GHz `slot` with an optional `slot_5g`. The controller expands the definition before merging profiles. Each band uses one slot and receives its own provisioning result. A failure on one band can leave the other active.
+
 ## State and timing limits
 
 | Resource | Limit or default |

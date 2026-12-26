@@ -25,7 +25,8 @@ function allocation(rows, w, radio, devices) {
 	for (const other of peers) {
 		const shared = matched.find(a => applies(other,a));
 		if (other.profile === w.profile || shared)
-			used.set(other.slot, shared ? name(shared) : w.profile);
+			for (const slot of [other.slot,other.slot_5g])
+				if (slot) used.set(slot, shared ? name(shared) : w.profile);
 	}
 	let limit = 7, limiting = w.profile;
 	let uncertain = !matched.length || ids.some(id => !matched.some(a => a.identity.toLowerCase() === id));
@@ -38,15 +39,36 @@ function allocation(rows, w, radio, devices) {
 		if (max < limit) { limit = max; limiting = name(a); }
 	}
 	const label = bands[Number(radio)-1];
-	const fixed = slotBand(w.slot) === radio;
+	const fixed = [w.slot,w.slot_5g].find(slot=>slotBand(slot)===radio);
 	const choices = Array.from({length:limit}, (_,i) => 'radio'+radio+'_wlan'+(i+1));
-	const slot = fixed ? w.slot : choices.find(k => !used.has(k));
+	const slot = fixed || choices.find(k => !used.has(k));
 	let error;
 	if (!limit) error = label + ' · ' + _('Unavailable on') + ' ' + limiting;
 	else if (!slot) error = label + ' · ' + _('No common free slot') + ' · ' + limiting + ' (' + limit + '/' + limit + ')';
 	else if (!choices.includes(slot)) error = slot + ' · ' + _('Unavailable on') + ' ' + limiting;
 	else if (used.has(slot)) error = slot + ' · ' + _('Already assigned') + ' · ' + used.get(slot);
 	return {slot, error, uncertain, matched};
+}
+
+// Keep one editable definition. Resolve both slots against the same snapshot.
+function networkSlots(rows, w, radio, devices) {
+	if (radio !== 'both')
+		return {...allocation(rows,w,radio,devices),slot_5g:''};
+	const low = allocation(rows,w,'1',devices), high = allocation(rows,w,'2',devices);
+	return {...low, slot_5g:high.slot, error:low.error || high.error,
+		uncertain:low.uncertain || high.uncertain};
+}
+
+// Use a measured channel only when the join, band and raw ID agree.
+// Never infer a band from an ambiguous or incomplete radio report.
+function observation(ap, radio) {
+	const sample = ap.statistics, caps = ap.capabilities;
+	if (!ap.connected || !ap.configured || caps?.source!=='join' ||
+	    !Number.isFinite(sample?.age) || sample.age<0 || sample.age>=120) return null;
+	const band = radio===1 ? '2.4' : '5';
+	if (caps.radios.filter(r=>r.band_ghz===band).length!==1) return null;
+	const matching = sample.radios.filter(r=>channels[radio-1].includes(r.channel));
+	return matching.length===1 && matching[0].radio===radio ? matching[0] : null;
 }
 
 function planRows(devices) {
@@ -60,8 +82,10 @@ function planRows(devices) {
 		if (reason) { excluded.push(name(a)+' · '+reason); continue; }
 		for (const r of a.radios) {
 			if (![1,2].includes(r.radio)) continue;
-			const clients = a.stations.filter(s => s.slot?.startsWith('radio'+r.radio+'_')).length;
-			radios.push({id:a.identity, name:name(a), index:r.radio-1, clients, channel:r.channel});
+			const clients = a.stations.filter(s => s.evidence !== 'left' && s.slot?.startsWith('radio'+r.radio+'_')).length;
+			const observed = observation(a,r.radio);
+			radios.push({id:a.identity, name:name(a), index:r.radio-1, clients, channel:r.channel,
+				measured:observed?.channel ?? null, load:observed?.load_pct ?? null});
 		}
 	}
 	return {radios, excluded};
@@ -77,4 +101,4 @@ function suggest(radios, pools) {
 	});
 }
 
-return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, planRows, suggest});
+return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, networkSlots, planRows, suggest});

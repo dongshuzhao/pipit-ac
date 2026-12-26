@@ -1169,3 +1169,18 @@ msgstr "連結位址"
 
 msgid "Age (s)"
 msgstr "距今（秒）"
+
+msgid "Both bands"
+msgstr "雙頻合一"
+
+msgid "One SSID and passphrase for both bands. Changes apply to both."
+msgstr "兩個頻段共用網路名稱和密碼，變更將同時套用至兩個頻段。"
+
+msgid "Saving removes this network from the other band."
+msgstr "儲存後將從另一個頻段移除此網路。"
+
+msgid "Reported channel"
+msgstr "回報頻道"
+
+msgid "Different"
+msgstr "與設定不同"

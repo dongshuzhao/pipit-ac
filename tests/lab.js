@@ -12,7 +12,8 @@ const state = {
   instance: secret, discovery_only: false, counters: { discovery_requests: 3, discovery_responses: 1 },
   devices: [{ identity: secret, driver: 'legacy', phase: 'run', connected: true,
     transport: { version: 'DTLSv1.2' }, status: 'adopted', provision_status: 'confirmed',
-    apply_slots: { radio1_wlan1: { ssid: secret, op: 'set', code: 0, state: 'confirmed' } },
+    apply_slots: { radio1_wlan1: { ssid: secret, op: 'set', code: 0, state: 'confirmed' },
+      radio2_wlan3: { ssid: secret, op: 'set', code: 0, state: 'confirmed' } },
     multi_link_requests: [{ mld: secret, station: secret, links: [{peer:secret},{peer:secret}] }],
     statistics: { age: 3, radios: [{ channel: secret }], wlans: [{ name: secret }] },
     stations: [{ mac: secret, name: secret, slot: 'radio1_wlan1', mapped: true, evidence: 'join' }] }]
@@ -69,6 +70,7 @@ try {
   assert.equal(diag.current.elapsed_ms,30);
   assert.equal(diag.timeouts,0);
   assert.equal(snapshotDevice.slots[0].code, 0);
+  assert.deepEqual(snapshotDevice.slots.map(s=>s.slot), ['radio1_wlan1','radio2_wlan3']);
   assert.deepEqual(snapshotDevice.multi_link, { requests: 1, links: 2 });
   assert.deepEqual(snapshotDevice.statistics,
     { age: 3, radios: 1, wlans: 1 });

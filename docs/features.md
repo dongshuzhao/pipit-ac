@@ -40,7 +40,7 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | SSID, broadcast visibility, client limit, isolation and VLAN | Encoded | VLAN 0 selects untagged traffic. Test client connectivity and isolation separately. |
 | Personal security | Encoded | WPA/WPA2 PSK, AES, TKIP, automatic selection and group key interval. Modern adds experimental WPA2/WPA3 mixed mode with AES. |
 | Open WLAN, SAE-only, OWE, explicit PMF and per-client PSKs | Missing | A reported WPA3 capability does not establish SAE negotiation. |
-| Unified SSID across bands | Partial | Configure matching definitions separately. No automatic band steering. |
+| Unified SSID across bands | Encoded | One Modern definition reserves a slot on each band. Simulations cover edits and removal of one band. Band steering and multi-link provisioning remain unsupported. |
 | Channel, country and per-radio client limit | Encoded | Modern only. Shared radio settings allow per-AP overrides. Country changes can include template radio parameters. |
 | Beacon interval, DTIM, airtime fairness and radio isolation | Encoded | Modern radio overrides. |
 | OFDMA, target wake time and MU beamforming | Encoded | Modern radio overrides. Support varies by AP. |
@@ -64,7 +64,7 @@ See [controller specifications](specifications.md) for driver limits and [firmwa
 | Weak signal monitoring | Implemented | Separate warning thresholds per band and recent events. |
 | Weak-client admission and removal thresholds | Encoded | Modern AP settings. No coordinated steering. |
 | 802.11k/v/r, roaming candidates and load balancing | Missing | Pipit can observe movement between APs. |
-| Channel planning | Partial | Local suggestions use client counts and channel pools. No spectrum scan, automatic application, power optimization or schedule. |
+| Channel planning | Partial | Local suggestions use connected client counts and channel pools. LuCI shows recent measured channel and load alongside the plan where the radio mapping is clear. No spectrum scan, automatic application, power optimization or schedule. |
 | Mesh pairing, backhaul and physical topology | Missing | A mesh flag can appear in capability reports. |
 | AP Ethernet ports, trunk configuration, PoE and IPTV bridging | Missing | A trunk flag can appear in capability reports. |
 | Enterprise WLANs, 802.1X, RADIUS and captive portal | Missing | No authentication server, accounting or portal policy. |

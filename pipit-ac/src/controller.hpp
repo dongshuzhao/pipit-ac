@@ -726,6 +726,7 @@ struct Controller {
     }
     if (t == 3 || t == 5 || t == 11) {
       if (t == 3) {
+        s.statistics = nullptr;
         s.multiLinkRequests.clear();
         s.joinReport = readCapabilities(m, 16, a.invalidReports);
       }
@@ -749,7 +750,8 @@ struct Controller {
       return;
     EventBatch batch(m);
     s.rejected += batch.rejected;
-    if (!batch.statistics.is_null()) {
+    if (!batch.statistics.is_null() &&
+        !(s.operation == "provision" && s.result == "pending")) {
       s.statistics = move(batch.statistics);
       s.statisticsAt = nowSec();
     }

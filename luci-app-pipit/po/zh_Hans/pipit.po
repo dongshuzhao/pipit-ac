@@ -1169,3 +1169,18 @@ msgstr "链路地址"
 
 msgid "Age (s)"
 msgstr "距今（秒）"
+
+msgid "Both bands"
+msgstr "双频合一"
+
+msgid "One SSID and passphrase for both bands. Changes apply to both."
+msgstr "两个频段共用网络名称和密码，修改将同时应用于两个频段。"
+
+msgid "Saving removes this network from the other band."
+msgstr "保存后将从另一个频段移除此网络。"
+
+msgid "Reported channel"
+msgstr "上报信道"
+
+msgid "Different"
+msgstr "与配置不同"

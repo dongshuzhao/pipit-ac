@@ -16,6 +16,12 @@ function actionFailure(error) {
 	ui.addNotification(null,E('p',{},[text(message)]));
 }
 
+const freshMetrics = (ap,s)=>ap.connected && s.evidence!=='left' && Number.isFinite(s.metrics_age) &&
+	s.metrics_age>=0 && s.metrics_age<120 ? s.metrics : null;
+function metricCells(m) {
+	const pair = (a,b)=>Number.isFinite(a) && Number.isFinite(b) ? a+' / '+b : null;
+	return [m?.rate_mbps,pair(m?.up_kbps,m?.down_kbps),pair(m?.retry_pct,m?.loss_pct)];
+}
 const connectedClients = ap=>ap.connected ? ap.stations.filter(s=>s.evidence!=='left') : [];
 // Only the AP's effective slots are public. Keep the map and the matrix
 // independent of the administrator's UCI draft and its credentials.
@@ -183,7 +189,7 @@ function overview(notice, details) {
 			const total = key=>radios.reduce((n,r)=>n+r[key],0);
 			return [ap.displayName,state(ap),ap.stations.length,_('All radios'),total('up_kbps'),total('down_kbps')];
 		}
-		const reports = ap.stations.filter(s=>Number.isFinite(s.metrics_age) && s.metrics_age>=0 && s.metrics_age<120 &&
+		const reports = ap.stations.filter(s=>freshMetrics(ap,s) &&
 			Number.isFinite(s.metrics?.up_kbps) && Number.isFinite(s.metrics?.down_kbps));
 		const sum = key=>reports.length ? reports.reduce((n,s)=>n+s.metrics[key],0) : null;
 		return [ap.displayName,state(ap),ap.connected ? ap.stations.length : null,
@@ -643,12 +649,15 @@ function manage(ap, data, refresh, openRadio) {
 	if (ap.vendor_elements)
 		diagnostics.append(E('p', {}, [text(_('Received vendor elements (ID × count)') + ' · ' +
 			Object.entries(ap.vendor_elements).map(([k,v])=>k + ' × ' + v).join(', '))]));
-	const managed = !pending && !data.discovery_only && ap.driver!=='probe';
-	if (managed) {
+	const adopted = !pending && !data.discovery_only;
+	const managed = adopted && ap.driver!=='probe';
+	if (adopted) {
 		const alias = textInput(ap.name || '',{maxlength:50});
-		const led = select([['',_('Keep device setting')],['on',_('On')],['off',_('Off')]],ap.default_led);
 		controls.append(formRow('alias',_('Local name'),alias,null,[
 			actionButton(_('Rename'),()=>send('rename',alias.value.trim()))]));
+	}
+	if (managed) {
+		const led = select([['',_('Keep device setting')],['on',_('On')],['off',_('Off')]],ap.default_led);
 		const networks = section(_('Assigned wireless networks')+' ('+(ap.networks || []).length+')');
 		networks.append(
 			table([_('Band'),'SSID','VLAN',_('Isolation requested')],(ap.networks || []).map(n=>
@@ -859,7 +868,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 		[['online', _('Online')], ['offline', _('Offline')], ['pending', _('Pending')]],
 		_('Name, MAC, IP or model'), _('No access points discovered yet'), data => data.devices.map(a => {
 			const radios = (a.radios || []).map(r => {
-				const count = a.stations.filter(s => s.slot?.startsWith('radio' + r.radio + '_')).length;
+				const count = a.connected ? connectedClients(a).filter(s => s.slot?.startsWith('radio' + r.radio + '_')).length : '–';
 				return E('div', {}, [text((r.radio === 1 ? '2.4' : '5') + ' GHz · ' + r.channel + ' · ' + count + ' / ' + r.limit)]);
 			});
 			const actions = [button(_('Details'), () => showDetails(a))];
@@ -887,8 +896,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 				openNetwork && s.ssid ? button(s.ssid,()=>openNetwork(s.ssid)) : s.ssid,s.vlan,
 				[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(' · '),
 				s.rssi == null ? null : s.rssi + ' dBm' + (s.weak ? ' · ' + _('Weak') : ''),
-				s.metrics?.rate_mbps, s.metrics ? s.metrics.up_kbps + ' / ' + s.metrics.down_kbps : null,
-				s.metrics ? s.metrics.retry_pct + ' / ' + s.metrics.loss_pct : null,
+				...metricCells(freshMetrics(a,s)),
 				s.since ? new Date(1000*s.since).toLocaleString() : null, admin ? stationName(s,refresh) : null]
 		}))));
 	let events = [];
@@ -966,11 +974,13 @@ function planner(openRadio) {
 		if (calculate.disabled) return;
 		const suggestions = policy.suggest(radios, groups.map(selected));
 		const rows = radios.map((r,i) => [r.name, policy.bands[r.index], r.clients, r.channel,
+			r.measured && r.measured!==Number(r.channel) ? E('strong',{},[text(r.measured+' · '+_('Different'))]) : r.measured,
+			r.load,
 			Number(r.channel) === suggestions[i] ? suggestions[i] :
 				E('strong',{},[text(suggestions[i]+' · '+_('Changed'))]),
 			openRadio ? button(_('Radio overrides'),()=>openRadio(r.id)) : null]);
 		dom.content(result, [E('p', {}, [text(_('Preview only. No settings have changed.'))]),
-			table([_('Access point'),_('Band'),_('Clients'),_('Configured'),_('Suggested'),''],rows,_('Suggested channels'))]);
+			table([_('Access point'),_('Band'),_('Clients'),_('Configured'),_('Reported channel'),_('Load (%)'),_('Suggested'),''],rows,_('Suggested channels'))]);
 	}
 	const controls = E('div',{},[
 		E('p',{},[text(_('Load estimate only. No RF scan. Verify device support and local channel rules.'))]),
@@ -1157,9 +1167,13 @@ function editors(getStatus) {
 		},'cbi-button-remove')];
 	}
 	function allocation(w,radio) {
-		return policy.allocation(networks,w,radio,known);
+		return policy.networkSlots(networks,w,radio,known);
 	}
-	function networkProblem(w) { return networkError(w,allocation(w,policy.slotBand(w.slot)||'1')); }
+	function networkProblem(w) {
+		if (w.slot_5g && (policy.slotBand(w.slot)!=='1' || policy.slotBand(w.slot_5g)!=='2'))
+			return ['slot',_('Choose a band to repair this assignment.')];
+		return networkError(w,allocation(w,w.slot_5g?'both':policy.slotBand(w.slot)||'1'));
+	}
 	function drawNetworks() {
 		search.hidden = !networks.length;
 		if (search.hidden) search.value='';
@@ -1170,7 +1184,7 @@ function editors(getStatus) {
 			const short = first?.name && known.filter(a=>a.name===first.name).length===1 ? first.name : ids.length ? label(ids[0]) : '';
 			const scope = ids.length ? short+(ids.length>1?' + '+(ids.length-1)+' '+_('more'):'') : _('All APs in this profile');
 			return [E('div',{},[text(w.ssid),...(problem?[E('p',{class:'alert-message warning'},[text(problem[1])])]:[])]),
-				band(w.slot)==='–'?w.slot:band(w.slot),w.profile==='default' ? (ids.length?scope:_('All APs')) : scope+' · '+w.profile,
+				w.slot_5g ? policy.bands.join(' / ') : band(w.slot)==='–'?w.slot:band(w.slot),w.profile==='default' ? (ids.length?scope:_('All APs')) : scope+' · '+w.profile,
 				authModes.find(([key])=>key===(w.auth||'wpa2'))?.[1] || w.auth,
 				w.enabled==='0'?_('No'):_('Yes'), actions(networks,w,editNetwork)];
 		});
@@ -1205,6 +1219,7 @@ function editors(getStatus) {
 			const check = allocation(draft,radio);
 			if (check.error) return d.fail(['slot',check.error]);
 			draft.slot = check.slot;
+			draft.slot_5g = check.slot_5g;
 			const issue = networkError(draft,check);
 			if (issue) return d.fail(issue);
 			save(d.root,networks,original,draft);
@@ -1217,9 +1232,9 @@ function editors(getStatus) {
 		const secret = d.field('key',_('Passphrase'),textInput('',{password:true}),
 			w.key?_('Leave blank to keep the existing passphrase.'):_('Use 8–63 bytes.'));
 		secret.setAttribute('autocomplete','new-password');
-		let radio = original ? policy.slotBand(w.slot) : copy ? copy.radio : '1';
-		const choices = policy.bands.map((title,i)=>{
-			const el = E('input',{type:'radio',name:'pipit-band',value:String(i+1),change:()=>{ radio=el.value; refresh(); }});
+		let radio = original ? (w.slot_5g ? 'both' : policy.slotBand(w.slot)) : copy ? copy.radio : '1';
+		const choices = [...policy.bands,_('Both bands')].map((title,i)=>{
+			const el = E('input',{type:'radio',name:'pipit-band',value:i===2?'both':String(i+1),change:()=>{ radio=el.value; refresh(); }});
 			el.checked = el.value===radio;
 			const reason = E('small');
 			return {el,reason,node:E('label',{},[el,text(' '+title),reason])};
@@ -1257,16 +1272,22 @@ function editors(getStatus) {
 				dom.content(reason,text(check.error || (check.uncertain?_('Device limit unverified'):'')));
 			});
 			const outside = draft.aps.filter(id=>find(id) && !policy.applies(draft,find(id)));
-			summary.hidden = !outside.length;
-			dom.content(summary,outside.length ? text(_('Selected APs must also belong to this profile.')+' '+outside.map(label).join(', ')) : []);
+			const hints = [];
+			if (separate) separate.hidden = radio==='both';
+			if (radio==='both') hints.push(_('One SSID and passphrase for both bands. Changes apply to both.'));
+			else if (w.slot_5g) hints.push(_('Saving removes this network from the other band.'));
+			if (outside.length) hints.push(_('Selected APs must also belong to this profile.')+' '+outside.map(label).join(', '));
+			summary.hidden = !hints.length;
+			dom.content(summary,text(hints.join(' ')));
 		}
-		if (original && radio) bands.parentNode.append(button(_('Add on other band'),()=>{
+		const separate = original && radio && !w.slot_5g && button(_('Add on other band'),()=>{
 			confirmAction(_('Add on other band'),_('Start a separate network from the saved entry? Dialog edits will be discarded.'),()=>{
 				const {['.name']:id,slot,...other} = original;
 				closeDialog(d.root);
 				editNetwork(null,null,{value:other,radio:policy.slotBand(slot)==='1'?'2':'1'});
 			},()=>{ watch(d,pickerUI,refresh); d.resume(); });
-		}));
+		});
+		if (separate) bands.parentNode.append(separate);
 		watch(d,pickerUI,refresh);
 		d.show(summary,refresh,problem);
 	}
