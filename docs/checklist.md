@@ -110,6 +110,9 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E11 | With an authorized client, compare AP Details, Overview and local radio observations during traffic and idle time. | Record type 84 presence, age, radio and WLAN counts, measured channel agreement and rate source. Check expiry after a reporting gap and absence after disconnect. Mark missing samples unobserved. | |
 | E12 | In an isolated, already configured multi-link lab, observe a request in Probe. Compare AP Details with the test client. | Record device and link counts, repeated request replacement and 120-second expiry. Verify the request alone creates no association or WLAN write. Mark unavailable if no report arrives. | |
 | E13 | Apply a shared untagged SSID to one isolated Modern dual-band AP. Test each band separately, then retain one band. | Check both slot results, client association and traffic on each band, then verify removal and continued service on the retained band. | |
+| E14 | On a spare Modern AP, vary mode, width and power separately. | Compare preview, controller status and independent client observations. Restore each setting. | |
+| E15 | On an isolated managed AP, add a spare client to the deny list and test a new association, then remove the entry. | Record refusal count, actual join outcome, unaffected control client and recovery. | |
+| E16 | Inspect a naturally failed provisioning attempt or simulate a rejection after a successful slot operation. | Verify failed step, code, completed and skipped counts. Confirm a full retry clears the record. | |
 
 ### OpenWrt and LuCI
 

@@ -12,6 +12,8 @@ const state = {
   instance: secret, discovery_only: false, counters: { discovery_requests: 3, discovery_responses: 1 },
   devices: [{ identity: secret, driver: 'legacy', phase: 'run', connected: true,
     transport: { version: 'DTLSv1.2' }, status: 'adopted', provision_status: 'confirmed',
+    declined_requests: 2, provision_failure: {step:'wireless',slot:secret,completed:2,skipped:1,code:3},
+    radios:[{radio:1,channel_match:false,channel:secret},{radio:2,channel_match:secret}],
     apply_slots: { radio1_wlan1: { ssid: secret, op: 'set', code: 0, state: 'confirmed' },
       radio2_wlan3: { ssid: secret, op: 'set', code: 0, state: 'confirmed' } },
     multi_link_requests: [{ mld: secret, station: secret, links: [{peer:secret},{peer:secret}] }],
@@ -63,6 +65,9 @@ try {
       alert_from:'ap',alert:48,retransmits:2,debug:secret}};
   const input = JSON.stringify(state);
   const snapshotDevice = JSON.parse(run(["snapshot"], input).stdout).devices[0];
+  assert.deepEqual(snapshotDevice.channel_checks,[{radio:1,match:false}]);
+  assert.equal(snapshotDevice.declined_requests,2);
+  assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});
   const diag = snapshotDevice.dtls;
   assert.equal(diag.last_failure.reason,'certificate');
   assert.equal(diag.last_failure.alert,48);

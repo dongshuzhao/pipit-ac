@@ -1184,3 +1184,81 @@ msgstr "回報頻道"
 
 msgid "Different"
 msgstr "與設定不同"
+
+msgid "Association requests declined this session"
+msgstr "本次工作階段拒絕的關聯請求數"
+
+msgid "Automatic"
+msgstr "自動"
+
+msgid "Channel width"
+msgstr "頻道寬度"
+
+msgid "Check channel width, wireless mode and channel, including inherited values."
+msgstr "請檢查頻道寬度、無線模式和頻道是否相容，包括繼承的設定。"
+
+msgid "Check wireless mode and band."
+msgstr "請檢查無線模式和頻段是否相符。"
+
+msgid "Client admission"
+msgstr "用戶端存取控制"
+
+msgid "Comparison"
+msgstr "比對結果"
+
+msgid "Completed"
+msgstr "已完成"
+
+msgid "Configured channel"
+msgstr "設定的頻道"
+
+msgid "Decline new associations"
+msgstr "拒絕以下用戶端的新關聯請求"
+
+msgid "Earlier changes may remain active. Review the preview before reapplying the full configuration."
+msgstr "先前的變更可能仍然有效。重新套用完整設定前，請先查看預覽。"
+
+msgid "Enter up to 256 distinct unicast MAC addresses."
+msgstr "最多可輸入 256 個不重複的單播 MAC 位址。"
+
+msgid "Experimental. Applies to single-link requests on all managed APs. Existing clients stay connected. Probe and multi-link requests are excluded."
+msgstr "實驗功能。適用於所有受管存取點的單鏈路請求，不會中斷已連線的用戶端。不適用於探測模式或多鏈路請求。"
+
+msgid "Failed step"
+msgstr "失敗步驟"
+
+msgid "LED"
+msgstr "指示燈"
+
+msgid "Matches"
+msgstr "相符"
+
+msgid "Provisioning stopped"
+msgstr "設定套用已停止"
+
+msgid "Relative level from 1 to 10. The AP determines the actual power."
+msgstr "相對等級為 1 到 10，實際功率由存取點決定。"
+
+msgid "Remove wireless network"
+msgstr "移除無線網路"
+
+msgid "Set wireless network"
+msgstr "設定無線網路"
+
+msgid "Skipped"
+msgstr "已略過"
+
+msgid "TX power level"
+msgstr "發射功率等級"
+
+msgid "Wireless mode"
+msgstr "無線模式"
+
+msgid "Wireless settings"
+msgstr "無線設定"
+
+msgid "The AP reports no support for the selected wireless mode."
+msgstr "存取點回報不支援所選的無線模式。"
+
+msgid "160 MHz requires one AP with confirmed 5 GHz support and a channel from 36 to 64."
+msgstr "160 MHz 需選擇一個已確認支援此頻寬的 5 GHz 存取點，頻道為 36 至 64。"

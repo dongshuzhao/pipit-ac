@@ -63,6 +63,14 @@ function observer() {
         transport: version(d.transport?.version), cipher_id: number(d.transport?.cipher_id),
         dtls: diagnostics(d.dtls),
         apply: outcome(d.apply_status), provisioning: outcome(d.provision_status),
+        declined_requests: number(d.declined_requests),
+        provision_failure: d.provision_failure ? {
+          step: pick(d.provision_failure.step,['set','delete','country','wireless','led','width_unverified']),
+          slot: slot(d.provision_failure.slot), code: number(d.provision_failure.code),
+          completed: number(d.provision_failure.completed), skipped: number(d.provision_failure.skipped)
+        } : null,
+        channel_checks: Array.isArray(d.radios) ? d.radios.filter(r=>typeof r?.channel_match==='boolean')
+          .map(r=>({radio: number(r.radio), match: r.channel_match})) : [],
         multi_link: Array.isArray(d.multi_link_requests) ? {
           requests: d.multi_link_requests.length,
           links: d.multi_link_requests.reduce((n,r)=>n+(Array.isArray(r?.links) ? r.links.length : 0),0)

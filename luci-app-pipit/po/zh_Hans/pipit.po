@@ -1184,3 +1184,81 @@ msgstr "上报信道"
 
 msgid "Different"
 msgstr "与配置不同"
+
+msgid "Association requests declined this session"
+msgstr "本次会话拒绝的关联请求数"
+
+msgid "Automatic"
+msgstr "自动"
+
+msgid "Channel width"
+msgstr "信道宽度"
+
+msgid "Check channel width, wireless mode and channel, including inherited values."
+msgstr "请检查信道宽度、无线模式和信道是否兼容，包括继承的设置。"
+
+msgid "Check wireless mode and band."
+msgstr "请检查无线模式和频段是否匹配。"
+
+msgid "Client admission"
+msgstr "终端接入控制"
+
+msgid "Comparison"
+msgstr "对比结果"
+
+msgid "Completed"
+msgstr "已完成"
+
+msgid "Configured channel"
+msgstr "配置信道"
+
+msgid "Decline new associations"
+msgstr "拒绝以下终端的新关联请求"
+
+msgid "Earlier changes may remain active. Review the preview before reapplying the full configuration."
+msgstr "之前的更改可能仍然生效。重新下发完整配置前，请先查看预览。"
+
+msgid "Enter up to 256 distinct unicast MAC addresses."
+msgstr "最多可输入 256 个不重复的单播 MAC 地址。"
+
+msgid "Experimental. Applies to single-link requests on all managed APs. Existing clients stay connected. Probe and multi-link requests are excluded."
+msgstr "实验功能。适用于所有受管接入点的单链路请求，不会断开已连接的终端。不适用于探测模式或多链路请求。"
+
+msgid "Failed step"
+msgstr "失败步骤"
+
+msgid "LED"
+msgstr "指示灯"
+
+msgid "Matches"
+msgstr "一致"
+
+msgid "Provisioning stopped"
+msgstr "配置下发已停止"
+
+msgid "Relative level from 1 to 10. The AP determines the actual power."
+msgstr "相对等级为 1 到 10，实际功率由接入点决定。"
+
+msgid "Remove wireless network"
+msgstr "删除无线网络"
+
+msgid "Set wireless network"
+msgstr "配置无线网络"
+
+msgid "Skipped"
+msgstr "已跳过"
+
+msgid "TX power level"
+msgstr "发射功率等级"
+
+msgid "Wireless mode"
+msgstr "无线模式"
+
+msgid "Wireless settings"
+msgstr "无线设置"
+
+msgid "The AP reports no support for the selected wireless mode."
+msgstr "接入点上报不支持所选无线模式。"
+
+msgid "160 MHz requires one AP with confirmed 5 GHz support and a channel from 36 to 64."
+msgstr "160 MHz 需要选择一个已确认支持该带宽的 5 GHz 接入点，信道为 36 到 64。"

@@ -55,6 +55,24 @@ Legacy type 2 starts with radio and slot bytes followed by a six-byte MAC. The o
 
 Type 138 has a 17-byte prefix containing the same identity, a measurement, a reassociation flag and a nested data length. Request subelement 0 maps to result subelement 1. Malformed requests receive no station success element. The generic event acknowledgement can still be sent. Managed mode returns success for understood single-link station requests. This is not a full authorization policy.
 
+### Single-link admission
+
+The R5010 controller's station check returns a nonzero result on refusal. Both the regular and extended handlers put that result at offset 8 after the radio, slot and station address. Pipit uses the observed failure value 37 for a denied client, preserves the extended reassociation byte and sends an empty data field. No successful association is recorded for a refusal. An earlier binding stays until a real departure, movement or expiry. The AP's response to a refusal is unverified.
+
+This applies to vendor 2 → 4 and single-link 138 → 139 only. Type 1 authentication and multi-link observations are unchanged. A policy change invalidates cached event replies. The per-session counter measures distinct refusals outside the retransmission cache. The generic Delete Station descriptor alone does not establish how a managed AP would process a forced disconnect.
+
+### Modern radio fields
+
+The XAP3000GI V1 wireless editor and type 118 template agree on the AP document representation. The stock controller's radio database uses different numbers. Pipit accepts named configuration values and serializes decimal strings in each radio entry.
+
+| Field | 2.4 GHz | 5 GHz |
+| --- | --- | --- |
+| mode | b=0, g=1, bg=2, n=3, bgn=4, bgnax=9 | a=5, n=6, an=7, anac=8, anacax=10 |
+| bandwidth | auto=0, 20=1, 40=2 | auto=0, 20=1, 40=2, 80=3, 160=5 |
+| power | 1–10 | 1–10 |
+
+Power is a relative level. Element 81 power ranges are separate read-only values. The template retains its original defaults when an override is absent. These mappings are experimental across hardware revisions.
+
 ### Multi-link association requests
 
 In the 7AP5100HI V1 writer, local event 2 maps to vendor element 138. Nested type 1 carries a six-byte multi-link device (MLD) address, one byte of link count and 12 bytes per link. Each link contains the radio ID, WLAN ID, six-byte peer address and signed big-endian 32-bit RSSI. Keep the station address from the outer request separate from the MLD and peer addresses. Raw IDs do not establish band or SSID membership.

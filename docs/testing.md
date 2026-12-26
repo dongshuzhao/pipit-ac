@@ -153,6 +153,12 @@ For E13 use a spare dual-band Modern AP after single-band provisioning passes. S
 
 After the baseline, test secondary WLAN removal and reapply, controlled reload, LuCI persistence and a 30-minute idle run. Change one thing per trial. Reserve Modern, dual-band and multi-AP cases for compatible spare hardware. Keep optional VLAN 100 routing, same-AP forwarding and SSID-aware DHCP outside baseline results.
 
+For E14 use a wired management path. Begin with a fixed permitted channel and 20 MHz. Record the actual mode and width with an independent receiver. Check the channel comparison only after a fresh AP report. For a 160 MHz trial, verify the join report and all applicable channel restrictions first. Confirm that an AP without reported support cannot receive this configuration. A change in RSSI alone cannot establish output power.
+
+For E15 leave the management device and a control client off the list. Use the actual association MAC of a separate test client. Reconnect it manually after applying the rule. Compare the client result with the session counter and sanitized associations. Check recovery after removing the rule. Skip multi-link operation.
+
+For E16 the Modern simulation rejects type 118 after acknowledging a second-band slot. Use that simulation when physical failure evidence is absent. Avoid inducing a failure on a live AP. A reapply may interrupt service.
+
 ## Stop and report
 
 Disconnect AP power, stop Pipit, restore discovery_only to 1 and enabled to 0, commit pipit and disable any lab boot registration. Restore switch settings. Keep the lab disconnected until old adoptions and test credentials have been reviewed. Stopping or forgetting does not restore AP settings. Restore a private backup through supported procedures before reuse.

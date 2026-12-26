@@ -17,8 +17,9 @@ const id='02:00:00:00:00:01';
 const rows=[main,{...wlan,isolate:1,rekey:600,vlan:19,aps:[id]},
  {...wlan,slot:'radio2_wlan1',aps:['02:00:00:00:00:02']},
  {...wlan,profile:'guest',ssid:'Guest',auth:driver==='modern'?'sae-mixed':'wpa2'},
- {type:'radio',radio:1,ap:id,channel:11,radio_max_sta:16,rssi_weak_kick_val:0},
- {type:'radio',radio:1,twt:1,channel:6}];
+ {type:'radio',radio:1,ap:id,channel:11,power:6,width:20,radio_max_sta:16,rssi_weak_kick_val:0},
+ {type:'radio',radio:1,twt:1,channel:6,mode:'bgn',power:8},
+ {type:'radio',radio:2,mode:'anac',width:80,power:1}];
 let server,tls,peer;
 function config(data){fs.writeFileSync(file,JSON.stringify(data));}
 function run(...args){return cp.spawnSync(exe[0],[...exe.slice(1),...args],{encoding:'utf8'});}
@@ -100,7 +101,13 @@ async function exercise(){
  config([...rows,wlan]);assert.equal(run('--config',file,'--check').status,1);
  const paired={...rows[1],slot_5g:'radio2_wlan3'};
  config([main,paired]);assert.equal(run('--config',file,'--check').status,0);
- for(const bad of [[main,{...paired,slot_5g:'radio1_wlan3'}],
+ const rf={type:'radio',radio:2};
+ for(const bad of [[main,{...rf,mode:'bgn'}],[main,{...rf,power:11}],
+  [main,{...rf,power:0}],[main,{...rf,width:160}],[main,{...rf,ap:id,width:160,channel:149}],
+  [main,{...rf,mode:'a',width:'auto'}],[main,{...rf,width:40,channel:165}],
+  [main,{...rf,width:80,ap:id},{...rf,mode:'an'}],[main,{...rf,radio:1,width:80}],
+  [{...main,deny_mac:[id,id]}],[{...main,deny_mac:'01:02:03:04:05:06'}],
+  [main,{...paired,slot_5g:'radio1_wlan3'}],
   [main,{...paired,slot:'radio2_wlan1'}],[main,{...paired,slot_5g:'radio2_wlan8'}],
   [main,paired,{...wlan,slot:paired.slot_5g}],
   [main,{...wlan,slot:paired.slot_5g},paired],[{...main,reboot:1,reboot_time:'24:00:00',day:1}],[main,{...wlan,rekey:29}], [main,{...wlan,max_sta:129}], [main,{...wlan,auth:'sae-mixed',cipher:'tkip'}],
@@ -248,6 +255,7 @@ async function exercise(){
  assert.equal(preview.commands.filter(x=>x.command==='wlan').length,2);
  if(driver==='modern'){
   const effective=preview.commands.find(x=>x.element===118).radios;
+  assert.deepEqual(effective.map(r=>[r.mode,r.bandwidth,r.power]),[['4','1','6'],['8','3','1']]);
   assert.equal(effective[0].channel,'11');
   assert.equal(effective[0].radio_max_sta,'16');
   assert.equal(effective[1].radio_max_sta,'128');
@@ -442,6 +450,12 @@ async function exercise(){
     assert(raw.includes('"isolate":"1"'));
     assert(raw.includes('"channel":"11"'));
     assert(raw.includes('"twt":"on"'));
+    assert.equal(raw.readUInt32BE(114),raw.length-118);
+    const wire=JSON.parse(raw.subarray(118).toString());
+    assert.deepEqual(wire.radio_entry.map((r,i)=>{
+     const {mode,bandwidth,power}=r['radio_entry_'+(i+1)];
+     return [mode,bandwidth,power];
+    }),[['4','1','6'],['8','3','1']]);
     if(expectMixed)assert(raw.includes('"encryption":"4"'));
     assert(!raw.includes('firewall'));
    }
@@ -478,12 +492,41 @@ async function exercise(){
    ok[12]=change[12];tls.stdin.write(ok);
    const wireless=await take();assert.equal(wireless.readUInt16BE(26),118);
    const done=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
-   done[12]=wireless[12];tls.stdin.write(done);await delay(150);
+   done[12]=wireless[12];
+   if(adding)done[23]=3;
+   tls.stdin.write(done);await delay(150);
+   if(adding){
+    const partial=await device();
+    assert.deepEqual(partial.provision_failure,{step:'wireless',code:3,completed:1,skipped:0});
+    assert.equal(partial.configured,false);
+    assert.equal(partial.apply_slots.radio2_wlan3.state,'confirmed');
+    assert((await call('reapply')).ok);
+    await ackConfig();await delay(150);
+    assert.equal((await device()).provision_failure,undefined);
+   }
    const view=await device();
    assert.equal(view.provision_status,'confirmed');
    assert.deepEqual(view.networks.filter(n=>n.ssid==='Lab').map(n=>n.slot),
     adding?['radio1_wlan1','radio2_wlan3']:['radio1_wlan1']);
    assert(!JSON.stringify(view).includes(wlan.key));
+  }
+  // A discovery flag alone or a join without 160 MHz must never enable it.
+  const wideRows=[...rows,{...rf,ap:id,width:160}];
+  config(wideRows);server.kill('SIGHUP');await delay(400);
+  assert.equal((await call('status')).config_reload.result,'failed');
+  assert.equal((await device()).configured,true);
+  const joined=Buffer.concat([Buffer.from('00104300000000000000000308000300','hex'),report(2,0,false,true)]);
+  joined.writeUInt16BE(joined.length-13,13);tls.stdin.write(joined);
+  assert.equal((await take())[11],4);
+  for(const [data,width] of [[wideRows,'5'],[rows,'3']]){
+   config(data);server.kill('SIGHUP');
+   const change=await take();
+   assert.equal(change.readUInt16BE(26),118);
+   const raw=cp.execFileSync('xz',['--format=lzma','-dc'],{input:change.subarray(58)});
+   assert.equal(JSON.parse(raw.subarray(118)).radio_entry[1].radio_entry_2.bandwidth,width);
+   const ok=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
+   ok[12]=change[12];tls.stdin.write(ok);await delay(150);
+   assert.equal((await device()).provision_status,'confirmed');
   }
  } else {
   config(dualRows);server.kill('SIGHUP');await delay(450);
@@ -515,6 +558,25 @@ async function exercise(){
   return take();
  }
  const lab='0101020000000003', guest='0102020000000003';
+ // Refuse only new single-link associations. Reload invalidates cached replies.
+ const denied='01010200000000aa';
+ const deniedFrame=eventFrame(2,denied+'000000022000',sequence++);
+ config([{...main,deny_mac:['02:00:00:00:00:AA']},...rows.slice(1)]);
+ server.kill('SIGHUP');await delay(350);
+ tls.stdin.write(deniedFrame);
+ const refusal=await take();
+ assert.equal(refusal.subarray(38).toString('hex'),denied+'0000002500000000');
+ tls.stdin.write(deniedFrame);assert.deepEqual(await take(),refusal);
+ const refusedExt=await stationEvent(138,denied+'ffffffcc0100000006000000022000');
+ assert.equal(refusedExt.subarray(38).toString('hex'),denied+'000000250100000000');
+ assert.equal((await device()).declined_requests,2);
+ assert.equal((await device()).stations.length,1);
+ assert.equal((await call('associations')).associations.length,1);
+ config(rows);server.kill('SIGHUP');await delay(350);
+ tls.stdin.write(deniedFrame);
+ assert.equal((await take()).readUInt32BE(46),0);
+ await stationEvent(3,denied);
+ await delay(1200);
  // Vendor 84. The records have different strides, and WLAN data must
  // never create an association or disclose a BSSID.
  const sample=Buffer.alloc(42+2*32+28);
@@ -526,6 +588,13 @@ async function exercise(){
  const beforeStats=await device();
  await stationEvent(84,sample.toString('hex'));
  const statsAP=await device(), snap=statsAP.statistics;
+ if(driver==='modern'){
+  assert.deepEqual(statsAP.radios.map(r=>[r.reported_channel,r.channel_match]),[[11,true],[149,false]]);
+  const amb=Buffer.from(sample);amb[75]=6;
+  await stationEvent(84,amb.toString('hex'));
+  assert((await device()).radios.every(r=>r.channel_match===undefined));
+  await stationEvent(84,sample.toString('hex'));
+ } else assert(statsAP.radios.every(r=>r.channel_match===undefined));
  assert(snap.age>=0 && snap.age<120);
  assert.equal(snap.associated,13);assert.equal(snap.dhcp_failed,7);
  assert.deepEqual(snap.radios[0],{radio:1,channel:11,load_pct:45,retry_pct:3,loss_pct:1,up_kbps:12345,down_kbps:0});
@@ -660,6 +729,10 @@ async function exercise(){
  assert.equal(failed.result_code,3);
  assert.equal(failed.provision_status,'failed');
  assert.equal(failed.remaining,0);
+ assert.equal(failed.provision_failure.code,3);
+ assert.equal(failed.provision_failure.completed,0);
+ assert(failed.provision_failure.skipped>0);
+ assert.equal(failed.provision_failure.step,update[11]===1?'set':'country');
  assert.equal((await call('associations')).associations.length,0);
 
  // Reload the same desired configuration. The AP rejected the first write,
@@ -669,6 +742,7 @@ async function exercise(){
  assert.equal((await call('status')).config_reload.result,'accepted');
  assert.equal((await device()).configured,true);
  assert.equal((await device()).provision_status,'confirmed');
+ assert.equal((await device()).provision_failure,undefined);
  await stationEvent(2,lab+'000000020000');
  assert.equal((await call('status')).devices[0].stations[0].name,'Desk');
  assert.equal((await call('associations')).associations.length,1);
@@ -728,6 +802,8 @@ async function exercise(){
  removalAck[12]=removal[12];tls.stdin.write(removalAck);
  await delay(150);
  assert.equal((await device()).apply_status,'failed');
+ assert.equal((await device()).provision_failure.step,'delete');
+ assert.equal((await device()).provision_failure.slot,'radio1_wlan2');
  assert((await call('preview',driver)).commands.some(c=>c.command==='delete_wlan'));
  assert((await call('reapply')).ok);
  let retryRemoval=await take();

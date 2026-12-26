@@ -72,6 +72,8 @@ The examined 7AP uses an Airoha EN7563 target, 32-bit ARM, musl and a 5.4.55 ker
 | Legacy | TL-AP306I-PoE | Passed | Type 9 PSK settings, slot assignment, station events and failure recovery |
 | Modern | TL-XAP3000GI-PoE | Passed | Type 99 PSK and mixed-mode encoding, compressed wireless configuration, station events and failure recovery |
 
+The Modern simulation decodes mode, width and relative power from type 118 and exercises recovery after a partially acknowledged update. Both managed modes simulate declining single-link associations. These are protocol checks only.
+
 The managed tests include replayed and fragmented events, two WLANs on the same radio, delayed departures, IPv4/IPv6 reports, element 84 statistics, single-link 138/139 and read-only MLD requests. These results do not establish dual-band operation, SAE negotiation or which association format a particular AP sends. See [protocol notes](protocol.md) and [build and test instructions](build.md).
 
 ## Reference controllers

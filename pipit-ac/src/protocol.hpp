@@ -173,6 +173,23 @@ string deviceId(string id) {
   return id;
 }
 struct Config {
+  // AP wireless document codes differ from the controller database.
+  static bool channelInBand(int radio, int channel) {
+    static const set<int> five = {36, 40, 44, 48, 52, 56, 60,
+                                 64, 149, 153, 157, 161, 165};
+    return radio == 1 ? channel >= 1 && channel <= 13 : five.count(channel) > 0;
+  }
+  static void validateRadio(const J &d) {
+    int mode = stoi(val(d, "mode")), bw = stoi(val(d, "bandwidth"));
+    if (mode < 3 || mode == 5)
+      require(bw == 1, "Legacy wireless modes require fixed 20 MHz");
+    if (bw < 2)
+      return;
+    require(bw != 5 || stoi(val(d, "channel")) < 149, "Check 160 MHz channel");
+    require(bw < 3 || mode == 8 || mode == 10, "80/160 MHz require 5 GHz AC or AX");
+    require(val(d, "channel") != "165", "Channel 165 requires 20 MHz or auto");
+  }
+  set<string> deny;
   map<pair<string, int>, J> overrides;
   int rebootDay = -1, rebootSecond = 0;
   int warn[2] = {-65, -70};
@@ -198,6 +215,18 @@ struct Config {
                 "Invalid controller");
         device = val(r, "interface");
         discoveryOnly = number(val(r, "discovery_only", "0"), 0, 1);
+        if (r.contains("deny_mac")) {
+          auto ids = r.at("deny_mac");
+          if (ids.is_string())
+            ids = J::array({ids});
+          require(ids.is_array() && ids.size() <= 256, "Invalid admission list");
+          for (auto &entry : ids) {
+            require(entry.is_string(), "Invalid client MAC");
+            auto addr = deviceId(entry.get<string>());
+            require(addr != "00:00:00:00:00:00" && !(u(rawmac(addr), 0) & 1) &&
+                        deny.insert(addr).second, "Invalid or repeated client MAC");
+          }
+        }
         monitor = number(val(r, "monitor", "0"), 0, 1);
         for (int i = 0; i < 2; i++)
           warn[i] = number(
@@ -283,12 +312,27 @@ struct Config {
                 : overrides[{ap, id}];
         if (dst.is_null())
           dst = J::object();
+        auto mode = val(r, "mode"), width = val(r, "width"), power = val(r, "power");
+        if (!mode.empty()) {
+          static const map<string, int> low{{"b",0},{"g",1},{"bg",2},{"n",3},{"bgn",4},{"bgnax",9}};
+          static const map<string, int> high{{"a",5},{"n",6},{"an",7},{"anac",8},{"anacax",10}};
+          const auto &codes = id == 1 ? low : high;
+          require(codes.count(mode), "Check wireless mode and band");
+          dst["mode"] = to_string(codes.at(mode));
+        }
+        if (!width.empty()) {
+          static const map<string, string> widths{
+              {"auto","0"}, {"20","1"}, {"40","2"}, {"80","3"}, {"160","5"}};
+          require(width != "160" || !ap.empty(), "160 MHz requires an individual AP");
+          require(widths.count(width), "Invalid channel width");
+          dst["bandwidth"] = widths.at(width);
+        }
+        if (!power.empty())
+          dst["power"] = to_string(number(power, 1, 10));
         auto ch = val(r, "channel");
         if (!ch.empty()) {
           int c = number(ch, 1, 165);
-          const set<int> five = {36, 40,  44,  48,  52,  56, 60,
-                                 64, 149, 153, 157, 161, 165};
-          require(id == 1 ? c <= 13 : five.count(c) > 0,
+          require(channelInBand(id, c),
                   "Check channel and band");
           dst["channel"] = to_string(c);
         }
@@ -312,6 +356,11 @@ struct Config {
       } else
         throw runtime_error("Unknown section");
     }
+    // Validate merged settings independently of UCI section order.
+    for (int r : {1, 2})
+      validateRadio(settings("", r));
+    for (const auto &[key, opts] : overrides)
+      validateRadio(settings(key.first, key.second));
     require(!device.empty() && device.size() <= 15, "Check interface");
   }
   Nets merge(const vector<string> &names, const string &ap) const {

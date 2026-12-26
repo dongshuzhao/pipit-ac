@@ -18,9 +18,9 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | Adoption, driver selection and forgetting | Implemented | Manual adoption defaults to Probe. Forgetting removes local state without restoring AP settings. |
 | Join, configuration handshake and keepalive | Implemented | Probe, Legacy and Modern use DTLS over IPv4 UDP 5246. Probe joins without provisioning. Status and LuCI report the negotiated version and cipher, progress, retransmissions and the last failed handshake. [Diagnostic procedures](testing.md#diagnose-a-dtls-join) include an offline DTLS 1.2 self-test. |
 | Session and command handling | Implemented | Idle expiry, bounded fragment reassembly, duplicate event replies, retries and per-slot results. See [failure handling](protocol.md#failure-boundaries). |
-| Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. Reload retries a failed or timed-out apply in full. LuCI separates provisioning status from the last AP action. |
+| Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. Details identifies the failed step, result, acknowledged command count and skipped commands. A full retry clears the previous failure record. Reload retries a failed or timed-out apply in full. LuCI separates provisioning status from the last AP action. |
 | WLAN removal recovery | Implemented | Remembers slots from provisioning queues across restarts. A full apply retries remembered slots absent from the desired configuration. Modern APs with remembered private configuration receive inherited radio defaults after the last override is removed. Physical AP behavior remains unverified. |
-| Radio operational-state readback | Partial | Current DTLS session reports enabled or disabled radio state and cause when supplied. Type 84 supplies measured channels, load and WLAN statistics when available. SSID settings and applied configuration still require independent verification. |
+| Radio operational-state readback | Partial | Current DTLS session reports enabled or disabled radio state and cause when supplied. Type 84 supplies measured channels, load and WLAN statistics when available. Status and LuCI compare fresh Modern channel measurements with configuration when the join identifies the radio unambiguously. SSID settings and applied configuration still require independent verification. |
 | Configuration drift correction and rollback | Missing | Acknowledgements alone cannot establish the running configuration or undo a partial update. |
 | AP search, filters, aliases and profiles | Implemented | Names are local. The default profile always applies. |
 | Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Preview warns about SSID limits, client limits and explicitly unsupported WPA3. Driver choice and limits remain manual. |
@@ -45,8 +45,9 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | Beacon interval, DTIM, airtime fairness and radio isolation | Encoded | Modern radio overrides. |
 | OFDMA, target wake time and MU beamforming | Encoded | Modern radio overrides. Support varies by AP. |
 | Wi-Fi 7 and MLO | Partial | Read 802.11be capabilities and warn in Modern preview. Track recent MLD requests and per-link RSSI in AP Details. MLO provisioning and admission remain unverified. |
-| TX power, channel width, protocol mode and radio on/off | Missing | Reported power limits are read-only. |
-| WLAN schedules, bandwidth limits and MAC filters | Missing | No per-WLAN enforcement. |
+| TX power, channel width and wireless mode | Encoded | Modern type 118. Relative levels 1–10, automatic or 20/40/80/160 MHz (160 requires a single AP and live capability confirmation) and band-specific modes through AX. Verify RF behavior on hardware. |
+| Radio on/off | Missing | Operational state can be reported at join. |
+| WLAN schedules, bandwidth limits and per-WLAN MAC filters | Missing | No per-WLAN enforcement. |
 | 6 GHz | Missing | No verified radio or slot mapping. |
 
 See [controller specifications](specifications.md) for driver limits and [firmware specifications](compatibility.md#ap-specifications-from-firmware) for the limits declared by individual APs.
@@ -59,8 +60,8 @@ See [controller specifications](specifications.md) for driver limits and [firmwa
 | Client inventory and signal | Implemented | Aliases, search, filters, IPv4/IPv6 observations, RSSI and first-seen time. VLAN comes from the mapped WLAN. |
 | Link and traffic reports | Implemented | Rate, throughput, retry, loss and increments when supplied. No persistent traffic totals or charts. |
 | Association snapshot | Implemented | [Ownership rules](architecture.md#station-ownership) exclude departed clients and unconfirmed mappings. A snapshot cannot guarantee ordering with DHCP. |
-| Authentication and association replies | Partial | Responds to understood protocol exchanges. No configurable admission decision. |
-| Individual disconnect, blacklist, whitelist and temporary blocks | Missing | No per-client enforcement. |
+| Authentication and association replies | Partial | An optional controller-wide deny list declines new single-link associations by MAC. AP enforcement is unverified. Probe and multi-link requests are excluded. |
+| Individual disconnect, allowlist and temporary blocks | Missing | Declining an association does not disconnect an existing client. |
 | Weak signal monitoring | Implemented | Separate warning thresholds per band and recent events. |
 | Weak-client admission and removal thresholds | Encoded | Modern AP settings. No coordinated steering. |
 | 802.11k/v/r, roaming candidates and load balancing | Missing | Pipit can observe movement between APs. |

@@ -382,10 +382,13 @@ function dashboardTabs(specs, onChange) {
 	return root;
 }
 
+const widthHelp = _('160 MHz requires one AP with confirmed 5 GHz support and a channel from 36 to 64.');
 function previewWarning(w) {
+	if (w.code==='width_unverified') return E('li',{},[text(widthHelp)]);
 	const source = w.source === 'join' ? _('DTLS join') : _('Unverified discovery');
 	const context = [source, w.band_ghz + ' GHz', w.slot].filter(Boolean).join(' · ');
 	const label = {
+		mode_unavailable: _('The AP reports no support for the selected wireless mode.'),
 		be_unverified: _('Wi-Fi 7 reported. The standard radio template is untested on this AP and does not configure MLO.'),
 		ambiguous_band: _('Several radios share this band. Check slot assignments before applying.'),
 		ssid_limit: _('SSID count exceeds the reported limit'),
@@ -529,6 +532,28 @@ function handshakeDetails(ap) {
 	return table([_('DTLS handshake'), _('Value')], rows);
 }
 
+function provisionReport(ap) {
+	const failure = ap.provision_failure;
+	const rows = [];
+	if (failure) {
+		const steps = {width_unverified:widthHelp,set:_('Set wireless network'),delete:_('Remove wireless network'),
+			wireless:_('Wireless settings'),country:_('Country'),led:_('LED')};
+		rows.push(E('h4',{},[text(_('Provisioning stopped'))]),
+			table([_('Failed step'),_('Slot'),_('Result'),_('Completed'),_('Skipped')],
+				[[steps[failure.step] || failure.step,failure.slot,failure.code,failure.completed,failure.skipped]]),
+			E('p',{class:'description'},[text(_('Earlier changes may remain active. Review the preview before reapplying the full configuration.'))]));
+	}
+	if (ap.declined_requests!=null)
+		rows.push(E('p',{},[text(_('Association requests declined this session')+' · '+ap.declined_requests)]));
+	if (freshStatistics(ap) && ap.configured) {
+		const checked = (ap.radios||[]).filter(r=>typeof r.channel_match==='boolean');
+		if (checked.length)
+			rows.push(table([_('Band'),_('Configured channel'),_('Reported channel'),_('Comparison')],
+				checked.map(r=>[policy.bands[r.radio-1],r.channel,r.reported_channel,r.channel_match?_('Matches'):_('Different')])));
+	}
+	return rows;
+}
+
 function freshStatistics(ap) {
 	const s = ap.statistics;
 	return ap.connected && Number.isFinite(s?.age) && s.age >= 0 && s.age < 120 ? s : null;
@@ -573,6 +598,7 @@ function showDetails(ap) {
 	const report = reportedCapabilities(ap);
 	if (report) details.append(report);
 	const sample = freshStatistics(ap);
+	details.append(...provisionReport(ap));
 	if (sample) details.append(statisticsSection(sample));
 	if (ap.connected && ap.multi_link_requests?.length)
 		details.append(multiLinkSection(ap.multi_link_requests));
@@ -631,7 +657,7 @@ function manage(ap, data, refresh, openRadio) {
 			_('Probe participates in the join handshake. For passive listening use Discovery only under Controller.'),
 			[actionButton(_('Preview'),preview),actionButton(modeTitle,changeDriver,'cbi-button-positive')]));
 
-	const diagnostics = section(_('Diagnostics'), [], !!failedHandshake(ap));
+	const diagnostics = section(_('Diagnostics'), provisionReport(ap), !!failedHandshake(ap) || !!ap.provision_failure);
 	const handshake = handshakeDetails(ap);
 	if (handshake) diagnostics.append(handshake);
 	if (!pending && ap.phase)
@@ -1011,16 +1037,33 @@ const authModes = [['wpa2','WPA2-PSK'],['sae-mixed',_('WPA2-PSK / WPA3-SAE (expe
 const switches = {airtime:_('Airtime fairness'), radio_isolate:_('Radio isolation'), ofdma:'OFDMA',
 	twt:_('Target wake time'), vhtmubfer:_('MU beamforming'), rssi_weak_kick:_('Remove weak clients'),
 	rssi_weak_restrict:_('Restrict weak clients')};
-const limits = {radio_max_sta:[_('Client limit'),1,128], beacon_intv:[_('Beacon interval'),50,1000],
+const limits = {power:[_('TX power level'),1,10], radio_max_sta:[_('Client limit'),1,128], beacon_intv:[_('Beacon interval'),50,1000],
 	dtim_period:[_('DTIM period'),1,255], rssi_weak_kick_val:[_('Removal threshold (dBm)'),-95,0],
 	rssi_weak_restrict_val:[_('Admission threshold (dBm)'),-95,0]};
-const radioFields = {channel:_('Channel'), radio_max_sta:_('Client limit'), ...switches,
+// Index by AP wireless document code when formatting a controller preview.
+const modeNames = ['b','g','bg','n','bgn','a','n','an','anac','bgnax','anacax'];
+const widthNames = ['auto','20','40','80','160'];
+function supports160(ap) {
+	const radios=ap?.capabilities?.radios?.filter(r=>r.band_ghz==='5');
+	return ap?.connected && ap.capabilities?.source==='join' && radios?.length===1 && radios[0].mhz160===true;
+}
+const modeChoices = band => band==='1' ? modeNames.slice(0,5).concat('bgnax') :
+	band==='2' ? modeNames.slice(5,9).concat('anacax') : [];
+const radioFields = {channel:_('Channel'),mode:_('Wireless mode'),width:_('Channel width'), radio_max_sta:_('Client limit'), ...switches,
 	...Object.fromEntries(Object.entries(limits).map(([key,[title]])=>[key,title]))};
 const mac = /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 const bytes = v => new TextEncoder().encode(v || '').length;
 const inRange = (v,min,max) => /^-?\d+$/.test(v) && Number(v)>=min && Number(v)<=max;
-const describeRadio = r => Object.entries(radioFields).filter(([key])=>r[key])
-	.map(([key,label])=>label+' '+(switches[key] ? (['1','on'].includes(r[key])?_('On'):_('Off')) : r[key])).join(' · ');
+function radioLabel(key,value) {
+	if (key==='mode') return '802.11'+(value.match(/ac|ax|[abgn]/g)||[value]).join('/');
+	if (key==='width') return value==='auto' ? _('Automatic') : value+' MHz';
+	return switches[key] ? (['1','on'].includes(value)?_('On'):_('Off')) : value;
+}
+function describeRadio(r) {
+	if (r.bandwidth!=null) r={...r,mode:modeNames[r.mode],width:r.bandwidth==='5'?'160':widthNames[r.bandwidth]};
+	return Object.entries(radioFields).filter(([key])=>r[key])
+		.map(([key,label])=>label+' '+radioLabel(key,r[key])).join(' · ');
+}
 
 function networkError(w, allocation) {
 	if (!bytes(w.ssid) || bytes(w.ssid)>32) return ['ssid',_('SSID must contain 1–32 bytes.')];
@@ -1046,6 +1089,15 @@ function radioError(r, radios, ap) {
 	if (ap && policy.legacy(ap)) return ['ap',_('Driver does not apply radio overrides')];
 	if (r.channel && !policy.channels[r.radio-1].includes(Number(r.channel)))
 		return ['channel',_('Check the selected band and channel.')];
+	const shared = r.ap && radios.find(o=>!o.ap && o.radio===r.radio && o['.name']!==r['.name']);
+	const mode = r.mode || shared?.mode || (r.radio==='1'?'bgnax':'anacax');
+	const width = r.width || shared?.width || 'auto';
+	if (!modeChoices(r.radio).includes(mode)) return ['mode',_('Check wireless mode and band.')];
+	if (width==='160' && (!r.ap || Number(r.channel||shared?.channel||36)>=149))
+		return ['width',widthHelp];
+	if (!widthNames.includes(width) || (!mode.includes('n') && width!=='20') || (Number(width)>20 &&
+		((Number(width)>=80 && !mode.includes('ac')) || Number(r.channel||shared?.channel)===165)))
+		return ['width',_('Check channel width, wireless mode and channel, including inherited values.')];
 	for (const [key,[title,min,max]] of Object.entries(limits))
 		if (r[key] && !inRange(r[key],min,max)) return [key,title+' · '+min+' … '+max];
 	if (!describeRadio(r)) return ['channel',_('Choose at least one setting to override.')];
@@ -1296,6 +1348,8 @@ function editors(getStatus) {
 		const d = dialog(original?_('Edit radio override'):_('Add radio override'),duplicate=>{
 			if (duplicate) return editRadio(duplicate);
 			const draft = read(), issue = radioError(draft,radios,find(draft.ap));
+			if (draft.width==='160' && !supports160(find(draft.ap)) &&
+				(r.width!=='160' || r.ap!==draft.ap)) return d.fail(['width',widthHelp]);
 			if (issue) return d.fail(issue);
 			save(d.root,radios,original,draft);
 		});
@@ -1307,7 +1361,7 @@ function editors(getStatus) {
 		d.field('target',_('Access point'),pickerUI.node);
 		const radio = d.field('radio',_('Band'),select([['',_('Choose a band.')],['1','2.4 GHz'],['2','5 GHz']],r.radio||''));
 		const fields = {};
-		const channel = fields.channel = d.field('channel',_('Channel'),select([['',_('Inherit')]],''),
+		fields.channel = d.field('channel',_('Channel'),select([['',_('Inherit')]],''),
 			_('Experimental. Verify device support and local channel rules.'));
 		const summary = E('div',{class:'pipit-rule-summary',role:'status'});
 		// Keep each weak-client switch next to its threshold.
@@ -1323,14 +1377,19 @@ function editors(getStatus) {
 				d.group(weakTitle).append(E('p',{class:'description',id:'pipit-weak-help'},[
 					text(_('Thresholds apply only when their control is on. These settings can disconnect clients or prevent them from joining.'))
 				]));
+			if (k==='mode' || k==='width') {
+				fields[k] = d.field(k,radioFields[k],select([['',_('Inherit')]],''));
+				continue;
+			}
 			fields[k] = d.field(k,radioFields[k],switches[k] ?
 				select([['',_('Inherit')],['1',_('On')],['0',_('Off')]],r[k]||'') :
-				textInput(r[k]||'',{placeholder:_('Inherit')}),limits[k] ? limits[k].slice(1).join(' … ') : '',category);
+				textInput(r[k]||'',{placeholder:_('Inherit')}),k==='power' ? _('Relative level from 1 to 10. The AP determines the actual power.') :
+				limits[k] ? limits[k].slice(1).join(' … ') : '',category);
 			if (isWeak) fields[k].setAttribute('aria-describedby',
 				['pipit-weak-help',fields[k].getAttribute('aria-describedby')].filter(Boolean).join(' '));
 		}
 		let lastBand;
-		const choices = {[r.radio]:r.channel};
+		const choices = {[r.radio]:r};
 		function read() {
 			return {...r,ap:scope.value==='all'?'':scope.value==='one'?pickerUI.values()[0]:undefined,radio:radio.value,
 				...Object.fromEntries(Object.entries(fields).map(([k,el])=>[k,el.value]))};
@@ -1338,27 +1397,35 @@ function editors(getStatus) {
 		function refresh() {
 			pickerUI.node.parentNode.parentNode.hidden = scope.value!=='one';
 			if (radio.value!==lastBand) {
-				if (lastBand) choices[lastBand] = channel.value;
+				if (lastBand) choices[lastBand] = read();
 				lastBand = radio.value;
-				const pool = (policy.channels[lastBand-1]||[]).map(String);
-				const selected = choices[lastBand]||'';
-				if (selected && !pool.includes(selected)) pool.push(selected);
-				dom.content(channel,['',...pool].map(v=>E('option',{value:v},[text(v||_('Inherit'))])));
-				channel.value = selected;
-				channel.disabled = !lastBand;
+				const pools = {channel:(policy.channels[lastBand-1]||[]).map(String),
+					mode:modeChoices(lastBand),width:widthNames.slice(0,lastBand==='1'?3:5)};
+				for (const [key,pool] of Object.entries(pools)) {
+					const selected = choices[lastBand]?.[key]||'';
+					if (selected && !pool.includes(selected)) pool.push(selected);
+					dom.content(fields[key],['',...pool].map(v=>E('option',{value:v},[text(v?radioLabel(key,v):_('Inherit'))])));
+					fields[key].value = selected;
+					fields[key].disabled = !lastBand;
+				}
 			}
 			const draft = read(), ap = find(draft.ap);
+			for (const option of fields.width.children)
+				if (option.value==='160') option.disabled = !supports160(ap);
 			for (const option of radio.children)
 				option.disabled = !!(option.value && ap && policy.legacy(ap));
 			const shared = draft.ap && radios.find(o=>o!==original && !o.ap && o.radio===lastBand);
-			const base = key => shared?.[key] ? shared[key]+' ('+_('All APs')+')' :
-				(key==='channel'?(lastBand==='1'?'1':'36'):'128')+' ('+_('Template')+')';
+			const defaults = {channel:lastBand==='1'?'1':'36',radio_max_sta:'128',width:'auto',
+				mode:lastBand==='1'?'bgnax':'anacax',power:lastBand==='1'?'10':'9'};
+			const base = key => radioLabel(key,shared?.[key]||defaults[key])+' ('+(shared?.[key]?_('All APs'):_('Template'))+')';
 			// Show inheritance on the fields it affects, even when another value is selected.
 			const ready = draft.ap!=null && !!lastBand;
-			if (channel.firstChild) dom.content(channel.firstChild,text(ready ? _('Inherit')+' · '+base('channel') : _('Inherit')));
+			for (const key of ['channel','mode','width'])
+				if (fields[key].firstChild) dom.content(fields[key].firstChild,text(ready ? _('Inherit')+' · '+base(key) : _('Inherit')));
+			fields.power.placeholder = ready ? _('Inherit')+' · '+base('power') : _('Inherit');
 			fields.radio_max_sta.placeholder = ready ? _('Inherit')+' · '+base('radio_max_sta') : _('Inherit');
 			const changes = describeRadio(draft);
-			const warning = draft.ap==='' ? _('Includes future APs. Only modern drivers apply overrides.') :
+			const warning = draft.width==='160' && !supports160(ap) ? widthHelp : draft.ap==='' ? _('Includes future APs. Only modern drivers apply overrides.') :
 				ap && (policy.legacy(ap) || ap.driver==='probe') ? _('Driver does not apply radio overrides') : '';
 			const preview = ready && changes ? [draft.ap?(ap?policy.name(ap):draft.ap):_('All APs'),policy.bands[lastBand-1],changes].join(' · ') : '';
 			summary.hidden = !warning && !preview;
@@ -1466,6 +1533,14 @@ async function settings(getStatus, go, refresh, renderStatus) {
 	field(form.Flag,'monitor',_('Log weak signal events'),'0',null,_('Logging alone does not disconnect clients.'));
 	for (const [k,title,v] of [['warn1','2.4 GHz','-65'],['warn2','5 GHz','-70']])
 		field(form.Value,k,title+' '+_('warning (dBm)'),v,'range(-95,-60)').depends('monitor','1');
+	const deny = field(form.DynamicList,'deny_mac',_('Decline new associations'),null,'macaddr',
+		_('Experimental. Applies to single-link requests on all managed APs. Existing clients stay connected. Probe and multi-link requests are excluded.'));
+	deny.validate = (sid,value)=>{
+		const entries = policy.list(value).filter(Boolean).map(v=>v.toLowerCase());
+		return entries.length<=256 && new Set(entries).size===entries.length &&
+			entries.every(v=>mac.test(v) && v!=='00:00:00:00:00:00' && !(parseInt(v.slice(0,2),16)&1))
+			|| _('Enter up to 256 distinct unicast MAC addresses.');
+	};
 	group='maintenance';
 	field(form.Flag,'reboot',_('Weekly AP reboot'),'0',null,
 		_('Interrupts service on managed APs. Offline, busy and Probe APs are skipped. Time is UTC.'));
@@ -1503,6 +1578,7 @@ async function settings(getStatus, go, refresh, renderStatus) {
 		const groups = {binding:[],monitoring:[],maintenance:[]};
 		nodes.forEach((node,i)=>{
 			const {key,group,title} = options[i];
+			if (key==='deny_mac') groups[group].push(E('h4',{},[text(_('Client admission'))]));
 			if (key==='monitor') groups[group].push(E('h4',{},[text(_('Weak signal'))]));
 			node.querySelector('input[type="checkbox"]')?.setAttribute('aria-label',title);
 			groups[group].push(node);
@@ -1535,11 +1611,12 @@ async function settings(getStatus, go, refresh, renderStatus) {
 				if (!o.isActive('main')) continue;
 				const el = node.querySelector('[data-name="'+key+'"] input, [data-name="'+key+'"] select');
 				el?.dispatchEvent(new Event('blur'));
-				if (!o.isValid('main') || (!o.rmempty && !value(key))) {
+				const check = o===deny ? deny.validate('main',value(key)) : true;
+				if (check!==true || !o.isValid('main') || (!o.rmempty && !value(key))) {
 					node.inert = false;
 					navigate(group);
 					el?.focus();
-					throw Error(o.getValidationError('main') || _('Check the highlighted field.'));
+					throw Error(check!==true ? check : o.getValidationError('main') || _('Check the highlighted field.'));
 				}
 			}
 			const [config] = await Promise.all([readConfig('pipit'), refresh()]);

@@ -124,8 +124,26 @@ struct Controller {
     return a.discoveryReport;
   }
 
+  // Discovery and catalog data cannot authorize a 160 MHz update.
+  bool widthReady(const AP &a, const Config &config) const {
+    if (val(config.settings(val(a.info, "identity"), 2), "bandwidth") != "5")
+      return true;
+    if (!a.online() || a.session->joinReport.is_null())
+      return false;
+    int matches = 0;
+    for (const auto &radio : a.session->joinReport.at("radios"))
+      if (radio.at("band_ghz") == "5") {
+        if (!radio.value("mhz160", false))
+          return false;
+        ++matches;
+      }
+    return matches == 1;
+  }
+
   J capabilityWarnings(const AP &a, const Nets &nets, bool legacy) const {
     J warnings = J::array();
+    if (!legacy && !widthReady(a, cfg))
+      warnings.push_back({{"code", "width_unverified"}, {"band_ghz","5"}});
     const auto &report = capabilities(a);
     if (report.is_null())
       return warnings;
@@ -147,6 +165,16 @@ struct Controller {
       if (matches != 1)
         continue;
       J common = {{"band_ghz", band}, {"source", report.at("source")}};
+      if (!legacy) {
+        auto mode = val(cfg.settings(val(a.info, "identity"), radio), "mode");
+        auto feature = mode == "8" ? "ac" : "ax";
+        if ((mode == "8" || mode == "9" || mode == "10") &&
+            match->contains(feature) && !match->at(feature).get<bool>()) {
+          auto warning = common;
+          warning["code"] = "mode_unavailable";
+          warnings.push_back(move(warning));
+        }
+      }
       if (!legacy && match->value("be", false)) {
         auto warning = common;
         warning["code"] = "be_unverified";
@@ -216,6 +244,10 @@ struct Controller {
         d["dtls"] = move(diag);
       }
       if (a.session) {
+        if (!a.session->provisionFailure.is_null())
+          d["provision_failure"] = a.session->provisionFailure;
+        if (a.driver != "probe")
+          d["declined_requests"] = a.session->declined;
         d["apply_status"] = a.session->result;
         if (a.driver != "probe")
           d["provision_status"] = a.session->provisionResult;
@@ -266,6 +298,34 @@ struct Controller {
              {"channel", opts.at("channel")},
              {"limit",
               a.driver == "legacy" ? J("16") : opts.at("radio_max_sta")}});
+        // Compare only fresh, post-apply reports with a unique band and ID.
+        // A match says nothing about the other wireless settings.
+        if (a.driver != "modern" || !d.contains("statistics") ||
+            !a.session->configured || a.session->joinReport.is_null())
+          continue;
+        const auto &caps = a.session->joinReport.at("radios");
+        if (count_if(caps.begin(), caps.end(), [&](const J &cap) {
+              return cap.at("band_ghz") == (r == 1 ? "2.4" : "5");
+            }) != 1)
+          continue;
+        const auto &samples = d.at("statistics").at("radios");
+        const J *match = nullptr;
+        for (auto &sample : samples) {
+          int ch = sample.at("channel");
+          if (!Config::channelInBand(r, ch))
+            continue;
+          if (match) {
+            match = nullptr;
+            break;
+          }
+          match = &sample;
+        }
+        if (match && match->at("radio") == r) {
+          int measured = match->at("channel");
+          auto &row = d["radios"].back();
+          row["reported_channel"] = measured;
+          row["channel_match"] = to_string(measured) == opts.at("channel");
+        }
       }
       for (auto &[key, net] : nets)
         d["networks"].push_back({{"slot", key},
@@ -380,6 +440,7 @@ struct Controller {
           continue;
         require(a.session->q.empty(), "AP busy, retry reload");
         bool legacy = a.driver == "legacy", full = !a.session->configured;
+        require(legacy || widthReady(a, next), "160 MHz needs a matching join report");
         auto &q = work[id];
         q = provision(next, recoverySlots(a, before, after, legacy),
                       after, id, a.country, legacy, full, radioChange || a.managed.wireless);
@@ -409,6 +470,10 @@ struct Controller {
         throw;
       }
     }
+    if (cfg.deny != next.deny)
+      for (auto &[id, a] : aps)
+        if (a.session)
+          a.session->recent.clear();
     cfg = move(next);
     if (cfg.discoveryOnly)
       for (auto &[id, a] : aps) {
@@ -427,6 +492,7 @@ struct Controller {
             "Managed session required");
     validateDriver(a.driver, val(a.info, "model"), nets);
     bool legacy = a.driver == "legacy";
+    require(legacy || widthReady(a, cfg), "160 MHz needs a matching join report");
     const auto &result = a.session->provisionResult;
     full = full || result == "failed" || result == "timed_out";
     Queue q = provision(cfg, recoverySlots(a, old, nets, legacy), nets,
@@ -495,7 +561,7 @@ struct Controller {
             for (int r = 1; r <= 2; ++r) {
               auto settings = cfg.settings(id, r);
               J safe = {{"radio", r}};
-              for (auto key : {"channel", "radio_max_sta", "airtime", "radio_isolate",
+              for (auto key : {"mode", "bandwidth", "power", "channel", "radio_max_sta", "airtime", "radio_isolate",
                                "ofdma", "twt", "vhtmubfer", "beacon_intv", "dtim_period",
                                "rssi_weak_kick", "rssi_weak_restrict",
                                "rssi_weak_kick_val", "rssi_weak_restrict_val"})
@@ -748,7 +814,9 @@ struct Controller {
       return;
     if (t == 9 && s.repeat(m))
       return;
-    EventBatch batch(m);
+    static const set<string> allowAll;
+    EventBatch batch(m, a.driver == "probe" ? allowAll : cfg.deny);
+    s.declined += batch.declined;
     s.rejected += batch.rejected;
     if (!batch.statistics.is_null() &&
         !(s.operation == "provision" && s.result == "pending")) {
@@ -779,6 +847,13 @@ struct Controller {
       event(id, "Joined (" + a.driver + ")");
       if (a.driver == "probe") {
         s.result = "observing";
+        return;
+      }
+      if (a.driver == "modern" && !widthReady(a, cfg)) {
+        s.operation = "provision";
+        s.result = s.provisionResult = "failed";
+        s.provisionFailure = {{"step", "width_unverified"}, {"completed", 0}};
+        event(id, "160 MHz needs a matching join report");
         return;
       }
       apply(id, {}, cfg.merge(a.profiles, id), true);

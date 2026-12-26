@@ -145,3 +145,30 @@ Wireless networks, Radio overrides and Controller share a draft. **Keep changes*
 - A profile reserves its slots before AP filtering, including disabled entries. Across profiles the controller can move collisions during merging. LuCI checks known overlapping targets to avoid that relocation. Unknown devices and future profile changes can introduce conflicts. Resolve flagged assignments before saving. A fresh UCI comparison detects intervening edits but cannot lock other writers.
 - Radio overrides inherit individual fields from the shared rule and then the controller template. Explicit Off overrides On. Only Modern sends these settings. The planner uses online Modern APs, configured channels and reported client counts. Measured channel and load are for comparison only. They require a matching join report and a radio sample less than 120 seconds old. It performs no RF scan or regulatory check and writes no settings.
 - English is the source language. LuCI selects the installed translation for its current language. The SDK builds Simplified Chinese (`luci-i18n-pipit-zh-cn`) and Traditional Chinese (`luci-i18n-pipit-zh-tw`) separately.
+
+## Modern radio overrides
+
+In **Radio overrides**, choose the target and band. The preview uses the merged settings. A shared rule and a device override can each be valid on their own but conflict after merging. LuCI checks all drafts before saving and the controller checks the final configuration before reloading.
+
+For example, the following UCI section selects a relative power level and a 20 MHz channel width on the 2.4 GHz radio of a single test AP.
+
+```uci
+config radio
+    option ap '02:00:00:00:00:01'
+    option radio '1'
+    option mode 'bgn'
+    option width '20'
+    option power '6'
+```
+
+Omit an option to inherit it. The power level ranges from 1 to 10 and has no fixed dBm conversion. The [mode table](protocol.md#modern-radio-fields) lists the accepted names. Width accepts auto, 20, 40, 80 or 160. A, B, G and BG require fixed 20 MHz. Widths above 20 exclude channel 165. Only 5 GHz AC or AX mixed modes accept 80 or 160 MHz. Verify AP support and local radio rules separately.
+
+Use 160 MHz only on an individual AP on channels 36–64. LuCI checks the live join report before offering this choice. The controller checks it again before applying. If the AP lacks a unique 5 GHz report confirming support after a restart, provisioning stops before sending settings. Select a narrower width and reload.
+
+In **Access points → Details**, channel comparison requires a fresh report, a configured Modern AP and an unambiguous join mapping. A difference is advisory. Missing evidence leaves the comparison absent. After a provisioning failure, inspect the failed step, completed commands and skipped commands. Preview the intended settings in **Manage** before choosing **Reapply configuration**. This retries the full desired configuration and can interrupt service. It cannot restore an earlier configuration automatically.
+
+## Experimental client admission
+
+In **Controller → Client admission**, add a client MAC to decline new single-link associations on managed APs. The controller section accepts repeated UCI entries such as `list deny_mac '02:00:00:00:00:ab'`. Standalone JSON accepts a `deny_mac` array. Use at most 256 unique unicast addresses. Remove an entry and apply to stop declining requests. No AP reprovisioning is required for this change.
+
+This rule only operates when the AP asks Pipit for an association decision. It excludes Probe mode, multi-link requests and AP-local decisions. Existing clients stay connected. **Details** counts refusal responses during the current session. Verify enforcement with a separate client before relying on the result. A client using a different MAC will have a different identity.

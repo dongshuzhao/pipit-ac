@@ -89,6 +89,8 @@ struct Session {
   bool started = false;
   Queue q;
   string result = "waiting", provisionResult = "waiting";
+  unsigned declined = 0, completedSteps = 0;
+  J provisionFailure;
   J joinReport, statistics;
   long statisticsAt = 0;
   // A session-local window of association attempts, never a DHCP binding.
@@ -293,6 +295,8 @@ struct Session {
     operation = action;
     if (action == "provision") {
       // A report from the previous configuration cannot verify this one.
+      completedSteps = 0;
+      provisionFailure = nullptr;
       statistics = nullptr;
       multiLinkRequests.clear();
       slots = J::object();
@@ -331,12 +335,24 @@ struct Session {
                   {"code", code}};
     }
     if (code) {
+      if (operation == "provision") {
+        bool wlan = u(a, 11) == 1;
+        string step = wlan ? (num(a, 16) == 1024 ? "set" : "delete")
+                           : num(a, 16) != 37 ? "country"
+                           : num(a, 26) == 118 ? "wireless" : "led";
+        provisionFailure = {{"step", step}, {"code", code},
+                            {"completed", completedSteps}, {"skipped", q.size() - 1}};
+        if (wlan)
+          provisionFailure["slot"] = slot(u(a, 20), u(a, 21));
+      }
       q.clear();
       result = code == -2 ? "timed_out" : "failed";
       if (operation == "provision")
         provisionResult = result;
       return;
     }
+    if (operation == "provision")
+      ++completedSteps;
     q.pop_front();
     retries = 0;
     transmit();

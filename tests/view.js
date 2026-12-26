@@ -44,7 +44,7 @@ class Element {
 		return [...this.walk()].find(n => n.tag === 'button' && n.children[0] === label);
 	}
 }
-const fields = [];
+const fields = [], optionsByName = {};
 const E = (...args) => new Element(...args);
 const policy = new Function('baseclass','_',fs.readFileSync(file.replace('view/pipit.js','pipit/policy.js'),'utf8'))({extend:v=>v},s=>s);
 const resourceRoot = 'luci-app-pipit/htdocs/luci-static/resources/';
@@ -85,6 +85,7 @@ const form = { Map: class {
 					depends(key,value){this.dependency=[key,value];},cfgvalue(){return config.main[name]??this.default;},
 					formvalue(){return this.cfgvalue();},isActive(){return true;},isValid(){return invalid!==name;},
 					getValidationError(){return 'invalid '+name;}};
+				optionsByName[name]=option;
 				rows.push({row,option});
 				return option;
 			},
@@ -150,7 +151,7 @@ const rpc = {declare(spec) {
 		}
 		call = args;
         if(args[0]==='preview')return {commands:[{command:'wireless',element:118,
-			radios:[{radio:1,channel:'11',ofdma:'on',radio_max_sta:'128'}]}],warnings:[
+			radios:[{radio:1,channel:'11',mode:'9',bandwidth:'1',power:'6',ofdma:'on',radio_max_sta:'128'}]}],warnings:[
 			{code:'be_unverified',band_ghz:'5',source:'join'},{code:'wpa3_unavailable',band_ghz:'2.4',source:'discovery'}]};
 		return {ok: true};
 	};
@@ -343,11 +344,23 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const originalConnected=currentAP.connected;
 	currentAP.connected=true;
 	currentAP.statistics=sample;
+	const originalRadios=currentAP.radios, priorConfigured=currentAP.configured;
+	currentAP.radios=[{radio:1,channel:'6',reported_channel:11,channel_match:false}];
+	currentAP.configured=true;
+	currentAP.declined_requests=2;
+	currentAP.provision_failure={step:'wireless',completed:1,skipped:2,code:3};
 	currentAP.multi_link_requests=[{mld:'02:00:00:00:00:ab',age:5,links:[
 		{radio:1,wlan:1,peer:'02:00:00:00:00:cd',rssi:-51},
 		{radio:2,wlan:3,peer:'02:00:00:00:00:ef',rssi:-63}]}];
 	await polls.at(-1).fn();
 	tree.button('Details').click();
+	assert(modal.textContent.includes('Provisioning stopped') && modal.textContent.includes('Wireless settings'));
+	assert(modal.textContent.includes('Association requests declined this session · 2'));
+	assert(modal.textContent.includes('Reported channel') && modal.textContent.includes('Different'));
+	currentAP.radios=originalRadios;
+	currentAP.configured=priorConfigured;
+	delete currentAP.provision_failure;
+	delete currentAP.declined_requests;
 	assert(modal.textContent.includes('AP statistics') && modal.textContent.includes('WLAN ID'));
 	assert(modal.textContent.includes('256') && modal.textContent.includes('DHCP failures'));
 	assert(modal.textContent.includes('Multi-link requests'));
@@ -415,6 +428,10 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(heading.children[1], 'Pipit AP Controller');
 	assert.deepEqual(fs.readFileSync('luci-app-pipit/htdocs' + logo.src),
 		fs.readFileSync('design/pipit/pipit.svg'));
+	const checkDeny=values=>optionsByName.deny_mac.validate('main',values);
+	assert.equal(checkDeny(['02:00:00:00:00:AB']),true);
+	for(const invalid of [['01:00:00:00:00:01'],['00:00:00:00:00:00'],['02:00:00:00:00:AB','02:00:00:00:00:ab']])
+		assert.notEqual(checkDeny(invalid),true);
 	assert(['network','discovery_only','warn2','reboot_time'].every(k=>fields.includes(k)));
 	tree.button('Manage').click();
 	await modal.button('Preview').click();
@@ -422,6 +439,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(JSON.stringify(modal).includes('Unverified discovery'));
 	assert(JSON.stringify(modal).includes('The radio reports no WPA3 support'));
 	assert(modal.textContent.includes('Wi-Fi 7 reported'));
+	assert(modal.textContent.includes('802.11b/g/n/ax') && modal.textContent.includes('20 MHz') && modal.textContent.includes('TX power level 6'));
 	assert(modal.textContent.includes('OFDMA On') && modal.textContent.includes('Client limit 128'));
 	tree.button('Manage').click();
 	data.devices[0].status = 'adopted';
@@ -736,6 +754,22 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(get('Removal threshold (dBm)').focused);
 	get('Removal threshold (dBm)').value='';
 	modal.onchange();
+	get('Wireless mode').value='bg';
+	get('Channel width').value='40';
+	keep();
+	assert(modal.textContent.includes('Check channel width'));
+	get('Wireless mode').value='bgn';
+	get('Band').value='2';modal.onchange();
+	assert.equal(get('Wireless mode').value,'');
+	assert(!get('Wireless mode').textContent.includes('802.11b/'));
+	assert(get('Channel width').textContent.includes('80 MHz'));
+	get('Band').value='1';modal.onchange();
+	assert.equal(get('Wireless mode').value,'bgn');
+	assert.equal(get('Channel width').value,'40');
+	get('TX power level').value='11';
+	keep();
+	assert(get('TX power level').focused);
+	get('TX power level').value='6';
 	get('Airtime fairness').value='0';
 	keep();
 	assert(panel('radio').textContent.includes('Airtime fairness Off'));
@@ -766,6 +800,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(config.cfg1.slot_5g,'radio2_wlan1');
 	assert.equal(config.cfg2.slot,'radio1_wlan2');
 	assert.equal(config.cfg3.airtime,'0');
+	assert.deepEqual([config.cfg3.mode,config.cfg3.width,config.cfg3.power],['bgn','40','6']);
 	panel('wireless').button('Edit').click();
 	assert.equal(get('Passphrase').value,'');
 	assert(bandChoice('both').checked);
@@ -855,6 +890,19 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	await checkIcons(modal);
 	pick().checked=true;
 	pick().change();
+	get('Band').value='2';
+	modal.onchange();
+	const wide=()=>get('Channel width').children.find(o=>o.value==='160');
+	assert(wide().disabled);
+	devices[0].capabilities={source:'join',radios:[{band_ghz:'5',mhz160:true}]};
+	await live.fn();modal.onchange();
+	assert(!wide().disabled);
+	get('Channel width').value='160';
+	get('Channel').value='149';keep();
+	assert(modal.textContent.includes('160 MHz requires one AP'));
+	devices[0].capabilities.radios.push({band_ghz:'5',mhz160:true});
+	modal.onchange();assert(wide().disabled);
+	delete devices[0].capabilities;
 	get('Band').value='1';
 	modal.onchange();
 	get('Channel').value='6';

@@ -18,6 +18,8 @@ struct StationEvent {
 };
 
 struct EventBatch {
+  const set<string> &deny;
+  unsigned declined = 0;
   vector<StationEvent> events;
   string results, led;
   vector<int> elements;
@@ -93,10 +95,16 @@ struct EventBatch {
         e.rssi = int32_t(wide(v, 8));
       data = v.substr(measured ? 16 : 12);
     }
-    string value = v.substr(0, 8) + word(0) + flag + word(data.size()) + data;
+    // Single-link only. A refusal is neither a join nor a departure.
+    bool reject = type != 1 && deny.count(e.addr);
+    if (reject) {
+      ++declined;
+      data.clear();
+    }
+    string value = v.substr(0, 8) + word(reject ? 37 : 0) + flag + word(data.size()) + data;
     results += tlv(37, word(0x12345678) + be(response) + tlv(response, value));
     // Type 1 is a management-frame exchange. It is not an association.
-    if (type != 1)
+    if (type != 1 && !reject)
       events.push_back(move(e));
     return true;
   }
@@ -204,7 +212,7 @@ struct EventBatch {
     return true;
   }
 
-  explicit EventBatch(const string &m) {
+  EventBatch(const string &m, const set<string> &blocked) : deny(blocked) {
     for (auto &[k, b] : fields(m, 16)) {
       if (k != 37 || b.size() < 10)
         continue;
