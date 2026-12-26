@@ -3,6 +3,7 @@
 #include "capabilities.hpp"
 #include "events.hpp"
 #include "session.hpp"
+#include <functional>
 struct ManagedConfig {
   set<string> slots;
   bool wireless = false;
@@ -50,6 +51,9 @@ struct Client {
   long heard = 0, left = 0;
   time_t since = 0;
   bool weak = false;
+  string previousAP, previousSlot;
+  long movedAt = 0, seen5 = 0, signalAt = 0;
+  unsigned moves = 0;
 };
 struct Controller {
   Config cfg;
@@ -59,6 +63,30 @@ struct Controller {
   map<string, string> aliases;
   long lastReboot = -1;
   deque<J> events;
+  // Local consumers receive only bindings that qualify for associations().
+  function<void(J)> publish;
+  uint64_t sequence = 0;
+  void changed(J data) {
+    ++sequence;
+    if (publish) {
+      data["sequence"] = sequence;
+      data["instance"] = instance;
+      publish(move(data));
+    }
+  }
+  void retire(const string &addr, Client &c, const char *reason) {
+    if (c.mapped && c.generation)
+      changed({{"type","leave"}, {"reason",reason}, {"mac",addr},
+               {"ap",c.owner}, {"slot",c.service}, {"generation",c.generation}});
+    c.mapped = false;
+    c.generation = 0;
+  }
+  J binding(const string &addr, const Client &c, const J &net) const {
+    return {{"source","capwap"}, {"ap",c.owner}, {"session",aps.at(c.owner).epoch},
+            {"generation",c.generation}, {"joined_ms",c.joinedMs}, {"mac",addr},
+            {"slot",c.service}, {"ssid",net.at("ssid")}, {"vlan",net.at("vlan")},
+            {"age",nowSec() - c.heard}};
+  }
   uint64_t generation = 0;
   int requests = 0, responses = 0;
   string instance;
@@ -335,7 +363,7 @@ struct Controller {
                                  {"max_sta", net.at("max_sta")},
                                  {"isolate", net.at("isolate")}});
       for (auto &[mac, c] : clients)
-        if (c.owner == id && c.heard)
+        if (c.owner == id && c.heard) {
           d["stations"].push_back(
               {{"mac", mac},
                {"ip", c.ip},
@@ -360,6 +388,23 @@ struct Controller {
                {"ssid",
                 nets.count(c.service) ? val(nets.at(c.service), "ssid") : ""},
                {"rssi", c.rssi}});
+          auto &sta = d["stations"].back();
+          if (c.moves)
+            sta["movement"] = {{"count",c.moves}, {"ap",c.previousAP},
+                               {"slot",c.previousSlot}, {"age",nowSec()-c.movedAt}};
+          // A comparison is advisory. Never steer, reject or expose credentials.
+          if (c.mapped && c.seen5 && nowSec()-c.seen5 < 1800 &&
+              c.signalAt && nowSec()-c.signalAt < 120 && c.rssi >= -65 &&
+              c.rssi < 0 && c.service[5] == '1' && nets.count(c.service) &&
+              a.driver == "modern" && a.online() && a.session->configured &&
+              !cfg.deny.count(mac)) {
+            for (const auto &[key, net] : nets)
+              if (key[5] == '2' && net == nets.at(c.service)) {
+                sta["alternative_slot"] = key;
+                break;
+              }
+          }
+        }
       devices.push_back(d);
     }
     return {{"devices", devices},
@@ -511,20 +556,10 @@ struct Controller {
         if (c.owner != id || !c.heard || c.left || !c.generation || !c.mapped ||
             !nets.count(c.service))
           continue;
-        const auto &n = nets.at(c.service);
-        active.push_back({{"source", "capwap"},
-                          {"ap", id},
-                          {"session", a.epoch},
-                          {"generation", c.generation},
-                          {"joined_ms", c.joinedMs},
-                          {"mac", addr},
-                          {"slot", c.service},
-                          {"ssid", n.at("ssid")},
-                          {"vlan", n.at("vlan")},
-                          {"age", nowSec() - c.heard}});
+        active.push_back(binding(addr, c, nets.at(c.service)));
       }
     }
-    return {{"instance", instance}, {"associations", active}};
+    return {{"instance", instance}, {"sequence",sequence}, {"associations", move(active)}};
   }
   J call(const J &r) {
     string op = val(r, "method"), id = val(r, "identity"), v = val(r, "value");
@@ -625,6 +660,7 @@ struct Controller {
       else if (op == "default_led" && (v.empty() || v == "on" || v == "off"))
         a.desired = v;
       else if (op == "forget" && v == id) {
+        invalidate(id);
         a.session.reset();
         a.lastFailure = nullptr;
         a.attempts = a.failures = a.timeouts = 0;
@@ -688,7 +724,7 @@ struct Controller {
       if (c.owner == id && c.heard) {
         c.heard = 0;
         c.left = nowSec();
-        c.generation = 0;
+        retire(addr, c, "invalidated");
       }
   }
   void station(const string &id, const StationEvent &e) {
@@ -711,7 +747,7 @@ struct Controller {
       if (it != clients.end() && it->second.owner == id &&
           it->second.service == service && !it->second.left) {
         it->second.left = nowSec();
-        it->second.generation = 0;
+        retire(addr, it->second, "departure");
       }
       return;
     }
@@ -723,10 +759,28 @@ struct Controller {
     if (!joining && ((c.heard && moved) ||
                      (c.left && (c.heard || nowSec() - c.left < 120))))
       return;
+    const bool wasActive = c.mapped && c.generation && c.heard && !c.left;
+    const auto previous = c.generation;
+    Nets nets;
+    if (joining) {
+      auto &ap = aps.at(id);
+      if (ap.session->configured && ap.driver != "probe")
+        nets = cfg.merge(ap.profiles, id);
+      if (wasActive && !nets.count(service))
+        retire(addr, c, "unmapped");
+    }
     if (!c.heard || moved || c.left) {
       event(addr,
-            (c.heard ? "Roamed to " : "Connected to ") + id + " " + service);
-      c = Client{};
+            (wasActive && moved ? "Moved to " : "Connected to ") + id + " " + service);
+      Client next;
+      if (wasActive && moved && nets.count(service)) {
+        next.previousAP = c.owner;
+        next.previousSlot = c.service;
+        next.movedAt = nowSec();
+        next.moves = c.moves + 1;
+        next.seen5 = c.seen5;
+      }
+      c = move(next);
       c.since = time(nullptr);
       c.owner = id;
       c.service = service;
@@ -737,9 +791,9 @@ struct Controller {
       c.joinedMs = chrono::duration_cast<chrono::milliseconds>(
                        chrono::steady_clock::now().time_since_epoch())
                        .count();
-      auto &ap = aps.at(id);
-      c.mapped = ap.session->configured && ap.driver != "probe" &&
-                 cfg.merge(ap.profiles, id).count(service);
+      c.mapped = nets.count(service);
+      if (c.mapped && e.radio == 2)
+        c.seen5 = nowSec();
       c.codec = e.codec;
       c.reassociated = e.reassociated;
     }
@@ -754,9 +808,21 @@ struct Controller {
         event(addr, "Weak signal on " + id);
       c.weak = weak;
       c.rssi = e.rssi;
+      c.signalAt = nowSec();
     }
     c.heard = nowSec();
     c.left = 0;
+    if (joining && c.mapped) {
+      auto data = binding(addr, c, nets.at(service));
+      data["type"] = !wasActive ? "join" : moved ? "move" : "refresh";
+      if (wasActive)
+        data["previous_generation"] = previous;
+      if (wasActive && moved) {
+        data["previous_ap"] = c.previousAP;
+        data["previous_slot"] = c.previousSlot;
+      }
+      changed(move(data));
+    }
   }
   void control(const string &id, const string &packet) {
     auto &a = aps.at(id);
@@ -983,8 +1049,10 @@ struct Controller {
     }
     for (auto it = clients.begin(); it != clients.end();) {
       auto &c = it->second;
-      if (c.heard && !c.left && now - c.heard >= 120)
+      if (c.heard && !c.left && now - c.heard >= 120) {
         c.left = c.heard + 120;
+        retire(it->first, c, "expired");
+      }
       if (c.heard && c.left && now - c.left >= cfg.grace) {
         event(it->first, "Disconnected");
         c.heard = 0;

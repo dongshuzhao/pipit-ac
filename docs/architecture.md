@@ -27,6 +27,24 @@ A join identifies an AP session, radio, slot and client MAC. The controller reso
 
 The associations method exposes the controller instance, session, generation, join time and resolved WLAN. Compare the instance before comparing generations. Joins observed before a confirmed configuration, samples, closed sessions and departed clients are excluded. Display history may still show clients during departure grace. The snapshot is not proof of client authorization or a synchronization barrier for DHCP.
 
+## Association stream
+
+Run `pipit-ctl watch` locally or send one newline-terminated JSON request `{"method":"watch"}` on the protected Unix control socket. This long-lived method is excluded from rpcd. Each complete output line is a JSON object and can contain private MAC addresses, network names and VLAN IDs.
+
+The initial `snapshot` replaces all consumer state. It contains the same associations, controller instance and sequence as the one-shot API. Each subsequent change increments the sequence by one within this instance. Index bindings by client MAC. Use the following rules.
+
+| Type | Consumer action |
+| --- | --- |
+| join | Install the new association. |
+| refresh | Replace the binding at the same endpoint. Verify previous_generation against the current binding. |
+| move | Replace the binding atomically. The event includes previous_generation, previous_ap and previous_slot. A different slot can also indicate an SSID change. |
+| leave | Remove the matching generation immediately. The reason is departure, expired or invalidated. |
+| heartbeat | Check instance and sequence without advancing either. Sent about every 15 seconds. |
+
+The join, refresh and move records include all snapshot binding fields. joined_ms uses the controller's monotonic clock. Delay between observation and delivery varies. The stream cannot authorize a client or delay a DHCP packet. A denial, a sample or a multi-link request does not create an association.
+
+Discard local state on EOF, a broken line, a sequence gap, unexpected generation, instance change or missed heartbeats. Reconnect and start from the new snapshot. There is no replay across connections. Four concurrent subscribers can each buffer up to 2 MiB of serialized output. The controller drops a lagging reader at the limit and keeps serving APs. The CLI times out after 35 seconds without input.
+
 ## When to split
 
 Keep the packages together while the API changes rapidly. If a second platform develops an independent release cycle, version the API and add cross-version contract tests before splitting repositories. Additional integrations should consume a documented interface and avoid importing LuCI internals.

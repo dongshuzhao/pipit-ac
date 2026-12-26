@@ -112,6 +112,71 @@ void sendJson(int fd, J data) {
     i += n;
   }
 }
+// Single-threaded local NDJSON stream. Never wait on a subscriber while
+// processing CAPWAP. Drop lagging peers rather than skipping a transition.
+struct Subscribers {
+  struct Reader {
+    unique_ptr<FD> fd;
+    string pending;
+    size_t offset = 0;
+  };
+  vector<Reader> readers;
+  long heartbeat = nowSec();
+  static string line(const J &j) {
+    return j.dump(-1, ' ', false, J::error_handler_t::replace) + "\n";
+  }
+  void subscribe(int fd, Controller &ac) {
+    require(readers.size() < 4, "Subscriber limit reached");
+    J first = ac.associations();
+    first["type"] = "snapshot";
+    string data = line(first);
+    require(data.size() <= (2u << 20), "Snapshot too large");
+    readers.push_back({make_unique<FD>(fcntl(fd, F_DUPFD_CLOEXEC, 0)), move(data)});
+  }
+  void publish(const J &data) {
+    if (readers.empty())
+      return;
+    string msg = line(data);
+    for (auto it = readers.begin(); it != readers.end();) {
+      if (it->pending.size() + msg.size() > (2u << 20))
+        it = readers.erase(it);
+      else {
+        it->pending += msg;
+        ++it;
+      }
+    }
+  }
+  void flush(const Controller &ac) {
+    if (nowSec() - heartbeat >= 15) {
+      heartbeat = nowSec();
+      publish({{"type","heartbeat"},{"instance",ac.instance},{"sequence",ac.sequence}});
+    }
+    for (auto it = readers.begin(); it != readers.end();) {
+      auto &r = *it;
+      pollfd p{*r.fd, 0, 0};
+      if (poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR))) {
+        it = readers.erase(it);
+        continue;
+      }
+      if (!r.pending.empty()) {
+        auto sent = send(*r.fd, r.pending.data()+r.offset, r.pending.size()-r.offset,
+                         MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (sent > 0) {
+          r.offset += size_t(sent);
+          if (r.offset == r.pending.size()) {
+            string().swap(r.pending);
+            r.offset = 0;
+          }
+        } else if (!sent || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+          it = readers.erase(it);
+          continue;
+        }
+      }
+      ++it;
+    }
+  }
+};
+
 void timeout(int fd, int sec) {
   timeval t{sec, 0};
   for (int k : {SO_RCVTIMEO, SO_SNDTIMEO})
@@ -135,7 +200,32 @@ J client(vector<string> args, string path) {
   auto a = local(path);
   timeout(fd, 5);
   check(connect(fd, (sockaddr *)&a, sizeof a));
+  const bool watch = args[0] == "watch";
+  require(watch || val(r,"method") != "watch", "Use pipit-ctl watch");
   sendJson(fd, r);
+  if (watch) {
+    timeout(fd, 35);
+    char buf[8192];
+    string data;
+    for (;;) {
+      ssize_t n = read(fd, buf, sizeof buf);
+      if (n < 0 && errno == EINTR)
+        continue;
+      require(n > 0, "Association stream ended");
+      data.append(buf, n);
+      size_t pos = 0, end;
+      while ((end = data.find('\n', pos)) != string::npos) {
+        auto message = data.substr(pos, end-pos);
+        if (message.compare(0, 9, "{\"error\":") == 0)
+          return J::parse(message);
+        cout << message << endl;
+        require(bool(cout), "Output closed");
+        pos = end + 1;
+      }
+      data.erase(0, pos);
+      require(data.size() <= (2u << 20), "Invalid association stream");
+    }
+  }
   shutdown(fd, SHUT_WR);
   return J::parse(readAll(fd));
 }
@@ -163,6 +253,8 @@ void serve(Config cfg, string file, string dir, string path) {
   check(::bind(udp, (sockaddr *)&bindAddr, sizeof bindAddr));
   auto ctx = serverContext(dir);
   Controller ac(cfg, dir + "/native.json", string((char *)&addr, 4));
+  Subscribers streams;
+  ac.publish = [&](J data) { streams.publish(data); };
   FD listener(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
   auto a = local(path);
   struct stat st{};
@@ -192,6 +284,7 @@ void serve(Config cfg, string file, string dir, string path) {
         tick = nowSec();
         ac.tick();
       }
+      streams.flush(ac);
       pollfd fds[] = {{udp, POLLIN, 0}, {listener, POLLIN, 0}};
       int n = poll(fds, 2, 300);
       if (n < 0 && errno == EINTR)
@@ -205,7 +298,11 @@ void serve(Config cfg, string file, string dir, string path) {
           char c;
           while (req.size() < 16384 && read(peer, &c, 1) == 1 && c != '\n')
             req += c;
-          sendJson(peer, ac.call(J::parse(req)));
+          auto request = J::parse(req);
+          if (val(request,"method") == "watch")
+            streams.subscribe(peer, ac);
+          else
+            sendJson(peer, ac.call(request));
         } catch (const exception &e) {
           sendJson(peer, {{"error", publicError(e)}});
         }
@@ -290,6 +387,7 @@ int main(int argc, char **argv) {
     if (rpc || name == "pipit-ctl" || (!args.empty() && args.front() == "ctl")) {
       if (!args.empty() && args.front() == "ctl")
         args.erase(args.begin());
+      require(!rpc || args.empty() || args[0] != "watch", "CLI only");
       auto out = client(args, path);
       cout << out.dump() << endl;
       return !rpc && out.contains("error");

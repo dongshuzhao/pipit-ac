@@ -86,6 +86,8 @@ function observer() {
           state: outcome(result.state), code: number(result.code)
         })),
         stations: d.stations.map(c => ({
+          moves: number(c.movement?.count), previous_slot: slot(c.movement?.slot),
+          alternative_slot: slot(c.alternative_slot),
           client: alias(clients, c.mac), slot: slot(c.slot), mapped: c.mapped === true,
           evidence: pick(c.evidence, ['join','sample','left'])
         }))

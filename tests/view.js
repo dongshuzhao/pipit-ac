@@ -561,7 +561,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const reportClient = (age,rate,extra={})=>({slot:'radio1_wlan1',ssid:'Lab',metrics_age:age,
 		metrics:{up_kbps:rate,down_kbps:rate*2},...extra});
 	statusOverride={events:[],devices:[
-		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',stations:[reportClient(0,30),reportClient(119,50),reportClient(120,99),
+		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',configured:true,stations:[reportClient(0,30,{mapped:true,evidence:'join',
+			movement:{ap:data.devices[0].identity,slot:'radio2_wlan1',count:1,age:2},alternative_slot:'radio2_wlan1'}),reportClient(119,50),reportClient(120,99),
 			reportClient(null,77),reportClient(5,55,{evidence:'left'}),{slot:'radio1_wlan1'}]},
 		{...data.devices[0],name:'Office',source_ip:'192.0.2.12',connected:false,stations:[reportClient(1,77)]},
 		{...data.devices[0],name:'Study',statistics:{...sample,age:120},radios:[{}],stations:[reportClient(2,0)]}
@@ -574,6 +575,13 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(rates,[['Lobby','Online','5','2 / 5','80','160'],['Office','Offline','–','–','–','–'],
 		['Study','Online','1','1 / 1','0','0']]);
 	tab('clients').click();
+	panel('clients').button('5 GHz candidate').click();
+	assert(modal.textContent.includes('Previous band') && modal.textContent.includes('has not requested a move'));
+	modal.button('Close').click();
+	statusOverride.devices[0].stations[0].evidence='sample';
+	await live.fn();
+	assert(!panel('clients').button('5 GHz candidate'));
+	assert(panel('clients').textContent.includes('Observed moves · 1'));
 	assert(panel('clients').textContent.includes('50 / 100'));
 	for (const rate of [99,77,55]) assert(!panel('clients').textContent.includes(rate+' / '+rate*2));
 	tab('overview').click();

@@ -95,6 +95,7 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 ## Operations
 
 - `pipit-ctl status` and `ubus call pipit status` include APs, sessions, stations, counters and recent events.
+- `pipit-ctl watch` subscribes to [association changes](architecture.md#association-stream) locally. Keep its output private.
 - `pipit-ctl associations` returns [mapped joins](architecture.md). Status and downloaded events contain device identifiers.
 - `pipit-ctl ACTION IDENTITY [VALUE]` supports preview, adopt, driver, assign, reapply, rename, client_name, led, default_led and country. Assignment takes comma-separated additional profiles.
 - Forget, reboot and factory_reset require the AP identity again as the value. Reset may erase settings. Forgetting an AP cannot restore the previous configuration. Scheduled reboots use UTC and skip busy, offline and probe devices.
@@ -145,6 +146,12 @@ Wireless networks, Radio overrides and Controller share a draft. **Keep changes*
 - A profile reserves its slots before AP filtering, including disabled entries. Across profiles the controller can move collisions during merging. LuCI checks known overlapping targets to avoid that relocation. Unknown devices and future profile changes can introduce conflicts. Resolve flagged assignments before saving. A fresh UCI comparison detects intervening edits but cannot lock other writers.
 - Radio overrides inherit individual fields from the shared rule and then the controller template. Explicit Off overrides On. Only Modern sends these settings. The planner uses online Modern APs, configured channels and reported client counts. Measured channel and load are for comparison only. They require a matching join report and a radio sample less than 120 seconds old. It performs no RF scan or regulatory check and writes no settings.
 - English is the source language. LuCI selects the installed translation for its current language. The SDK builds Simplified Chinese (`luci-i18n-pipit-zh-cn`) and Traditional Chinese (`luci-i18n-pipit-zh-tw`) separately.
+
+## Client movement
+
+Under **Clients**, use **Observed moves** to see the previous AP, band, slot and age of the most recent mapped endpoint change. The count covers consecutive known bindings. A departure, session loss or reconfiguration breaks continuity. A move can reflect an SSID change. The reports cannot establish that a fast roaming protocol was used.
+
+**5 GHz candidate** is advisory. A mapped 2.4 GHz client on a configured Modern AP must have used 5 GHz within the last 30 minutes of continuous observation. Its signal must have been at least −65 dBm in the last two minutes. The controller checks for a matching 5 GHz network definition on that AP and excludes deny-listed clients. This cannot predict 5 GHz coverage or verify spare capacity. No AP command or rejection follows from this suggestion.
 
 ## Modern radio overrides
 

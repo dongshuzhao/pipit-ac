@@ -113,6 +113,8 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E14 | On a spare Modern AP, vary mode, width and power separately. | Compare preview, controller status and independent client observations. Restore each setting. | |
 | E15 | On an isolated managed AP, add a spare client to the deny list and test a new association, then remove the entry. | Record refusal count, actual join outcome, unaffected control client and recovery. | |
 | E16 | Inspect a naturally failed provisioning attempt or simulate a rejection after a successful slot operation. | Verify failed step, code, completed and skipped counts. Confirm a full retry clears the record. | |
+| E17 | Observe a test client on both bands and switch between APs. | Compare stream generations, movement history and reconnect snapshot. A delayed departure from the old slot must leave the new binding intact. | |
+| E18 | On an isolated untagged lab network, compare RADIUS and first DHCP timing with one test client. | Record aggregate counts, visibility gaps and signed timing ranges. Leave unobserved if either exchange is missing. | |
 
 ### OpenWrt and LuCI
 

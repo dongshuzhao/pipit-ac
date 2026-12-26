@@ -1262,3 +1262,27 @@ msgstr "接入点上报不支持所选无线模式。"
 
 msgid "160 MHz requires one AP with confirmed 5 GHz support and a channel from 36 to 64."
 msgstr "160 MHz 需要选择一个已确认支持该带宽的 5 GHz 接入点，信道为 36 到 64。"
+
+msgid "Observed moves"
+msgstr "观测到的切换"
+
+msgid "Previous access point"
+msgstr "上一个接入点"
+
+msgid "Previous band"
+msgstr "上一个频段"
+
+msgid "Previous slot"
+msgstr "上一个槽位"
+
+msgid "Seconds since last move"
+msgstr "距上次切换（秒）"
+
+msgid "Client movement"
+msgstr "终端切换记录"
+
+msgid "5 GHz candidate"
+msgstr "可考虑切换至 5 GHz"
+
+msgid "This client previously used 5 GHz and has a strong 2.4 GHz signal. A matching 5 GHz network is configured here. Pipit has not requested a move."
+msgstr "此终端曾使用 5 GHz，当前 2.4 GHz 信号较强。本接入点已配置匹配的 5 GHz 网络。Pipit 未主动请求切换。"

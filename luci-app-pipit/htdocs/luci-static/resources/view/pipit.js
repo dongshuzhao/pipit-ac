@@ -914,11 +914,32 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 		}
 		return index;
 	});
+	// Reuse the band cell so movement history does not widen the client table.
+	const candidate = (ap,s)=>ap.connected && ap.configured && s.evidence==='join' && s.mapped &&
+		band(s.slot)==='2.4 GHz' && band(s.alternative_slot)==='5 GHz';
+	function clientBand(data,a,s) {
+		if (!s.movement && !candidate(a,s)) return band(s.slot);
+		const m=s.movement;
+		const inspect=()=>{
+			const rows=[[_('Access point'),policy.name(a)],[_('Band'),band(s.slot)]];
+			if (m) {
+				const previous=data.devices.find(other=>other.identity===m.ap);
+				rows.push([_('Observed moves'),m.count],[_('Previous access point'),previous?policy.name(previous):m.ap],
+					[_('Previous band'),band(m.slot)],[_('Previous slot'),m.slot],[_('Seconds since last move'),m.age]);
+			}
+			const content=[table([_('Client movement'),s.name||s.mac],rows)];
+			if (candidate(a,s))
+				content.push(E('p',{class:'description'},[text(_('This client previously used 5 GHz and has a strong 2.4 GHz signal. A matching 5 GHz network is configured here. Pipit has not requested a move.'))]));
+			content.push(E('div',{class:'right'},[cancelButton(_('Close'))]));
+			ui.showModal(_('Client movement'),[E('div',{class:'pipit-dialog'},content)]);
+		};
+		return E('div',{},[text(band(s.slot)),E('div',{},[button(candidate(a,s)?_('5 GHz candidate'):_('Observed moves')+' · '+m.count,inspect)])]);
+	}
 	const clients = listing(_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',
-		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
+		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['moved',_('Observed moves')], ['candidate',_('5 GHz candidate')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
 		_('Name, MAC, AP or SSID'), _('No clients reported yet'), data => data.devices.flatMap(a => a.stations.map(s => ({
-			key:a.identity+'/'+s.mac, tags:[band(s.slot), s.weak ? 'weak' : ''], search:[s.name,s.ip,s.mac,s.ssid,a.identity,a.name],
-			cells:[s.name,s.mac,[s.ip,s.ipv6].filter(Boolean).join(' · '),button(a.name||a.identity,()=>{go('aps'); aps.find(a.identity);}),band(s.slot),
+			key:a.identity+'/'+s.mac, tags:[band(s.slot), s.weak ? 'weak' : '',s.movement?'moved':'',candidate(a,s)?'candidate':''], search:[s.name,s.ip,s.mac,s.ssid,a.identity,a.name],
+			cells:[s.name,s.mac,[s.ip,s.ipv6].filter(Boolean).join(' · '),button(a.name||a.identity,()=>{go('aps'); aps.find(a.identity);}),clientBand(data,a,s),
 				openNetwork && s.ssid ? button(s.ssid,()=>openNetwork(s.ssid)) : s.ssid,s.vlan,
 				[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(' · '),
 				s.rssi == null ? null : s.rssi + ' dBm' + (s.weak ? ' · ' + _('Weak') : ''),

@@ -159,6 +159,14 @@ For E15 leave the management device and a control client off the list. Use the a
 
 For E16 the Modern simulation rejects type 118 after acknowledging a second-band slot. Use that simulation when physical failure evidence is absent. Avoid inducing a failure on a live AP. A reapply may interrupt service.
 
+For E17 start [the local stream](architecture.md#association-stream) before joining. Keep the stream private. Compare actual AP and band changes with Clients and the one-shot associations output. Check that reapplying a profile revokes the old generation, then reconnect the observer. The sanitized collector reports move counts and slot labels. It does not record raw stream events.
+
+For E18 use a short, authorized, single-client trial with visibility of both directions of RADIUS authentication and client DHCP on the same capture clock. Keep the original file private. Run `node tools/lab.js pcap FILE` locally. The admission section counts IPv4 UDP 1812 requests, accepts, rejects and challenges. It parses the [RADIUS header](https://www.rfc-editor.org/rfc/rfc2865.html#section-3) and checks [station identifiers](https://www.rfc-editor.org/rfc/rfc3580.html#section-3.21) without exporting their values. Called-Station-Id presence alone does not establish the SSID.
+
+A timing pair needs one request with an Ethernet Calling-Station-Id, one reverse-flow Access-Accept with the same identifier, and a matching DHCP chaddr. The first [DISCOVER or REQUEST](https://www.rfc-editor.org/rfc/rfc2132.html#section-9.6) on ports 68 → 67 with zero ciaddr counts, including a REQUEST without DISCOVER. The entire trial must fit in 30 seconds. Reused IDs, multiple requests for one client, challenge exchanges and duplicate replies can make timing ambiguous. Overflow beyond the 4096-entry tracking limits suppresses comparisons. Nanosecond captures are rounded down to microseconds.
+
+The signed gap in milliseconds is the first DHCP time minus the observed Access-Accept time. Negative means DHCP appeared earlier. beforeRequest is a subset of beforeAccept. Missing packets, independent DHCP renewals and unrelated RADIUS exchanges can invalidate a trial. The tool does not verify RADIUS authenticity or infer AP enforcement. No RADIUS server, admission hook, VLAN assignment or DHCP policy is enabled by this test.
+
 ## Stop and report
 
 Disconnect AP power, stop Pipit, restore discovery_only to 1 and enabled to 0, commit pipit and disable any lab boot registration. Restore switch settings. Keep the lab disconnected until old adoptions and test credentials have been reviewed. Stopping or forgetting does not restore AP settings. Restore a private backup through supported procedures before reuse.

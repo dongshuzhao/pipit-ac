@@ -1262,3 +1262,27 @@ msgstr "存取點回報不支援所選的無線模式。"
 
 msgid "160 MHz requires one AP with confirmed 5 GHz support and a channel from 36 to 64."
 msgstr "160 MHz 需選擇一個已確認支援此頻寬的 5 GHz 存取點，頻道為 36 至 64。"
+
+msgid "Observed moves"
+msgstr "觀測到的切換"
+
+msgid "Previous access point"
+msgstr "上一個存取點"
+
+msgid "Previous band"
+msgstr "上一個頻段"
+
+msgid "Previous slot"
+msgstr "上一個槽位"
+
+msgid "Seconds since last move"
+msgstr "距上次切換（秒）"
+
+msgid "Client movement"
+msgstr "用戶端切換紀錄"
+
+msgid "5 GHz candidate"
+msgstr "可考慮切換至 5 GHz"
+
+msgid "This client previously used 5 GHz and has a strong 2.4 GHz signal. A matching 5 GHz network is configured here. Pipit has not requested a move."
+msgstr "此用戶端曾使用 5 GHz，目前 2.4 GHz 訊號較強。此存取點已設定相符的 5 GHz 網路。Pipit 未主動要求切換。"

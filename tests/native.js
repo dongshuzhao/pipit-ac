@@ -46,6 +46,27 @@ async function call(method,value='',identity=id){
  c.on('data',b=>text+=b);
  c.write(JSON.stringify({method,identity,value})+'\n');await once(c,'end');return JSON.parse(text);
 }
+async function watch(){
+ const socket=net.connect(sock);
+ const messages=[];
+ let partial='';
+ socket.setEncoding('utf8');
+ socket.on('data',chunk=>{
+  const lines=(partial+chunk).split('\n');partial=lines.pop();
+  for(const line of lines){
+   assert(!line.includes(wlan.key));
+   const message=JSON.parse(line);
+   if(message.type!=='heartbeat')messages.push(message);
+  }
+ });
+ socket.write('{"method":"watch"}\n');
+ async function next(){
+  for(let i=0;!messages.length && i<250;i++)await delay(20);
+  assert(messages.length,'missing subscription message');
+  return messages.shift();
+ }
+ return {socket,next,messages};
+}
 function report(radios=1,version=0,limited=false,seven=false){
  const header=Buffer.alloc(16);
  header[0]=version;header[2]=seven?1:3;header.writeUInt32BE(seven?505821461:0x81234567,4);
@@ -140,8 +161,14 @@ async function exercise(){
   process.env.PIPIT_DEVICE='lo';
   process.env.PIPIT_IPV4='127.0.0.1';
   await start(['--uci']);
+  const watcher=cp.spawn(exe[0],[...exe.slice(1),'ctl','watch'],{
+   env:{...process.env,PIPIT_SOCKET:sock},timeout:15000});
+  const closed=once(watcher,'close');
+  const first=await once(watcher.stdout,'data');
+  assert.equal(JSON.parse(first[0]).type,'snapshot');
   assert(Array.isArray((await call('status')).devices));
   await stop();
+  assert.equal((await closed)[0],1); // EOF invalidates the stream.
   delete process.env.PIPIT_DEVICE;
   delete process.env.PIPIT_IPV4;
  }
@@ -473,6 +500,30 @@ async function exercise(){
  assert.equal(summary.devices[0].phase,'run');
  assert(!JSON.stringify(summary).includes(id));
  assert.equal(applied.apply_slots.radio1_wlan2.ssid,'Guest');
+ const feed=await watch();
+ const initial=await feed.next();
+ assert.equal(initial.type,'snapshot');
+ assert.deepEqual(initial.associations,[]);
+ let cursor=initial.sequence;
+ async function expectEvent(type){
+  const change=await feed.next();
+  assert.equal(change.type,type);
+  assert.equal(change.instance,initial.instance);
+  assert.equal(change.sequence,++cursor);
+  return change;
+ }
+ // Subscribers are bounded. A full subscriber list must leave status usable.
+ const idle=[];
+ for(let i=0;i<3;i++){
+  const peer=await watch();idle.push(peer);
+  assert.equal((await peer.next()).type,'snapshot');
+  peer.socket.pause();
+ }
+ const overflow=await watch();
+ assert.match((await overflow.next()).error,/limit/);
+ assert.equal((await call('associations')).sequence,cursor);
+ idle.forEach(p=>p.socket.destroy());
+ let sequence=10;
  // Upgrade an existing 2.4 GHz definition and then narrow it again.
  // The unchanged slot must never receive a delete or rekey.
  const dualRows=rows.map(row=>row===rows[1]?paired:row);
@@ -509,6 +560,29 @@ async function exercise(){
    assert.deepEqual(view.networks.filter(n=>n.ssid==='Lab').map(n=>n.slot),
     adding?['radio1_wlan1','radio2_wlan3']:['radio1_wlan1']);
    assert(!JSON.stringify(view).includes(wlan.key));
+   if(adding){
+    const high='0203020000000003',low='0101020000000003';
+    await stationEvent(2,high+'ffffffd000000000');
+    const joined=await expectEvent('join');
+    assert.equal(joined.slot,'radio2_wlan3');
+    await stationEvent(2,low+'ffffffcc00000000');
+    const moved=await expectEvent('move');
+    assert.equal(moved.previous_generation,joined.generation);
+    assert.equal(moved.previous_slot,joined.slot);
+    assert.equal(moved.ssid,'Lab');
+    const mobile=(await device()).stations[0];
+    assert.equal(mobile.movement.count,1);
+    assert.equal(mobile.alternative_slot,joined.slot);
+    const redacted=require('../tools/lab').observer()(await call('status'));
+    assert.equal(redacted.devices[0].stations[0].moves,1);
+    assert(!JSON.stringify(redacted).includes(joined.mac));
+    await stationEvent(3,high);
+    await stationEvent(2,low+'ffffffaa00000000');
+    assert.equal((await expectEvent('refresh')).previous_generation,moved.generation);
+    assert.equal((await device()).stations[0].alternative_slot,undefined);
+   } else {
+    assert.equal((await expectEvent('leave')).reason,'invalidated');
+   }
   }
   // A discovery flag alone or a join without 160 MHz must never enable it.
   const wideRows=[...rows,{...rf,ap:id,width:160}];
@@ -539,9 +613,15 @@ async function exercise(){
  assert.equal(firstJoin.toString('hex'),'00104300000000000000000a0700290000210004000000000025001a1234567800040004001001010200000000030000000000000000');
  assert.equal((await call('status')).devices[0].stations[0].ssid,'Lab');
  const station=(await call('status')).devices[0].stations[0];
+ const live=await expectEvent('join');
+ assert.equal(live.generation,station.generation);
+ const resumed=await watch();
+ const snapshot=await resumed.next();
+ assert.equal(snapshot.sequence,cursor);
+ assert.equal(snapshot.associations[0].generation,live.generation);
+ resumed.socket.destroy();
  assert(station.weak && station.since && station.vlan===19);
  assert((await call('client_name','Desk',station.mac)).ok);
- let sequence=10;
  function eventFrame(type,hex,seq){
   const v=Buffer.from(hex,'hex');
   const h=Buffer.from('001043000000000000000009080000000025000012345678000000000000','hex');
@@ -570,12 +650,18 @@ async function exercise(){
  const refusedExt=await stationEvent(138,denied+'ffffffcc0100000006000000022000');
  assert.equal(refusedExt.subarray(38).toString('hex'),denied+'000000250100000000');
  assert.equal((await device()).declined_requests,2);
+ assert.equal((await call('associations')).sequence,cursor);
  assert.equal((await device()).stations.length,1);
  assert.equal((await call('associations')).associations.length,1);
  config(rows);server.kill('SIGHUP');await delay(350);
  tls.stdin.write(deniedFrame);
  assert.equal((await take()).readUInt32BE(46),0);
+ const accepted=await expectEvent('join');
  await stationEvent(3,denied);
+ const departure=await expectEvent('leave');
+ assert.equal(departure.reason,'departure');
+ assert.equal(departure.generation,accepted.generation);
+ feed.socket.destroy();
  await delay(1200);
  // Vendor 84. The records have different strides, and WLAN data must
  // never create an association or disclose a BSSID.

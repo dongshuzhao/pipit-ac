@@ -68,7 +68,99 @@ function control(data, toController, counts) {
   return true;
 }
 
-function packet(frame, out) {
+// Offline timing evidence only. Never output addresses, attributes or packet bytes.
+// Match only a single unambiguous request/response per client in a short trial.
+function admission() {
+  const requests = new Map(), clients = new Map();
+  const summary = {requests:0, accepts:0, rejects:0, challenges:0, malformed:0,
+    withStation:0, withCalledStation:0, dhcpStarts:0, ambiguous:0, overflow:false,
+    beforeRequest:0, beforeAccept:0, afterAccept:0, simultaneous:0, minGapMs:null, maxGapMs:null};
+  function client(mac) {
+    if (!clients.has(mac)) {
+      if (clients.size >= 4096) { summary.overflow=true; return {}; }
+      clients.set(mac,{});
+    }
+    return clients.get(mac);
+  }
+  function dhcp(b,time) {
+    if (b.length < 244 || b[0]!==1 || b[1]!==1 || b[2]!==6 || b.readUInt32BE(236)!==0x63825363) return;
+    let type=0;
+    for (let i=240;i<b.length;) {
+      const key=b[i++];
+      if (key===255) break;
+      if (!key) continue;
+      if (i>=b.length) return;
+      const size=b[i++];
+      if (i+size>b.length) return;
+      if (key===53) {
+        if (type || size!==1) return;
+        type=b[i];
+      }
+      i+=size;
+    }
+    if (b.readUInt32BE(12)!==0 || (type!==1 && type!==3)) return;
+    const mac=b.toString('hex',28,34);
+    if ((b[28]&1) || mac==='000000000000') return;
+    summary.dhcpStarts++;
+    const row=client(mac);
+    if (row.first==null || time<row.first) row.first=time;
+  }
+  function radius(b,time,tuple,request) {
+    if (b.length<20 || b.readUInt16BE(2)!==b.length || b.length>4096) return summary.malformed++;
+    const code=b[0], key=tuple+'/'+b[1];
+    let mac, called=false;
+    for (let i=20;i<b.length;) {
+      const n=b[i+1];
+      if (!n || n<2 || i+n>b.length) return summary.malformed++;
+      if (request && b[i]===31) {
+        if (mac!==undefined) return summary.malformed++;
+        const text=b.toString('latin1',i+2,i+n);
+        mac=/^(?:[a-f0-9]{2}([:-])(?:[a-f0-9]{2}\1){4}[a-f0-9]{2}|[a-f0-9]{12})$/i.test(text)
+          ? text.toLowerCase().replace(/[:-]/g,'') : '';
+      }
+      if (b[i]===30 && n>2) called=true;
+      i+=n;
+    }
+    if (request) {
+      if (code!==1) return;
+      summary.requests++;
+      if (called) summary.withCalledStation++;
+      if (requests.size>=4096) { summary.overflow=true; return; }
+      const prior=requests.get(key);
+      if (prior) prior.ambiguous=true;
+      let row={};
+      if (mac && mac!=='000000000000' && !(parseInt(mac.slice(0,2),16)&1)) {
+        summary.withStation++;
+        row=client(mac);
+        if (prior || row.sent!=null) row.ambiguous=true;
+        row.sent=time;
+      }
+      requests.set(key,row);
+    } else if ([2,3,11].includes(code)) {
+      summary[code===2?'accepts':code===3?'rejects':'challenges']++;
+      const row=requests.get(key);
+      if (!row) return;
+      if (row.reply!=null || code!==2 || time<row.sent) row.ambiguous=true;
+      row.reply=time;
+    }
+  }
+  function finish() {
+    for (const row of clients.values()) {
+      if (row.ambiguous) { summary.ambiguous++; continue; }
+      if (summary.overflow || row.reply==null || row.first==null ||
+          Math.max(row.first,row.reply)-Math.min(row.sent,row.first)>30000000) continue;
+      if (row.first<row.sent) summary.beforeRequest++;
+      const gap=(row.first-row.reply)/1000;
+      summary[gap<0?'beforeAccept':gap>0?'afterAccept':'simultaneous']++;
+      summary.minGapMs=Math.min(summary.minGapMs??gap,gap);
+      summary.maxGapMs=Math.max(summary.maxGapMs??gap,gap);
+    }
+    return summary;
+  }
+  return {radius,dhcp,finish};
+}
+
+function packet(frame, out, timing, time) {
   if (frame.length < 14) return false;
   let p = 14, type = frame.readUInt16BE(12);
   while (type === 0x8100 || type === 0x88a8) {
@@ -81,10 +173,18 @@ function packet(frame, out) {
   if (frame[p + 9] !== 17) return true;
   const ihl = (frame[p] & 15) * 4, end = p + frame.readUInt16BE(p + 2);
   if (ihl < 20 || end > frame.length || (frame.readUInt16BE(p + 6) & 0x3fff)) return false;
+  const from=frame.readUInt32BE(p+12), to=frame.readUInt32BE(p+16);
   p += ihl;
   if (p + 8 > end || p + frame.readUInt16BE(p + 4) !== end) return false;
   const src = frame.readUInt16BE(p), dst = frame.readUInt16BE(p + 2);
-  if (dst === 67 && src === 68) out.toDhcpServer++;
+  if (dst === 67 && src === 68) {
+    out.toDhcpServer++;
+    timing.dhcp(frame.subarray(p+8,end),time);
+  } else if (dst===1812 || src===1812) {
+    const request=dst===1812 && (src!==1812 || frame[p+8]===1);
+    const tuple=request?[from,src,to,dst]:[to,dst,from,src];
+    timing.radius(frame.subarray(p+8,end),time,tuple.join('/'),request);
+  }
   else if (dst === 68 && src === 67) out.fromDhcpServer++;
   else if (dst === 5246 || src === 5246) {
     if (dst === src) return false;
@@ -108,15 +208,18 @@ function summarize(path) {
     handshake: 0, alert: 0, application: 0, clientHellos: 0, serverHellos: 0, cookieChallenges: 0 });
   const out = { frames: 0, truncated: 0, unparsed: 0, toDhcpServer: 0, fromDhcpServer: 0,
     toController: direction(), fromController: direction(), dataPort: 0 };
+  const timing=admission(), nano=['4d3cb2a1','a1b23c4d'].includes(magic);
   for (let p = 24; p < data.length;) {
+    const time=u32(p)*1000000+Math.floor(u32(p+4)/(nano?1000:1));
     const size = u32(p + 8), original = u32(p + 12);
     p += 16;
     if (p + size > data.length || size > original) throw Error();
     out.frames++;
     if (size < original) out.truncated++;
-    else if (!packet(data.subarray(p, p + size), out)) out.unparsed++;
+    else if (!packet(data.subarray(p, p + size), out, timing, time)) out.unparsed++;
     p += size;
   }
+  out.admission=timing.finish();
   return out;
 }
 module.exports = { summarize };

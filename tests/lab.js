@@ -18,7 +18,7 @@ const state = {
       radio2_wlan3: { ssid: secret, op: 'set', code: 0, state: 'confirmed' } },
     multi_link_requests: [{ mld: secret, station: secret, links: [{peer:secret},{peer:secret}] }],
     statistics: { age: 3, radios: [{ channel: secret }], wlans: [{ name: secret }] },
-    stations: [{ mac: secret, name: secret, slot: 'radio1_wlan1', mapped: true, evidence: 'join' }] }]
+    stations: [{ movement:{ap:secret,count:2,slot:'radio2_wlan1'},alternative_slot:secret,mac: secret, name: secret, slot: 'radio1_wlan1', mapped: true, evidence: 'join' }] }]
 };
 function run(args, input) {
   fs.writeFileSync(dir + '/stdin', input || '');
@@ -49,8 +49,9 @@ function capture(le, frames) {
   const write = le ? 'writeUInt32LE' : 'writeUInt32BE';
   header[write](0xa1b2c3d4, 0);
   header[write](1, 20);
-  const records = frames.map(([b, extra = 0]) => {
+  const records = frames.map(([b, extra = 0, micros=0]) => {
     const h = Buffer.alloc(16);
+    h[write](micros,4);
     h[write](b.length, 8);
     h[write](b.length + extra, 12);
     return Buffer.concat([h, b]);
@@ -68,6 +69,9 @@ try {
   assert.deepEqual(snapshotDevice.channel_checks,[{radio:1,match:false}]);
   assert.equal(snapshotDevice.declined_requests,2);
   assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});
+  assert.equal(snapshotDevice.stations[0].moves,2);
+  assert.equal(snapshotDevice.stations[0].previous_slot,'radio2_wlan1');
+  assert.equal(snapshotDevice.stations[0].alternative_slot,null);
   const diag = snapshotDevice.dtls;
   assert.equal(diag.last_failure.reason,'certificate');
   assert.equal(diag.last_failure.alert,48);
@@ -123,6 +127,38 @@ try {
     assert.equal(out.toDhcpServer,1);
     assert.equal(out.fromDhcpServer,1);
     assert.deepEqual(JSON.parse(run(['pcap',dir + '/test']).stdout),out);
+  }
+  // Compare Access-Accept and the first DHCP packet without exporting identifiers.
+  function radius(code, attrs=Buffer.alloc(0)) {
+    const b=Buffer.alloc(20);
+    b[0]=code;b[1]=7;b.writeUInt16BE(20+attrs.length,2);
+    return code===1?frame(40100,1812,Buffer.concat([b,attrs])):frame(1812,40100,b);
+  }
+  const mac=Buffer.from('02000000000a','hex');
+  const idText=mac.toString('hex').match(/../g).join('-');
+  const attrs=Buffer.concat([Buffer.from([31,19]),Buffer.from(idText),Buffer.from([30,2+secret.length]),Buffer.from(secret)]);
+  const discover=Buffer.alloc(244);
+  discover.set([1,1,6]);mac.copy(discover,28);discover.writeUInt32BE(0x63825363,236);
+  discover.set([53,1,1,255],240);
+  const dhcp=frame(68,67,discover), access=radius(1,attrs);
+  for(const le of [true,false]){
+    const trial=(code,delta)=>capture(le,[[access],[radius(code),0,20000],[dhcp,0,20000+delta]]).admission;
+    const yes=trial(2,5000);
+    assert.equal(yes.withStation,1);assert.equal(yes.withCalledStation,1);
+    assert.equal(yes.afterAccept,1);assert.equal(yes.minGapMs,5);
+    assert(!JSON.stringify(yes).includes(idText));
+    assert.equal(run(['pcap',dir+'/test']).status,0);
+    assert.equal(trial(2,-3000).maxGapMs,-3);
+    assert.equal(capture(le,[[dhcp],[access,0,2000],[radius(2),0,6000]]).admission.beforeRequest,1);
+    const request=Buffer.from(discover);request[242]=3;
+    assert.equal(capture(le,[[access],[radius(2),0,100],[frame(68,67,request),0,200]]).admission.minGapMs,0.1);
+    request[12]=1;
+    assert.equal(capture(le,[[access],[radius(2)],[frame(68,67,request)]]).admission.dhcpStarts,0);
+    assert.equal(trial(2,0).simultaneous,1);
+    assert.equal(trial(3,5000).minGapMs,null);
+    assert.equal(trial(11,5000).challenges,1);
+    assert.equal(capture(le,[[access],[access],[radius(2)],[dhcp]]).admission.ambiguous,1);
+    assert.equal(capture(le,[[radius(1,Buffer.from([31,40]))]]).admission.malformed,1);
   }
   function record(type, body, epoch = 0) {
     const h = Buffer.alloc(17);
