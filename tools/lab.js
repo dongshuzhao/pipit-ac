@@ -103,7 +103,14 @@ async function watch(host, seconds) {
     const key = JSON.stringify(state);
     if (key !== previous) console.log(JSON.stringify({ seconds: elapsed(), ...state }));
     previous = key;
-    await delay(Math.min(5000, Math.max(0, seconds * 1000 - (performance.now() - start))));
+    // A fractional timer can wake just before the deadline. Never start
+    // another SSH request when the next poll falls outside the window.
+    const remaining = seconds * 1000 - (performance.now() - start);
+    if (remaining <= 5000) {
+      if (remaining > 0) await delay(Math.ceil(remaining));
+      break;
+    }
+    await delay(5000);
   } while (performance.now() - start < seconds * 1000);
   console.log(JSON.stringify({ seconds: elapsed(), samples, errors }));
   if (!samples || state.unavailable) process.exitCode = 1;
