@@ -9,6 +9,7 @@ const { summarize } = require('../tools/lab-pcap');
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
 const secret = 'private-fixture';
 const state = {
+  allowlist_active:true, temporary_blocks:[{mac:secret,seconds:40}],
   instance: secret, discovery_only: false, counters: { discovery_requests: 3, discovery_responses: 1 },
   devices: [{ identity: secret, driver: 'legacy', phase: 'run', connected: true,
     transport: { version: 'DTLSv1.2' }, status: 'adopted', provision_status: 'confirmed',
@@ -65,7 +66,10 @@ try {
     last_failure: {attempt:1,state:'failed',stage:'certificate',reason:'certificate',
       alert_from:'ap',alert:48,retransmits:2,debug:secret}};
   const input = JSON.stringify(state);
-  const snapshotDevice = JSON.parse(run(["snapshot"], input).stdout).devices[0];
+  const snapshot = JSON.parse(run(["snapshot"], input).stdout);
+  assert.equal(snapshot.allowlist_active,true);
+  assert.equal(snapshot.temporary_blocks,1);
+  const snapshotDevice = snapshot.devices[0];
   assert.deepEqual(snapshotDevice.channel_checks,[{radio:1,match:false}]);
   assert.equal(snapshotDevice.declined_requests,2);
   assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});

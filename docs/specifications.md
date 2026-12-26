@@ -29,7 +29,7 @@ The packaged service defaults to disabled with passive discovery selected. In st
 | Wireless modes | Inherited | 2.4 GHz b, g, bg, n, bgn, bgnax and 5 GHz a, n, an, anac, anacax |
 | Relative TX power | Inherited | 1–10 |
 | Channel width | Inherited | Auto, 20, 40, 80 or capability-checked 160 MHz |
-| Single-link association refusals | Controller-wide deny list | Same list of up to 256 unicast MACs |
+| Single-link association refusals | Controller-wide allow and deny lists plus temporary blocks | Same limit of 256 unicast addresses per list or timer set |
 
 Both drivers accept SSIDs of 1–32 bytes and enabled network passphrases of 8–63 bytes. VLAN 0 means untagged. Tagged IDs range from 1 to 4094. A client limit of 0 selects the driver default. Per-SSID values do not increase the AP's aggregate capacity. Probe sends no WLAN provisioning commands.
 

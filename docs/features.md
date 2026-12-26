@@ -60,13 +60,13 @@ See [controller specifications](specifications.md) for driver limits and [firmwa
 | Client inventory and signal | Implemented | Aliases, search, filters, IPv4/IPv6 observations, RSSI and first-seen time. VLAN comes from the mapped WLAN. |
 | Link and traffic reports | Implemented | Rate, throughput, retry, loss and increments when supplied. No persistent traffic totals or charts. |
 | Association snapshot and local subscription | Implemented | [Ownership rules](architecture.md#station-ownership) exclude departed clients and unconfirmed mappings. The local watch command streams a snapshot followed by numbered changes. Neither guarantees ordering with DHCP. |
-| Authentication and association replies | Partial | An optional controller-wide deny list declines new single-link associations by MAC. AP enforcement is unverified. Probe and multi-link requests are excluded. |
-| Individual disconnect, allowlist and temporary blocks | Missing | Declining an association does not disconnect an existing client. |
+| Authentication and association replies | Partial | Optional controller-wide allow and deny lists and temporary blocks apply to new single-link associations by MAC. AP enforcement is unverified. Probe and multi-link requests are excluded. |
+| Individual disconnect | Missing | Declining an association does not disconnect an existing client. |
 | Weak signal monitoring | Implemented | Separate warning thresholds per band and recent events. |
 | Weak-client admission and removal thresholds | Encoded | Modern AP settings. No coordinated steering. |
 | Movement and band suggestions | Partial | Clients displays previous AP, band, slot and move count. A 5 GHz suggestion uses recent evidence and matching assignments. No steering command is sent. |
 | 802.11k/v/r and load balancing | Missing | No coordinated AP selection or client handoff. |
-| Channel planning | Partial | Local suggestions use connected client counts and channel pools. LuCI shows recent measured channel and load alongside the plan where the radio mapping is clear. No spectrum scan, automatic application, power optimization or schedule. |
+| Channel planning | Partial | Local suggestions balance client counts and use recent load to resolve ties when all selected channels have reports. LuCI shows recent measured channel and load alongside the plan where the radio mapping is clear. No spectrum scan, automatic application, power optimization or schedule. |
 | Mesh pairing, backhaul and physical topology | Missing | A mesh flag can appear in capability reports. |
 | AP Ethernet ports, trunk configuration, PoE and IPTV bridging | Missing | A trunk flag can appear in capability reports. |
 | Enterprise WLANs, 802.1X, RADIUS and captive portal | Missing | No authentication server, accounting or portal policy. |

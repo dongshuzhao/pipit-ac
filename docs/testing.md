@@ -181,3 +181,9 @@ Keep **one file per AP model** in [docs/reports/](reports/). A different router,
 2. Group runs under a hardware revision and firmware heading. Append a unique run heading with the UTC date, Pipit commit and attempt number. Keep prior observations. Follow the [worked example](reports/example.md).
 3. Record the host model, OS, package versions, driver, topology, client conditions and collection method within the run. Include all [five stages](compatibility.md#recording-a-hardware-result), case IDs, attempts, relative timings, first failure and next experiment. Keep raw evidence outside Git. Label stock observations separately.
 4. Link the matching matrix row to the run heading. Only mark Verified when all stages pass on the same AP revision, firmware and Pipit build. For a new file add its path to `tools/source-files` in bytewise sort order. Follow the [privacy checks](../CONTRIBUTING.md#pre-push-privacy-check) and submit related changes together.
+
+## Admission and channel planning
+
+For E19 keep a wired management path. Test with two spare clients and stable addresses. Compare the allowlist indicator, temporary block count and per-session refusal counts in sanitized lab snapshots with actual association outcomes. Verify a duplicate request after a policy change receives the new decision. Check removal, automatic expiry, reload and restart separately. Restore the original configuration. A refusal counter alone cannot prove AP enforcement. Probe and multi-link requests remain outside this test.
+
+For E20 compare the preview with [the assignment rules](openwrt.md). Verify a busy radio is placed before quieter ones. Remove a channel report or let it age to 120 seconds and check that partial measurements no longer affect ties. The preview should leave UCI unchanged. Offline coverage lives in `tests/view.js`.

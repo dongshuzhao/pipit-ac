@@ -93,12 +93,29 @@ function planRows(devices) {
 
 function suggest(radios, pools) {
 	const loads = pools.map(pool => new Map(pool.map(n => [n,0])));
-	return radios.map(({index,clients}) => {
-		const load = loads[index];
-		const channel = pools[index].reduce((a,b) => load.get(a) <= load.get(b) ? a : b);
-		load.set(channel,load.get(channel)+1+clients);
-		return channel;
-	});
+	// Place busy radios first. Compare only fresh measurements and only
+	// when every candidate has a sample. Unknown utilization isn't zero.
+	const observed = pools.map(()=>new Map());
+	for (const {index,measured,load} of radios) {
+		if (loads[index].has(measured) && Number.isFinite(load) && load>=0 && load<=100)
+			observed[index].set(measured,Math.max(observed[index].get(measured)??0,load));
+	}
+	const result = [];
+	const order = radios.map((r,i)=>i).sort((a,b)=>radios[b].clients-radios[a].clients);
+	for (const i of order) {
+		const {index,clients,channel} = radios[i];
+		const weights = loads[index], samples = observed[index];
+		const complete = samples.size===weights.size;
+		const choice = pools[index].reduce((a,b)=>{
+			const delta = weights.get(a)-weights.get(b) ||
+				(complete && samples.get(a)-samples.get(b));
+			if (delta) return delta<0 ? a : b;
+			return Number(channel)===b ? b : a;
+		});
+		weights.set(choice,weights.get(choice)+1+clients);
+		result[i] = choice;
+	}
+	return result;
 }
 
 return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, networkSlots, planRows, suggest});

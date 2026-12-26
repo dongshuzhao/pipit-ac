@@ -53,6 +53,8 @@ function observer() {
     }
     return {
       controller: epoch, passive: s.discovery_only,
+      allowlist_active: s.allowlist_active === true,
+      temporary_blocks: Array.isArray(s.temporary_blocks) ? s.temporary_blocks.length : 0,
       requests: s.counters.discovery_requests, replies: s.counters.discovery_responses,
       reload: pick(s.config_reload?.result, ['accepted','failed']),
       devices: s.devices.map(d => ({

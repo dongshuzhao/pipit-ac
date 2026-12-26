@@ -189,7 +189,7 @@ struct Config {
     require(bw < 3 || mode == 8 || mode == 10, "80/160 MHz require 5 GHz AC or AX");
     require(val(d, "channel") != "165", "Channel 165 requires 20 MHz or auto");
   }
-  set<string> deny;
+  set<string> deny, allow;
   map<pair<string, int>, J> overrides;
   int rebootDay = -1, rebootSecond = 0;
   int warn[2] = {-65, -70};
@@ -215,8 +215,11 @@ struct Config {
                 "Invalid controller");
         device = val(r, "interface");
         discoveryOnly = number(val(r, "discovery_only", "0"), 0, 1);
-        if (r.contains("deny_mac")) {
-          auto ids = r.at("deny_mac");
+        for (auto key : {"deny_mac", "allow_mac"}) {
+          if (!r.contains(key))
+            continue;
+          auto &list = string(key) == "deny_mac" ? deny : allow;
+          auto ids = r.at(key);
           if (ids.is_string())
             ids = J::array({ids});
           require(ids.is_array() && ids.size() <= 256, "Invalid admission list");
@@ -225,7 +228,7 @@ struct Config {
             auto addr = deviceId(entry.get<string>());
             const auto bytes = rawmac(addr);
             require(bytes != string(6, 0) && !(u(bytes, 0) & 1) &&
-                        deny.insert(addr).second, "Invalid or repeated client MAC");
+                        list.insert(addr).second, "Invalid or repeated client MAC");
           }
         }
         monitor = number(val(r, "monitor", "0"), 0, 1);

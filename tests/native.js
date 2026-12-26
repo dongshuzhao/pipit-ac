@@ -127,7 +127,7 @@ async function exercise(){
   [main,{...rf,power:0}],[main,{...rf,width:160}],[main,{...rf,ap:id,width:160,channel:149}],
   [main,{...rf,mode:'a',width:'auto'}],[main,{...rf,width:40,channel:165}],
   [main,{...rf,width:80,ap:id},{...rf,mode:'an'}],[main,{...rf,radio:1,width:80}],
-  [{...main,deny_mac:[id,id]}],[{...main,deny_mac:id.replace(/^02/, '01')}],
+  [{...main,allow_mac:[id,id]}],[{...main,allow_mac:"bad"}],[{...main,deny_mac:[id,id]}],[{...main,deny_mac:id.replace(/^02/, '01')}],
   [main,{...paired,slot_5g:'radio1_wlan3'}],
   [main,{...paired,slot:'radio2_wlan1'}],[main,{...paired,slot_5g:'radio2_wlan8'}],
   [main,paired,{...wlan,slot:paired.slot_5g}],
@@ -653,12 +653,34 @@ async function exercise(){
  assert.equal((await call('associations')).sequence,cursor);
  assert.equal((await device()).stations.length,1);
  assert.equal((await call('associations')).associations.length,1);
- config(rows);server.kill('SIGHUP');await delay(350);
+ const target='02:00:00:00:00:aa';
+ config([{...main,allow_mac:id},...rows.slice(1)]);
+ server.kill('SIGHUP');await delay(350);
+ assert.equal((await call('status')).allowlist_active,true);
+ tls.stdin.write(deniedFrame);assert.deepEqual(await take(),refusal);
+ assert((await call('block_client','86401',target)).error);
+ assert((await call('block_client','30',id.replace(/^02/,'01'))).error);
+ assert((await call('block_client','300',target)).ok);
+ config([{...main,allow_mac:[id,target]},...rows.slice(1)]);
+ server.kill('SIGHUP');await delay(350);
+ const blocks=(await call('status')).temporary_blocks;
+ assert.equal(blocks.length,1);
+ assert.equal(blocks[0].mac,target);
+ assert(blocks[0].seconds>0 && blocks[0].seconds<=300);
+ tls.stdin.write(deniedFrame);assert.deepEqual(await take(),refusal);
+ assert((await call('block_client','0',target)).ok);
+ assert.deepEqual((await call('status')).temporary_blocks,[]);
+ assert((await call('block_client','2',target)).ok);
+ tls.stdin.write(deniedFrame);assert.deepEqual(await take(),refusal);
+ await delay(2100);
  tls.stdin.write(deniedFrame);
  assert.equal((await take()).readUInt32BE(46),0);
  const accepted=await expectEvent('join');
  await stationEvent(3,denied);
  const departure=await expectEvent('leave');
+ assert.deepEqual((await call('status')).temporary_blocks,[]);
+ config(rows);server.kill('SIGHUP');await delay(350);
+ assert.equal((await call('status')).allowlist_active,false);
  assert.equal(departure.reason,'departure');
  assert.equal(departure.generation,accepted.generation);
  feed.socket.destroy();

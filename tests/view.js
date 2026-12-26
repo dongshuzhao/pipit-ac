@@ -252,10 +252,17 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(await loadCatalogModule(async()=>({ok:true,json(){throw Error('invalid');}})).load(),null);
 	admin = false;
 	data.config_reload = {result:'failed'};
+	data.allowlist_active=true;
+	data.temporary_blocks=[{mac:'02:00:00:00:00:ac',seconds:20}];
 	const monitor = await view.render();
 	assert.equal(fields.length,0);
 	assert.equal(configReads,0);
 	assert(!monitor.button('Manage'));
+	assert(monitor.textContent.includes('Client allowlist active'));
+	assert(monitor.textContent.includes('Temporary blocks'));
+	assert(!monitor.button('Remove temporary block'));
+	delete data.allowlist_active;
+	delete data.temporary_blocks;
 	assert.equal(catalogRequests,0);
 	assert([...monitor.walk()].some(n => n.role === 'status' &&
 		n.children.includes('Pipit could not finish reloading settings. Check the system log before retrying.')));
@@ -428,6 +435,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(heading.children[1], 'Pipit AP Controller');
 	assert.deepEqual(fs.readFileSync('luci-app-pipit/htdocs' + logo.src),
 		fs.readFileSync('design/pipit/pipit.svg'));
+	assert.equal(optionsByName.allow_mac.validate('main',['02:00:00:00:00:ab']),true);
+	assert.notEqual(optionsByName.allow_mac.validate('main',['02:00:00:00:00:ab','02:00:00:00:00:ab']),true);
 	const checkDeny=values=>optionsByName.deny_mac.validate('main',values);
 	assert.equal(checkDeny(['02:00:00:00:00:AB']),true);
 	for(const invalid of [[Array(6).fill('01').join(':')],[Array(6).fill('00').join(':')],['02:00:00:00:00:AB','02:00:00:00:00:ab']])
@@ -970,10 +979,17 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(policy.suggest(radios,[[6],[36]]),[6,6,6,36]);
 	radios[0].clients=5;
 	assert.deepEqual(policy.suggest(radios,[[1,6],[36]]),[1,6,6,36]);
+	const busy=[{index:0,clients:1,channel:'6',measured:6,load:10},
+		{index:0,clients:8,channel:'1',measured:1,load:90},{index:0,clients:2,channel:'6'}];
+	assert.deepEqual(policy.suggest(busy,[[1,6]]),[1,6,1]);
+	busy[0].load=null;
+	assert.deepEqual(policy.suggest(busy,[[1,6]]),[6,1,6]);
+	busy[0].load=90;
+	assert.deepEqual(policy.suggest(busy,[[1,6]]),[6,1,6]);
 	// Ubus action access does not grant permission to edit wireless settings.
 	const formMap = form.Map;
 	form.Map = class extends formMap { constructor(){super();this.readonly=true;} };
-	statusOverride={...data,devices:[{...data.devices[0],stations:[{mac:id,ssid:'Lab',slot:'radio1_wlan1'}]}],
+	statusOverride={...data,temporary_blocks:[],devices:[{...data.devices[0],stations:[{mac:id,ssid:'Lab',slot:'radio1_wlan1'}]}],
 		events:Array.from({length:11},(_,i)=>({title:'Test '+i,time:i,identity:id}))};
 	const restricted=await view.render();
 	assert(!view.editor);
@@ -989,6 +1005,16 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	restricted.button('Download events').click();
 	assert(modal.button('Cancel').hasAttribute('data-modal-cancel'));
 	modal.button('Cancel').click();
+	restricted.button('Block temporarily').click();
+	statusOverride.temporary_blocks=[{mac:id,seconds:300}];
+	await modal.button('Block temporarily').click();
+	assert.deepEqual(call,['block_client',id,'300']);
+	assert(!restricted.button('Block temporarily'));
+	restricted.button('Remove temporary block').click();
+	statusOverride.temporary_blocks=[];
+	await modal.button('Remove temporary block').click();
+	assert.deepEqual(call,['block_client',id,'0']);
+	assert(!restricted.button('Remove temporary block'));
 	restricted.button('Rename').click();
 	const newName=modal.querySelector('input');
 	newName.value='  New name  ';

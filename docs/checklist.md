@@ -115,6 +115,8 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E16 | Inspect a naturally failed provisioning attempt or simulate a rejection after a successful slot operation. | Verify failed step, code, completed and skipped counts. Confirm a full retry clears the record. | |
 | E17 | Observe a test client on both bands and switch between APs. | Compare stream generations, movement history and reconnect snapshot. A delayed departure from the old slot must leave the new binding intact. | |
 | E18 | On an isolated untagged lab network, compare RADIUS and first DHCP timing with one test client. | Record aggregate counts, visibility gaps and signed timing ranges. Leave unobserved if either exchange is missing. | |
+| E19 | On isolated managed APs, compare new single-link requests from a listed and an unlisted client. Temporarily block the listed client. | Record replies, actual reconnects, expiry and removal. Check existing connections and restore empty lists. | |
+| E20 | Preview staggered channels on multiple Modern APs. | Compare tie breaking with complete and partial recent load samples. Check that no setting changes. | |
 
 ### OpenWrt and LuCI
 

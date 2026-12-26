@@ -441,8 +441,6 @@ msgstr "计算预览"
 msgid "Stagger channels"
 msgstr "错开信道"
 
-msgid "Spread APs across selected channels using reported client counts."
-msgstr "根据上报的客户端数量，将 AP 分散到选定的信道上。"
 
 msgid "Shared channel"
 msgstr "共享信道"
@@ -1286,3 +1284,45 @@ msgstr "可考虑切换至 5 GHz"
 
 msgid "This client previously used 5 GHz and has a strong 2.4 GHz signal. A matching 5 GHz network is configured here. Pipit has not requested a move."
 msgstr "此终端曾使用 5 GHz，当前 2.4 GHz 信号较强。本接入点已配置匹配的 5 GHz 网络。Pipit 未主动请求切换。"
+
+msgid "Allow only these clients"
+msgstr "仅允许以下终端"
+
+msgid "Leave empty to allow unlisted clients. Adding one address declines all other new single-link associations. Declines and temporary blocks take priority."
+msgstr "留空则允许未列出的终端。添加地址后，将拒绝列表以外的所有新单链路关联。拒绝列表和临时封禁优先。"
+
+msgid "Remove temporary block"
+msgstr "解除临时封禁"
+
+msgid "Block temporarily"
+msgstr "临时封禁"
+
+msgid "Temporary blocks"
+msgstr "临时封禁列表"
+
+msgid "Seconds remaining"
+msgstr "剩余秒数"
+
+msgid "Duration"
+msgstr "持续时间"
+
+msgid "5 minutes"
+msgstr "5 分钟"
+
+msgid "1 hour"
+msgstr "1 小时"
+
+msgid "24 hours"
+msgstr "24 小时"
+
+msgid "Configured admission rules still apply."
+msgstr "已配置的准入规则仍然生效。"
+
+msgid "Decline new single-link associations on all managed APs. Existing connections stay active. Restarting the controller clears temporary blocks."
+msgstr "在所有受管接入点上拒绝新的单链路关联。现有连接不受影响。重启控制器将清除临时封禁。"
+
+msgid "Place busy radios first. Break ties using recent load if all selected channels have reports, then prefer the configured channel."
+msgstr "优先分配终端较多的射频。分配权重相同时，若所有选定信道均有近期报告，则优先选择负载较低的信道，最后优先保留已配置信道。"
+
+msgid "Client allowlist active"
+msgstr "终端允许列表已启用"

@@ -441,8 +441,6 @@ msgstr "計算預覽"
 msgid "Stagger channels"
 msgstr "錯開頻道"
 
-msgid "Spread APs across selected channels using reported client counts."
-msgstr "根據回報的用戶端數量，將 AP 分散到選定的頻道上。"
 
 msgid "Shared channel"
 msgstr "共享頻道"
@@ -1286,3 +1284,45 @@ msgstr "可考慮切換至 5 GHz"
 
 msgid "This client previously used 5 GHz and has a strong 2.4 GHz signal. A matching 5 GHz network is configured here. Pipit has not requested a move."
 msgstr "此用戶端曾使用 5 GHz，目前 2.4 GHz 訊號較強。此存取點已設定相符的 5 GHz 網路。Pipit 未主動要求切換。"
+
+msgid "Allow only these clients"
+msgstr "僅允許以下用戶端"
+
+msgid "Leave empty to allow unlisted clients. Adding one address declines all other new single-link associations. Declines and temporary blocks take priority."
+msgstr "留空則允許未列出的用戶端。新增位址後，將拒絕清單以外的所有新單鏈路關聯。拒絕清單與暫時封鎖優先。"
+
+msgid "Remove temporary block"
+msgstr "解除暫時封鎖"
+
+msgid "Block temporarily"
+msgstr "暫時封鎖"
+
+msgid "Temporary blocks"
+msgstr "暫時封鎖清單"
+
+msgid "Seconds remaining"
+msgstr "剩餘秒數"
+
+msgid "Duration"
+msgstr "持續時間"
+
+msgid "5 minutes"
+msgstr "5 分鐘"
+
+msgid "1 hour"
+msgstr "1 小時"
+
+msgid "24 hours"
+msgstr "24 小時"
+
+msgid "Configured admission rules still apply."
+msgstr "已設定的存取規則仍然生效。"
+
+msgid "Decline new single-link associations on all managed APs. Existing connections stay active. Restarting the controller clears temporary blocks."
+msgstr "在所有受管理的存取點上拒絕新的單鏈路關聯。現有連線不受影響。重新啟動控制器會清除暫時封鎖。"
+
+msgid "Place busy radios first. Break ties using recent load if all selected channels have reports, then prefer the configured channel."
+msgstr "優先分配用戶端較多的無線電。分配權重相同時，若所有選定頻道均有近期報告，則優先選擇負載較低的頻道，最後優先保留已設定的頻道。"
+
+msgid "Client allowlist active"
+msgstr "用戶端允許清單已啟用"

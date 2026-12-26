@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "protocol.hpp"
+#include <functional>
 
 // Transport-independent input to the controller. An observation must never
 // replace an association to another endpoint.
@@ -18,7 +19,7 @@ struct StationEvent {
 };
 
 struct EventBatch {
-  const set<string> &deny;
+  function<bool(const string &)> deny;
   unsigned declined = 0;
   vector<StationEvent> events;
   string results, led;
@@ -96,7 +97,7 @@ struct EventBatch {
       data = v.substr(measured ? 16 : 12);
     }
     // Single-link only. A refusal is neither a join nor a departure.
-    bool reject = type != 1 && deny.count(e.addr);
+    bool reject = type != 1 && deny(e.addr);
     if (reject) {
       ++declined;
       data.clear();
@@ -212,7 +213,7 @@ struct EventBatch {
     return true;
   }
 
-  EventBatch(const string &m, const set<string> &blocked) : deny(blocked) {
+  EventBatch(const string &m, function<bool(const string &)> blocked) : deny(move(blocked)) {
     for (auto &[k, b] : fields(m, 16)) {
       if (k != 37 || b.size() < 10)
         continue;

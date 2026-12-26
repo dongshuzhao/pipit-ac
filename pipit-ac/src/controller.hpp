@@ -240,7 +240,35 @@ struct Controller {
     return warnings;
   }
 
+  using Clock = chrono::steady_clock;
+  map<string, Clock::time_point> blocks;
+
+  void clearReplies() {
+    for (auto &[id, a] : aps)
+      if (a.session)
+        a.session->recent.clear();
+  }
+  void expireBlocks() {
+    auto now = Clock::now();
+    auto size = blocks.size();
+    for (auto it = blocks.begin(); it != blocks.end();)
+      if (it->second <= now)
+        it = blocks.erase(it);
+      else
+        ++it;
+    if (blocks.size() != size)
+      clearReplies();
+  }
+  bool declined(const string &addr) const {
+    return blocks.count(addr) || cfg.deny.count(addr) ||
+           (!cfg.allow.empty() && !cfg.allow.count(addr));
+  }
   J status() {
+    expireBlocks();
+    J temporary = J::array();
+    auto now = Clock::now();
+    for (auto &[addr, until] : blocks)
+      temporary.push_back({{"mac", addr}, {"seconds", chrono::ceil<chrono::seconds>(until-now).count()}});
     J devices = J::array(), sessions = J::array();
     vector<string> names;
     for (auto &[k, _] : cfg.groups)
@@ -397,7 +425,7 @@ struct Controller {
               c.signalAt && nowSec()-c.signalAt < 120 && c.rssi >= -65 &&
               c.rssi < 0 && c.service[5] == '1' && nets.count(c.service) &&
               a.driver == "modern" && a.online() && a.session->configured &&
-              !cfg.deny.count(mac)) {
+              !declined(mac)) {
             for (const auto &[key, net] : nets)
               if (key[5] == '2' && net == nets.at(c.service)) {
                 sta["alternative_slot"] = key;
@@ -408,6 +436,8 @@ struct Controller {
       devices.push_back(d);
     }
     return {{"devices", devices},
+            {"temporary_blocks", temporary},
+            {"allowlist_active", !cfg.allow.empty()},
             {"discovery_only", cfg.discoveryOnly},
             {"config_reload", configReload},
             {"instance", instance},
@@ -515,10 +545,8 @@ struct Controller {
         throw;
       }
     }
-    if (cfg.deny != next.deny)
-      for (auto &[id, a] : aps)
-        if (a.session)
-          a.session->recent.clear();
+    if (cfg.deny != next.deny || cfg.allow != next.allow)
+      clearReplies();
     cfg = move(next);
     if (cfg.discoveryOnly)
       for (auto &[id, a] : aps) {
@@ -621,6 +649,20 @@ struct Controller {
     if (op == "associations")
       return associations();
     require(!cfg.discoveryOnly || op == "forget", "Discovery only");
+    if (op == "block_client") {
+      id = deviceId(id);
+      auto bytes = rawmac(id);
+      require(bytes != string(6, 0) && !(u(bytes, 0) & 1), "Invalid client MAC");
+      int seconds = number(v, 0, 86400);
+      expireBlocks();
+      if (seconds) {
+        require(blocks.size() < 256 || blocks.count(id), "Temporary block limit reached");
+        blocks[id] = Clock::now() + chrono::seconds(seconds);
+      } else
+        blocks.erase(id);
+      clearReplies();
+      return {{"ok", true}};
+    }
     if (op == "rename" || op == "client_name") {
       require(count_if(v.begin(), v.end(),
                        [](unsigned char c) { return (c & 192) != 128; }) <=
@@ -878,10 +920,12 @@ struct Controller {
     }
     if (t != 9 && t != 13)
       return;
+    expireBlocks();
     if (t == 9 && s.repeat(m))
       return;
-    static const set<string> allowAll;
-    EventBatch batch(m, a.driver == "probe" ? allowAll : cfg.deny);
+    EventBatch batch(m, [&](const string &addr) {
+      return a.driver != "probe" && declined(addr);
+    });
     s.declined += batch.declined;
     s.rejected += batch.rejected;
     if (!batch.statistics.is_null() &&

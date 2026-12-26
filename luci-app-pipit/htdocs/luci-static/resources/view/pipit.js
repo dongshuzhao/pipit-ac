@@ -935,6 +935,26 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 		};
 		return E('div',{},[text(band(s.slot)),E('div',{},[button(candidate(a,s)?_('5 GHz candidate'):_('Observed moves')+' · '+m.count,inspect)])]);
 	}
+	function blockAction(mac,remove) {
+		const title = remove ? _('Remove temporary block') : _('Block temporarily');
+		return button(title,()=>{
+			const duration = select([['300',_('5 minutes')],['3600',_('1 hour')],['86400',_('24 hours')]],'300');
+			const save = actionButton(title,async ()=>{
+				const reply = await actionCall('block_client',mac,remove?'0':duration.value);
+				if (reply.error) throw Error(reply.error);
+				ui.hideModal();
+				await refresh();
+			}, remove?'cbi-button-action':'cbi-button-negative');
+			ui.showModal(title,[E('div',{class:'pipit-dialog'},[
+				E('p',{},[text(mac)]),
+				...(remove ? [] : [formRow('duration',_('Duration'),duration)]),
+				E('p',{class:'description'},[text(remove ? _('Configured admission rules still apply.') :
+					_('Decline new single-link associations on all managed APs. Existing connections stay active. Restarting the controller clears temporary blocks.'))]),
+				E('div',{class:'right pipit-toolbar'},[cancelButton(_('Cancel')),save])
+			])],'cbi-modal');
+		});
+	}
+	const blocks = E('div',{class:'cbi-section'});
 	const clients = listing(_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',
 		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['moved',_('Observed moves')], ['candidate',_('5 GHz candidate')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
 		_('Name, MAC, AP or SSID'), _('No clients reported yet'), data => data.devices.flatMap(a => a.stations.map(s => ({
@@ -944,7 +964,9 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 				[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(' · '),
 				s.rssi == null ? null : s.rssi + ' dBm' + (s.weak ? ' · ' + _('Weak') : ''),
 				...metricCells(freshMetrics(a,s)),
-				s.since ? new Date(1000*s.since).toLocaleString() : null, admin ? stationName(s,refresh) : null]
+				s.since ? new Date(1000*s.since).toLocaleString() : null, admin ? [stationName(s,refresh),
+					...(!data.discovery_only && Array.isArray(data.temporary_blocks) && !data.temporary_blocks.some(b=>b.mac===s.mac)
+						? [blockAction(s.mac,false)] : [])] : null]
 		}))));
 	let events = [];
 	const download = button(_('Download events'), () => {
@@ -958,7 +980,16 @@ function monitoring(refresh, admin, go, openRadio, openNetwork) {
 			search:[e.identity,e.title], tags:['roam','weak','reboot'].filter(t => e.title.toLowerCase().includes(t)),
 			cells:[new Date(e.time*1000).toLocaleString(), e.identity,e.title]
 		})), download);
-	return {aps, clients, log:{node:log.node, update(data) {
+	return {aps, clients:{node:E('div',{},[clients.node,blocks]), update(data) {
+		clients.update(data);
+		const rows = data.temporary_blocks || [];
+		blocks.hidden = !rows.length;
+		preserve(blocks,()=>dom.content(blocks, rows.length ? [
+			E('h3',{},[text(_('Temporary blocks'))]),
+			table(['MAC',_('Seconds remaining'),''],rows.map(b=>[b.mac,b.seconds,
+				admin && !data.discovery_only ? blockAction(b.mac,true) : null]),_('Temporary blocks'),rows.map(b=>b.mac))
+		] : []));
+	}}, log:{node:log.node, update(data) {
 		events = data.events;
 		download.disabled = !events.length;
 		log.update(data);
@@ -972,7 +1003,7 @@ function planner(openRadio) {
 	let shared = false, radios = [], error, signature;
 	const calculate = button(_('Calculate preview'), preview, 'cbi-button-action');
 	const strategies = [
-		[_('Stagger channels'), _('Spread APs across selected channels using reported client counts.')],
+		[_('Stagger channels'), _('Place busy radios first. Break ties using recent load if all selected channels have reports, then prefer the configured channel.')],
 		[_('Shared channel'), _('Use one channel for every participating AP on each band.')]
 	].map(([title,help], i) => E('label', {}, [
 		E('input', {type:'radio', name:'pipit-strategy', checked:i ? null : 'checked',
@@ -1556,7 +1587,9 @@ async function settings(getStatus, go, refresh, renderStatus) {
 		field(form.Value,k,title+' '+_('warning (dBm)'),v,'range(-95,-60)').depends('monitor','1');
 	const deny = field(form.DynamicList,'deny_mac',_('Decline new associations'),null,'macaddr',
 		_('Experimental. Applies to single-link requests on all managed APs. Existing clients stay connected. Probe and multi-link requests are excluded.'));
-	deny.validate = (sid,value)=>{
+	const allow = field(form.DynamicList,'allow_mac',_('Allow only these clients'),null,'macaddr',
+		_('Leave empty to allow unlisted clients. Adding one address declines all other new single-link associations. Declines and temporary blocks take priority.'));
+	allow.validate = deny.validate = (sid,value)=>{
 		const entries = policy.list(value).filter(Boolean).map(v=>v.toLowerCase());
 		return entries.length<=256 && new Set(entries).size===entries.length &&
 			entries.every(v=>mac.test(v) && /[1-9a-f]/.test(v) && !(parseInt(v.slice(0,2),16)&1))
@@ -1632,7 +1665,7 @@ async function settings(getStatus, go, refresh, renderStatus) {
 				if (!o.isActive('main')) continue;
 				const el = node.querySelector('[data-name="'+key+'"] input, [data-name="'+key+'"] select');
 				el?.dispatchEvent(new Event('blur'));
-				const check = o===deny ? deny.validate('main',value(key)) : true;
+				const check = o===deny || o===allow ? o.validate('main',value(key)) : true;
 				if (check!==true || !o.isValid('main') || (!o.rmempty && !value(key))) {
 					node.inert = false;
 					navigate(group);
@@ -1737,7 +1770,8 @@ return view.extend({
 				stopped ? _('Controller is not running') : _('Could not read controller status. Try refreshing.')) :
 				[data.discovery_only ? _('Discovery only') : _('Controller running'),
 					online + ' ' + _('APs online'), clients + ' ' + _('clients'),
-					(data.counters?.discovery_requests || 0) + ' ' + _('discovery requests')].join(' · ');
+					(data.counters?.discovery_requests || 0) + ' ' + _('discovery requests'),
+					...(data.allowlist_active && !data.discovery_only ? [_('Client allowlist active')] : [])].join(' · ');
 			if (notice.textContent !== status) dom.content(notice, text(status));
 			const reloadFailed = data.config_reload?.result === 'failed';
 			if (status !== lastStatus || reloadFailed !== lastReloadFailed || error!==current?.error) {
