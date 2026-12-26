@@ -1538,7 +1538,7 @@ async function settings(getStatus, go, refresh, renderStatus) {
 	deny.validate = (sid,value)=>{
 		const entries = policy.list(value).filter(Boolean).map(v=>v.toLowerCase());
 		return entries.length<=256 && new Set(entries).size===entries.length &&
-			entries.every(v=>mac.test(v) && v!=='00:00:00:00:00:00' && !(parseInt(v.slice(0,2),16)&1))
+			entries.every(v=>mac.test(v) && /[1-9a-f]/.test(v) && !(parseInt(v.slice(0,2),16)&1))
 			|| _('Enter up to 256 distinct unicast MAC addresses.');
 	};
 	group='maintenance';

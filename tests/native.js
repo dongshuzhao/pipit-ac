@@ -106,7 +106,7 @@ async function exercise(){
   [main,{...rf,power:0}],[main,{...rf,width:160}],[main,{...rf,ap:id,width:160,channel:149}],
   [main,{...rf,mode:'a',width:'auto'}],[main,{...rf,width:40,channel:165}],
   [main,{...rf,width:80,ap:id},{...rf,mode:'an'}],[main,{...rf,radio:1,width:80}],
-  [{...main,deny_mac:[id,id]}],[{...main,deny_mac:'01:02:03:04:05:06'}],
+  [{...main,deny_mac:[id,id]}],[{...main,deny_mac:id.replace(/^02/, '01')}],
   [main,{...paired,slot_5g:'radio1_wlan3'}],
   [main,{...paired,slot:'radio2_wlan1'}],[main,{...paired,slot_5g:'radio2_wlan8'}],
   [main,paired,{...wlan,slot:paired.slot_5g}],

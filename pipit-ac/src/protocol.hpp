@@ -223,7 +223,8 @@ struct Config {
           for (auto &entry : ids) {
             require(entry.is_string(), "Invalid client MAC");
             auto addr = deviceId(entry.get<string>());
-            require(addr != "00:00:00:00:00:00" && !(u(rawmac(addr), 0) & 1) &&
+            const auto bytes = rawmac(addr);
+            require(bytes != string(6, 0) && !(u(bytes, 0) & 1) &&
                         deny.insert(addr).second, "Invalid or repeated client MAC");
           }
         }

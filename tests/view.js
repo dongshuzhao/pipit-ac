@@ -430,7 +430,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 		fs.readFileSync('design/pipit/pipit.svg'));
 	const checkDeny=values=>optionsByName.deny_mac.validate('main',values);
 	assert.equal(checkDeny(['02:00:00:00:00:AB']),true);
-	for(const invalid of [['01:00:00:00:00:01'],['00:00:00:00:00:00'],['02:00:00:00:00:AB','02:00:00:00:00:ab']])
+	for(const invalid of [[Array(6).fill('01').join(':')],[Array(6).fill('00').join(':')],['02:00:00:00:00:AB','02:00:00:00:00:ab']])
 		assert.notEqual(checkDeny(invalid),true);
 	assert(['network','discovery_only','warn2','reboot_time'].every(k=>fields.includes(k)));
 	tree.button('Manage').click();
