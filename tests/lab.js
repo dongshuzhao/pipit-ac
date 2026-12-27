@@ -113,6 +113,11 @@ try {
   assert.deepEqual(rejected.provision_failure,failure);
   assert.equal(rejected.code,failure.code);
   assert.deepEqual(rejected.recovery.delete,[slot3]);
+  const unsaved={identity:secret,title:'WLAN deletion acknowledged but not saved',slot:slot2};
+  const checkpoint=observer()({...state,events:[unsaved,{...unsaved,slot:secret},
+    {...unsaved,identity:'other',slot:slot3},{...unsaved,title:secret,slot:slot3}]});
+  assert.deepEqual(checkpoint.devices[0].recent_unsaved_deletes,[slot2]);
+  assert(!JSON.stringify(checkpoint).includes(secret));
   assert.equal(snapshotDevice.declined_requests,2);
   assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});
   assert.equal(snapshotDevice.stations[0].moves,2);

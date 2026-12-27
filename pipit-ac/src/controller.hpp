@@ -1113,8 +1113,16 @@ struct Controller {
       // removal first so a failed write cannot advance a partial queue.
       s.ack(m, [&](const string &removed) {
         auto slots = a.managed.slots;
-        if (slots.erase(removed))
+        if (!slots.erase(removed)) return;
+        try {
           commit(a.managed.slots, move(slots));
+        } catch (const runtime_error &) {
+          // Packet dispatch closes the session. Keep the reason visible
+          // without writing again or exposing the local state path.
+          event(id, "WLAN deletion acknowledged but not saved");
+          events.back()["slot"] = removed;
+          throw;
+        }
       });
       if (prior == "pending" && s.result == "failed")
         event(id, "AP rejected " + s.operation + " (" + to_string(s.lastCode) +

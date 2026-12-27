@@ -411,6 +411,14 @@ Run `make -j1 test-recovery` for Legacy and Modern. The fixture confirms a base 
 
 The synthetic responses 3, 4294967294 and 4294967295 test result handling. None is an established missing-WLAN code. The default Modern loopback test also checks that an explicit 4294967294 is reported as a failure. Run `PIPIT_TEST_TIMEOUT=1 make -j1 test` to compare genuine retry exhaustion. If a removal fails during an authorized isolated test, record the sanitized result and independently verify service. Avoid inducing failures or assuming the WLAN is absent.
 
+### Failed deletion checkpoint
+
+Run `make -j1 test` for the Legacy and Modern loopback cases. The simulated AP applies a guest add without returning the ACK. After rejoin it deletes that guest WLAN and acknowledges removal while a temporary directory blocks the controller's state write. The session must close before the next command. Check for unchanged state bytes, no active associations and one unsaved deletion event for the affected slot.
+
+After restarting the daemon and rediscovering the AP, reject the replayed delete and the manual reapply. Both must stop at that slot with no active bindings and no change to the state file. Restart again and accept the removal. Check that the base WLAN is restored and the saved slot list contains only that WLAN. The simulated AP accepts the final redundant delete by design. This does not establish stock firmware behavior or the effect of Modern type 118 on unmanaged services.
+
+For an incident on authorized hardware, record `recent_unsaved_deletes` from a sanitized snapshot **before** restarting. Compare the next preview, response code and independent service observations. Never fill storage or block writes on a live router to reproduce the fault.
+
 ### Queue interruption matrix
 
 Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.

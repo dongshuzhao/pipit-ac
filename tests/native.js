@@ -648,12 +648,17 @@ async function exercise(){
  }
  assert.equal((await take())[11],10);
  let networks=0;const wlanKeyLength=wlan.key.length;
- async function ackConfig(expectMixed=true){
+ async function ackConfig(expectMixed=true,inventory=null){
   for(let i=0;i<80;i++){
    const frame=await take();
    const wlan=frame[11]===1;
    assert(wlan||frame[11]===7);
    if(wlan){
+    if(inventory){
+     assert.equal(frame.readUInt16BE(16),1024);
+     assert.deepEqual([...frame.subarray(20,22)],[1,1]);
+     inventory.add(frame[21]);
+    }
     networks++;
     const v=24+frame.readUInt16BE(18);
     assert.equal(frame.readUInt16BE(v+6),driver==='modern'?99:9);
@@ -1334,7 +1339,12 @@ async function exercise(){
  // profile commit, and both must survive a crash before the first ACK.
  await failedWrites([['assign','guest']]);
  assert((await call('assign','guest')).ok);
- assert.equal((await take()).readUInt16BE(16),1024);
+ const guestAdd=await take();
+ assert.equal(guestAdd.readUInt16BE(16),1024);
+ assert.deepEqual([...guestAdd.subarray(20,22)],[1,2]);
+ // Model installation before the ACK is lost. Slot four is unmanaged.
+ const installed=new Set([1,4]);
+ installed.add(guestAdd[21]);
  const committed=JSON.parse(readState()).devices[id];
  assert.deepEqual(committed.profiles,['default','guest']);
  assert(committed.managed_slots.includes('radio1_wlan2'));
@@ -1364,7 +1374,7 @@ async function exercise(){
  assert(cleanup.commands.some(c=>c.command==='delete_wlan' && c.slot==='radio1_wlan2'));
  // Repeat recovery with fresh DTLS sessions. A successful deletion ACK
  // cannot advance to the next WLAN if the slot checkpoint failed.
- for(const fail of [true,false]){
+ for(const attempt of ['checkpoint','reject','confirm']){
   tls.kill();
   await once(tls,'close');
   assert.equal((await device()).source_ip,undefined);
@@ -1378,16 +1388,21 @@ async function exercise(){
   tls.stdout.on('data',b=>received=Buffer.concat([received,b]));
   tls.stdin.write(Buffer.from('00104300000000000000000906000300','hex'));
   assert.equal((await take())[11],10);
-  let next=await take();
-  for(let i=0;i<2 && next[11]===7;i++){
-   assert.equal(next.readUInt16BE(16),31);
-   const reply=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
-   reply[12]=next[12];tls.stdin.write(reply);next=await take();
+  async function deletion(){
+   let next=await take();
+   for(let i=0;i<2 && next[11]===7;i++){
+    assert.equal(next.readUInt16BE(16),31);
+    const reply=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
+    reply[12]=next[12];tls.stdin.write(reply);next=await take();
+   }
+   assert.equal(next.readUInt16BE(16),1027);
+   assert.equal(next[21],2);
+   assert.equal(next[20],1);
+   removalAck[12]=next[12];
   }
-  assert.equal(next.readUInt16BE(16),1027);
-  assert.equal(next[21],2);
-  removalAck[12]=next[12];
-  if(fail){
+  await deletion();
+  if(attempt==='checkpoint'){
+   assert(installed.delete(2));
    const before=readState();
    fs.mkdirSync(state+'.new');
    try {
@@ -1396,11 +1411,43 @@ async function exercise(){
     assert.equal((await device()).connected,false);
     assert.equal(readState(),before);
     assert.equal(pos,received.length);
+    assert.equal((await call('associations')).associations.length,0);
+    const events=(await call('status')).events.filter(e=>e.identity===id &&
+      e.title==='WLAN deletion acknowledged but not saved');
+    assert.equal(events.length,1,'missing delete checkpoint diagnostic');
+    assert.equal(events[0].slot,'radio1_wlan2');
    } finally {fs.rmdirSync(state+'.new');}
    await stop();await start();
+  }else if(attempt==='reject'){
+   const before=readState();
+   for(let retry=0;retry<2;retry++){
+    if(retry){
+     assert((await call('reapply')).ok);
+     await deletion();
+    }
+    assert(!installed.has(2));
+    const rejected=Buffer.from(removalAck);
+    rejected.writeUInt32BE(3,rejected.length-4);
+    tls.stdin.write(rejected);
+    for(let i=0;i<50 && (await device()).apply_status==='pending';i++)await delay(40);
+    const failed=await device();
+    assert.equal(failed.provision_status,'failed');
+    assert.equal(failed.provision_failure.step,'delete');
+    assert.equal(failed.provision_failure.slot,'radio1_wlan2');
+    assert.equal(failed.provision_failure.code,3);
+    assert(failed.provision_failure.skipped>0);
+    assert.deepEqual(failed.recovery.delete,['radio1_wlan2']);
+    assert.equal(failed.remaining,0);
+    assert.equal((await call('associations')).associations.length,0);
+    assert.equal(readState(),before);
+    assert.equal(pos,received.length);
+   }
+   await stop();await start();
   }else{
+   assert.deepEqual([...installed],[1,4]);
    tls.stdin.write(removalAck);
-   await ackConfig(false);await delay(200);
+   await ackConfig(false,installed);await delay(200);
+   assert.deepEqual([...installed],[1,4]);
    assert.equal((await device()).apply_status,'confirmed');
    assert.deepEqual(JSON.parse(readState()).devices[id].managed_slots,['radio1_wlan1']);
   }

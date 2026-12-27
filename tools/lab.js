@@ -179,6 +179,9 @@ function observer() {
       requests: s.counters.discovery_requests, replies: s.counters.discovery_responses,
       reload: pick(s.config_reload?.result, ['accepted','failed']),
       devices: s.devices.map(d => ({
+        recent_unsaved_deletes: (Array.isArray(s.events) ? s.events : [])
+          .filter(e => e?.identity === d.identity && e?.title === 'WLAN deletion acknowledged but not saved')
+          .map(e => slot(e.slot)).filter(Boolean),
         ap: alias(aps, d.identity), adopted: d.status === 'adopted',
         driver: pick(d.driver, ['probe','legacy','modern']),
         phase: pick(d.phase, ['dtls','join','configure','change_state','run']),

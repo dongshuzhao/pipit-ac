@@ -781,9 +781,11 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	await live.fn();
 	assert(panel('aps').textContent.includes('Access points · 0'));
 	assert(panel('aps').textContent.includes('No access points discovered yet'));
-	statusOverride = {...data, events:[{identity:'AP1',title:'Probe joined',time:1}]};
+	statusOverride = {...data, events:[{identity:'AP1',title:'Probe joined',time:1},
+		{identity:'AP1',title:'WLAN deletion acknowledged but not saved',slot:'radio1_wlan2',time:2}]};
 	await live.fn();
 	assert(!panel('events').button('Download events').disabled);
+	assert(panel('events').textContent.includes('Pipit could not save the change. radio1_wlan2'));
 	for (const key of ['events','clients','aps']) {
 		const table = panel(key).querySelector('table');
 		assert(table.class.includes('cbi-section-table'));

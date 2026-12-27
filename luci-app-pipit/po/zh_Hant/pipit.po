@@ -1482,3 +1482,6 @@ msgstr "無法儲存控制器狀態。請檢查剩餘空間和寫入權限，然
 
 msgid "Waiting for AP discovery"
 msgstr "正在等待 AP 探索請求"
+
+msgid "The AP confirmed WLAN deletion, but Pipit could not save the change."
+msgstr "AP 已確認刪除無線網路，但 Pipit 無法儲存此變更。"

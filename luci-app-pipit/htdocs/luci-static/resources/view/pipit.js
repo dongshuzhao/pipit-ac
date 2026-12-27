@@ -1091,10 +1091,15 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 	});
 	const log = listing('events',_('Recent events'), [_('Time'), _('Device'), _('Event')],
 		[['roam',_('Roaming')],['weak',_('Weak signal')],['reboot',_('Reboots')]], _('Event or device'), _('No events recorded yet'),
-		data => data.events.slice().reverse().map(e => ({
-			search:[e.identity,e.title], tags:['roam','weak','reboot'].filter(t => e.title.toLowerCase().includes(t)),
-			cells:[new Date(e.time*1000).toLocaleString(), e.identity,e.title]
-		})), download);
+		data => data.events.slice().reverse().map(e => {
+			const title = e.title === 'WLAN deletion acknowledged but not saved'
+				? _('The AP confirmed WLAN deletion, but Pipit could not save the change.') + ' ' + e.slot
+				: e.title;
+			return {
+				search:[e.identity,title], tags:['roam','weak','reboot'].filter(t => e.title.toLowerCase().includes(t)),
+				cells:[new Date(e.time*1000).toLocaleString(), e.identity,title]
+			};
+		}), download);
 	return {aps, clients:{node:E('div',{},[clients.node,blocks]), update(data) {
 		sampleRates(data);
 		clients.update(data);

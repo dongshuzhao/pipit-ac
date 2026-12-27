@@ -102,7 +102,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.8 Rejected recovery deletes
 
-[Absent-slot simulation](docs/testing.md#rejected-deletes-for-absent-wlans) covers both drivers, repeated rejection, partial confirmation, restart and reload. The controller keeps rejected removals pending and preserves the full AP result code. The stock response to deleting a missing WLAN remains unknown. Next exercise a failed local checkpoint after a successful delete followed by repeated rejection on rejoin.
+[Absent-slot simulation](docs/testing.md#rejected-deletes-for-absent-wlans) covers both drivers, repeated rejection, partial confirmation, restart and reload. The controller keeps rejected removals pending and preserves the full AP result code. The stock response to deleting a missing WLAN remains unknown.
+
+## P8.9 Failed deletion checkpoint
+
+[Loopback persistence failure](docs/testing.md#failed-deletion-checkpoint) combines a successful AP delete, an unwritable checkpoint, two rejections and an eventual confirmation after restart on both drivers. The Events tab identifies the affected slot until the event expires or the daemon exits. Next test an unrelated AP saving its own state while a failed removal remains unresolved.
 
 ## Keep integrations separate
 

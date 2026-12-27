@@ -184,6 +184,8 @@ Use 160 MHz only on an individual AP on channels 36–64. LuCI checks the live j
 
 In **Access points → Details → Diagnostics**, channel comparison requires a fresh report, a configured Modern AP and an unambiguous join mapping. A difference is advisory. Missing evidence leaves the comparison absent. **Details → WLAN status** compares desired presence, the latest provisioning step for each slot and any matching radio and WLAN IDs in fresh statistics. Zero clients is a measurement. A dash indicates no evidence. Observed numeric IDs never grant ownership. They cannot verify the SSID, VLAN or security settings.
 
+If the AP confirms a deletion but Pipit cannot save it, **Events** identifies the slot. Capture a sanitized snapshot before restarting. The lab field `recent_unsaved_deletes` lists occurrences in the last 40 controller events and clears on restart. An entry can remain after recovery. Check storage, permissions and Preview before retrying.
+
 A rejected WLAN deletion stops the queue. Pipit retains the slot for recovery even if the earlier add may never have reached the AP. A repeated rejection can block later commands. Review the slot and verify AP state before retrying. A nonzero AP result alone cannot establish that the slot is absent. Pipit reports the unsigned 32-bit result as received. Local codes `-1` and `-2` indicate a missing or malformed result and retry exhaustion, respectively.
 
 After a provisioning failure, inspect the failed step, completed commands and skipped commands. Preview the intended settings in **Manage** before choosing **Reapply configuration**. This retries the full desired configuration and can interrupt service. It cannot restore an earlier configuration automatically.
