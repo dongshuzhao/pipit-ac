@@ -405,6 +405,16 @@ The temporary WLAN expires at 00:02 UTC during downtime. A new controller reads 
 
 The fixture enters at the in-memory DTLS session and control handler. It skips address discovery and models successful deletes even for absent slots. A real AP may reject that operation. Type 118 checks the managed service list only. For an authorized isolated restart, record rediscovery, delete results, independent scans of managed and unmanaged services, and the first fresh client binding. Avoid inducing packet loss on hardware.
 
+### WLAN acknowledgements and sequence reuse
+
+Run `make -j1 test-recovery` for the Legacy and Modern live-session cases. Reject a WLAN delete at sequence 255, then restore that slot with a new SSID. The allocator assigns numbers to the entire queue. Legacy starts the next queue at zero. Modern reserves zero for the skipped type 118 update and starts the next queue at one.
+
+Duplicate the rejection and inject a delayed success for the old number before and during replacement, on retransmission and after a fresh client join. Check queue contents, retry progress, saved ownership and the new binding. The retransmission advances the fixture's send timestamp into the past and must preserve the frame. The normal loopback suite also sends a response with the current sequence and a different high byte of the control message type. Before the fix the Legacy simulation falsely confirmed the delete. Both drivers must keep it pending with unchanged storage until the matching reply arrives.
+
+**Actual reuse has a limit.** Advance the allocator with at most 256 acknowledged LED commands on the in-memory session. A later WLAN set at 255 can receive exactly the same CAPWAP result bytes as the original delete at 255, for both success and rejection. These replies carry no slot, SSID or command generation. The fixture compares their bytes and completes the new command normally. It does not replay encrypted DTLS records. If an AP sends an indistinguishable old result again in a fresh record, the controller cannot tell which command it answers. No rejection code is interpreted as proof of absence.
+
+For an authorized isolated test, record the command order, result and actual SSID and client service after reconfiguration. Avoid inducing stale replies or forcing sequence wrap on hardware.
+
 ### Rejected deletes for absent WLANs
 
 Run `make -j1 test-recovery` for Legacy and Modern. The fixture confirms a base WLAN and interrupts provisioning before two additional WLANs reach the simulated AP. The controller has already saved both slots. With both WLANs removed from the desired configuration, the first recovery delete fails. Reapply confirms that delete and fails on the second. On restart only the second delete remains. Another rejection stops the queue until reload and a successful reply. The fixture checks the failure step, skipped work, empty active bindings, retained unmanaged service and final saved ownership.

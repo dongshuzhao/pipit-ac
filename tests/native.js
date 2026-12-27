@@ -1311,7 +1311,16 @@ async function exercise(){
  assert.equal(removal.readUInt16BE(16),1027);
  assert.equal(removal[21],2);
  const removalAck=Buffer.from('00104300000000000033dd0200000b000021000400000003','hex');
- removalAck[12]=removal[12];tls.stdin.write(removalAck);
+ removalAck[12]=removal[12];
+ // Same sequence and low 24 bits, but a different CAPWAP message type.
+ const unrelated=Buffer.from(removalAck);
+ unrelated[8]=1;
+ unrelated.writeUInt32BE(0,unrelated.length-4);
+ const pendingRemoval=readState();
+ tls.stdin.write(unrelated);await delay(150);
+ assert.equal((await device()).provision_status,'pending','unrelated reply completed deletion');
+ assert.equal(readState(),pendingRemoval);
+ tls.stdin.write(removalAck);
  await delay(150);
  assert.equal((await device()).apply_status,'failed');
  assert((await device()).recovery.delete.includes('radio1_wlan2'));

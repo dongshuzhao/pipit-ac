@@ -91,12 +91,16 @@ void deliver(Inventory &ap, const string &m) {
   if (op[0] == '+') ap[op.substr(1)] = m.substr(39, num(m, 18) - 19);
 }
 
+string replyFor(const string &frame, unsigned code) {
+  bool wlan = u(frame, 11) == 1;
+  return msg(wlan ? 2 : 8, u(frame, 12), tlv(33, word(code)), wlan);
+}
+
 void acknowledge(Controller &ac, Inventory &ap, unsigned code = 0, const string &peer = id) {
   auto &s = *ac.aps.at(peer).session;
   require(!s.q.empty() && s.sent, "ACK without command");
   const auto frame = s.q.front();
-  bool wlan = u(frame, 11) == 1;
-  auto reply = msg(wlan ? 2 : 8, u(frame, 12), tlv(33, word(code)), wlan);
+  auto reply = replyFor(frame,code);
   if (!code) deliver(ap, frame);
   auto pending = s.q.size();
   ac.control(peer, reply);
@@ -613,6 +617,110 @@ Steps plan(bool modern, Steps steps) {
   return steps;
 }
 
+// All commands use one live session. Seed the boundary once, then let
+// Session::start allocate every sequence, including skipped commands.
+void reusedSlot(const string &path, bool modern) {
+  const auto base = network(first,"Base");
+  Config removed(J::array({J{{"type","controller"},{"interface","lo"}},base}));
+  auto replacement = config(base,network(stale,"Replacement"));
+  fs::remove(path);
+  Controller ac(config(base,network(stale,"Original")),path,"");
+  auto &a = ac.aps[id];
+  a.info = {{"identity",id}};
+  a.adopted = true;
+  a.driver = modern ? "modern" : "legacy";
+  auto &s = connectAP(ac,id);
+  Inventory ap{{foreign,"External"}};
+  ac.control(id,msg(9,1));
+  const auto full = plan(modern,{"+"+first,"+"+stale});
+  expect(s,full);
+  finish(ac,ap);
+  const string client = "02:00:00:00:00:11";
+  ac.station(id,{Evidence::Join,client,1,2});
+  auto owner = [&] {
+    auto rows = ac.associations().at("associations");
+    require(rows.size()==1 && rows[0].at("slot")==stale && rows[0].at("mac")==client,
+            "missing client on reused slot");
+    return rows.at(0);
+  };
+  const auto original = owner();
+  auto owned = [&] {
+    auto d = J::parse(ifstream(path)).at("devices").at(id);
+    require(a.managed.slots==set<string>{first,stale} &&
+            d.at("managed_slots")==a.managed.slots,"late ACK released slot");
+  };
+  s.nextSequence = 255;
+  ac.reload(removed);
+  expect(s,plan(modern,{"-"+stale}));
+  auto deletion = s.q.front();
+  require(u(deletion,12)==255 && (modern ? u(s.q.back(),12)==0 : s.nextSequence==0),
+          "missing sequence rollover");
+  const auto rejected = replyFor(deletion,3), success = replyFor(deletion,0);
+  auto ignored = [&](const string &response) {
+    auto pending = s.q;
+    auto result = s.provisionResult;
+    auto retries = s.retries;
+    auto sent = s.sent;
+    ac.control(id,response);
+    ac.control(id,response);
+    require(s.q==pending && s.provisionResult==result && s.retries==retries && s.sent==sent,
+            "stale response changed pending command");
+    owned();
+  };
+  auto unrelated = success;
+  unrelated[8] = 1;
+  ignored(unrelated);
+  acknowledge(ac,ap,3);
+  require(!s.configured && s.provisionResult=="failed" && ap.at(stale)=="Original",
+          "rejected delete reported success");
+  ignored(success);
+  ac.reload(replacement);
+  checkQueue(s,full);
+  require(u(s.q.front(),12)==(modern ? 1 : 0),"wrong post-wrap sequence");
+  ignored(replyFor(s.q.front(),0)); // Correct number, but nothing sent yet.
+  expect(s,full);
+  auto baseAck = replyFor(s.q.front(),0);
+  ignored(rejected);
+  acknowledge(ac,ap);
+  auto set = s.q.front();
+  require(step(set)=="+"+stale && u(set,12)!=255,"missing distinct replacement");
+  ignored(baseAck);
+  ignored(success);
+  s.sent = nowSec()-5;
+  s.tick();
+  require(s.retries==1 && s.q.front()==set,"retry changed command");
+  ignored(rejected);
+  require(ac.associations().at("associations").empty(),"premature client mapping");
+  finish(ac,ap);
+  ac.station(id,{Evidence::Join,client,1,2});
+  auto fresh = owner();
+  ignored(rejected);
+  ignored(success);
+  ignored(replyFor(set,0));
+  require(fresh.at("ssid")=="Replacement" && original.at("generation")!=fresh.at("generation") &&
+          owner().at("generation")==fresh.at("generation"),"stale replacement binding");
+
+  // Reach actual reuse through bounded, acknowledged LED commands. The
+  // old delete and new set now have identical result-only responses.
+  for (unsigned n=0; n<256 && s.nextSequence!=254; ++n) {
+    s.start({ac.ledMsg("on")},"led");
+    acknowledge(ac,ap);
+  }
+  ac.call({{"method","reapply"},{"identity",id}});
+  expect(s,full);
+  require(u(s.q.front(),12)==254,"failed to reach reuse");
+  ignored(success);
+  acknowledge(ac,ap);
+  require(step(s.q.front())=="+"+stale && replyFor(s.q.front(),0)==success &&
+          replyFor(s.q.front(),3)==rejected,"expected identical result-only responses");
+  // Deliver and confirm the real set. Equality is not a replay defense.
+  finish(ac,ap);
+  owned();
+  require(ap==Inventory{{first,"Base"},{stale,"Replacement"},{foreign,"External"}},
+          "bad final inventory");
+  cout << (modern ? "Modern" : "Legacy") << " WLAN wrap and reuse checks passed" << endl;
+}
+
 Session &join(Controller &ac, churn::Peer &p, const string &key, bool modern) {
   p.discover(ac,key,modern ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE");
   p.begin();
@@ -1055,6 +1163,8 @@ int main(int argc, char **argv) {
       sharedReload(path,true);
       return 0;
     }
+    reusedSlot(path,false);
+    reusedSlot(path,true);
     absentDeletes(path,false);
     absentDeletes(path,true);
     fleet(path);

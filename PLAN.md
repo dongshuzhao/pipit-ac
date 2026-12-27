@@ -122,7 +122,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.13 Configuration changes during downtime
 
-[Downtime edits](docs/testing.md#configuration-changes-during-downtime) cover a renamed reservation, an abandoned reservation, independent progress after a rejected removal and convergence after confirmation in both driver orders. Next reintroduce a rejected slot under a new SSID while the AP remains connected and check that a late response cannot release its new ownership.
+[Downtime edits](docs/testing.md#configuration-changes-during-downtime) cover a renamed reservation, an abandoned reservation, independent progress after a rejected removal and convergence after confirmation in both driver orders.
+
+## P8.14 WLAN acknowledgement matching
+
+[Live slot reuse](docs/testing.md#wlan-acknowledgements-and-sequence-reuse) covers distinct stale sequences, rollover, retries and full message type matching. Result-only replies can be identical once the same number is allocated again. Next check delayed responses across a session replacement with overlapping sequence numbers on loopback.
 
 ## Keep integrations separate
 
