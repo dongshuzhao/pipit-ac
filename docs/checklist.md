@@ -86,8 +86,21 @@ Repeat the controller restart loop three times when practical. Use separate tria
 | ID | Action | Expected observation and measurement | Result / evidence |
 | --- | --- | --- | --- |
 | R01 | Disconnect C1. Record the instance and driver. Restart only Pipit while watching. | New controller instance. Adoption, assigned profiles and driver retained. No stale active C1 binding. | U |
-| R02 | Wait without manual adoption or reapply. | Automatic AP rejoin, run and completed provisioning. Record downtime and any intervention. | U |
+| R02 | Wait without manual adoption or reapply. | Record `awaiting_discovery`, a fresh discovery reply and the first new DTLS attempt if observed. Check automatic AP rejoin, run and completed provisioning. Record downtime and any intervention. | U |
 | R03 | Reconnect C1 to B. Check ownership and local connectivity. | Fresh join and correct slot under the new instance. Record association and reachability separately. Do not compare generation numbers across instances. | U |
+
+### Companion simulations
+
+Keep these results separate from hardware case outcomes. See [persistence and concurrent sessions](testing.md#persistence-and-concurrent-sessions). Never fill router storage or disrupt a production AP for these tests.
+
+| Related cases | Offline evidence to retain |
+| --- | --- |
+| R01–R03, E04 | Failed edits preserve the saved state and live bindings. Run the [queue matrix](testing.md#queue-interruption-matrix) separately. Record failed step and fault, retained removals, second restart and any unowned target. |
+| S01–S05, E17 | Two peers, one owner after each move, old departures ignored and first session still responsive. |
+| J01–J03, R01–R03 | Run the [address rotation fixture](testing.md#address-rotation-and-session-ownership). With authorized isolated hardware, record whether the AP rediscovers after controller restart and after an address change. Compare fresh controller instance, address family, live session, downtime and client ownership. Record missing discovery or a required manual intervention. |
+| E14, E26 | Source and rejection counts for malformed reports, ambiguous band advice and decisions around a scheduled boundary. Include simulated overnight rollover and backward jumps. |
+| S05, E17, E37 | [Pressure fixture](testing.md#client-and-reader-pressure) checks capacity, stalled readers and history replacements. With authorized hardware record watch gaps, RPC errors, peak memory and checkpoint cadence separately. |
+| E37 | Out-of-order and repeated minute samples, expiry, forgotten identities and the shared history bound. |
 
 ## Extended checks
 

@@ -16,6 +16,7 @@ const state = {
     scheduled_off:['radio1_wlan1',secret], schedule_deferred:true,
     recovery:{set:[secret],delete:['radio2_wlan1'],ready:false},
     declined_requests: 2, provision_failure: {step:'wireless',slot:secret,completed:2,skipped:1,code:3},
+    capabilities:{source:secret,model_id:secret},invalid_capabilities:2,
     rate_history:[[123,3,5]],reconciliation:[{slot:'radio1_wlan1',action:'set',result:'confirmed',desired:true,reported_clients:0},
       {slot:secret,action:secret,result:secret,reported_clients:secret}],
     radios:[{radio:1,configured_power:"6",channel_match:false,channel:secret},{radio:2,channel_match:secret}],
@@ -74,7 +75,19 @@ try {
   assert.equal(snapshot.allowlist_active,true);
   assert.equal(snapshot.temporary_blocks,1);
   const snapshotDevice = snapshot.devices[0];
+  assert.equal(snapshotDevice.awaiting_discovery,false);
+  const waiting=observer()({...state,devices:[{...state.devices[0],connected:false,awaiting_discovery:true}]});
+  assert.equal(waiting.devices[0].awaiting_discovery,true);
+  assert(!JSON.stringify(waiting).includes(secret));
+  const churn=observer()({...state,devices:['192.0.2.1','192.0.2.1','2001:db8::1',secret].map((ip,i)=>({
+    ...state.devices[0],identity:'device'+i,connected:i!==1,source_ip:ip,session:i===3?secret:i+1
+  }))});
+  assert.deepEqual(churn.devices.map(d=>[d.address_family,d.shared_address,d.session]),
+    [[4,true,1],[4,true,null],[6,false,3],[null,false,null]]);
+  for(const raw of ['192.0.2.1','2001:db8::1',secret])assert(!JSON.stringify(churn).includes(raw));
   assert.equal(snapshotDevice.rate_samples,1);
+  assert.equal(snapshotDevice.capability_source,null);
+  assert.equal(snapshotDevice.invalid_capabilities,2);
   assert.equal(snapshotDevice.reconciliation[0].reported_clients,0);
   assert.equal(snapshotDevice.reconciliation[1].action,null);
   assert.deepEqual(snapshotDevice.power_levels,[6,null]);
@@ -109,6 +122,25 @@ try {
   assert.deepEqual(simulated.plan.conflict,['radio2_wlan1']);
   assert.deepEqual(simulated.afterInterruption.steps,[{op:'set',slot:managed[0]}]);
   assert.deepEqual(reconcile({...fixture,completed:2}).afterInterruption.steps,[]);
+  // Interrupt every step of a replacement, removal and creation together.
+  const extra={...network,slot:'radio2_wlan2'};
+  const mixed={...fixture,desired:[network,extra],observed:[...fixture.observed,{...network,slot:managed[1]}]};
+  const steps=reconcile(mixed).plan.steps;
+  assert.deepEqual(steps.map(s=>s.op),['delete','delete','set','set']);
+  for(let completed=0;completed<=steps.length;completed++){
+    const interrupted=reconcile({...mixed,completed});
+    assert.deepEqual(interrupted.afterInterruption.steps,steps.slice(completed));
+    assert.deepEqual(interrupted.afterInterruption.conflict,['radio2_wlan1']);
+    const actual=new Map(mixed.observed.map(r=>[r.slot,r]));
+    for(const {op,slot} of steps.slice(0,completed)){
+      if(op==='delete')actual.delete(slot);
+      else actual.set(slot,mixed.desired.find(r=>r.slot===slot));
+    }
+    const readback={complete:true,observed:[...actual.values()]};
+    const retry=reconcile({...mixed,completed,readback}).retry;
+    assert.deepEqual(retry,interrupted.afterInterruption);
+    assert.deepEqual(reconcile({...mixed,completed,readback}).retry,retry);
+  }
   const partial=reconcile({...fixture,observed:[],complete:false,completed:0});
   assert.deepEqual(partial.plan.unknown,managed);
   assert.deepEqual(partial.plan.steps,[]);
@@ -132,6 +164,24 @@ try {
   assert.deepEqual(JSON.parse(run(['balance-plan'],JSON.stringify(fleet)).stdout),{
     before:100,after:80,moves:[{client:1,candidate:1},{client:2,candidate:1}]});
   assert.equal(balance({...fleet,budget:1}).moves.length,1);
+  const third='02:00:00:00:00:33',peer={...candidate,ap:third};
+  const clients=fleet.clients.map(c=>({...c,candidates:[peer,candidate]})).reverse();
+  const radios=[...fleet.radios,{...fleet.radios[1],ap:third}];
+  assert.deepEqual(balance({radios,clients,budget:1}).moves,[{client:3,candidate:2}]);
+  assert.equal(roam({...trial,candidates:[peer,candidate]}).candidate,2);
+  for(const candidates of [[candidate,{...candidate,admitted:false}],[null],[candidate,candidate]]){
+    assert.equal(roam({...trial,candidates}).decision,'stay');
+    assert.deepEqual(balance({radios,clients:[{...clients[0],candidates}]}).moves,[]);
+  }
+  // Replay four observations after one tentative move. A noisy reverse
+  // signal cannot move that client again during the cooldown.
+  for(const [elapsed,rssi] of [[1,-62],[30,-60],[60,-63],[119,-61]]){
+    const back={...clients[0],current:{...candidate,rssi:-62},sinceAction:elapsed,
+      candidates:[{...current,rssi,admitted:true}]};
+    const reverse=radios.slice(0,2).map((r,i)=>({...r,clients:i?10:5,load:i?90:35}));
+    assert.deepEqual(balance({radios:reverse,clients:[back]}).moves,[]);
+    assert.equal(balance({radios:reverse,clients:[{...back,sinceAction:120}]}).moves.length,1);
+  }
   for (const change of [{singleLink:false},{sinceAction:30},{candidates:[{...candidate,vlan:1}]},
       {candidates:[{...candidate,age:17}]},{current:{...current,mapped:false}}])
     assert.equal(balance({...fleet,clients:[{...fleet.clients[0],...change}]}).moves.length,0);

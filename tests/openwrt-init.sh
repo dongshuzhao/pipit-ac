@@ -11,8 +11,24 @@ network_get_device() { device=$net_device; }
 network_get_ipaddr() { address=$net_address; [ -n "$address" ]; }
 NETWORK
 
-chmod() { :; }
-mkdir() { :; }
+# Exercise the installed backup declarations with a temporary root.
+# Redirect only the expected paths. Never chmod or mkdir on the host.
+grep -Fxq '/etc/config/pipit' pipit-ac/Makefile
+[ "$(cat pipit-ac/files/backup)" = '/etc/pipit/' ]
+mkdir -p "$fixture/old/etc/config" "$fixture/old/etc/pipit" "$fixture/root"
+cp pipit-ac/files/config "$fixture/old/etc/config/pipit"
+printf '%s\n' '{"version":2,"devices":{}}' > "$fixture/old/etc/pipit/native.json"
+printf '%s\n' fixture > "$fixture/old/etc/pipit/pipit-ac.key"
+chmod 644 "$fixture/old/etc/config/pipit"
+chmod 755 "$fixture/old/etc/pipit"
+tar -C "$fixture/old" -cf "$fixture/backup.tar" etc/config/pipit etc/pipit
+tar -C "$fixture/root" -xpf "$fixture/backup.tar"
+chmod() {
+	case "$2" in /etc/config/pipit|/etc/pipit) command chmod "$1" "$fixture/root$2" ;; *) return 1 ;; esac
+}
+mkdir() {
+	[ "$2" = /etc/pipit ] && command mkdir "$1" "$fixture/root$2"
+}
 config_load() { [ "$1" = pipit ]; }
 config_get_bool() { if [ "$3" = ipv6 ]; then ipv6=${ipv6_value:-0}; else eval "$1=\$enabled_value"; fi; }
 config_get() {
@@ -40,6 +56,14 @@ expect() {
 }
 event() { . "$fixture/iface"; }
 
+enabled_value=0
+expect '' start_service
+[ "$(stat -c %a "$fixture/root/etc/config/pipit")" = 600 ]
+[ "$(stat -c %a "$fixture/root/etc/pipit")" = 700 ]
+for f in config/pipit pipit/native.json pipit/pipit-ac.key; do
+	cmp "$fixture/old/etc/$f" "$fixture/root/etc/$f"
+done
+enabled_value=1
 expect '' start_service
 up=1
 expect '' start_service

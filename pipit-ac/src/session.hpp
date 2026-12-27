@@ -18,14 +18,24 @@ string endpointIP(const sockaddr_storage &s) {
   require(inet_ntop(s.ss_family, ip, address, sizeof address));
   return address;
 }
+bool sameHost(const sockaddr_storage &a, const sockaddr_storage &b) {
+  if (a.ss_family != b.ss_family) return false;
+  if (a.ss_family == AF_INET)
+    return reinterpret_cast<const sockaddr_in &>(a).sin_addr.s_addr ==
+           reinterpret_cast<const sockaddr_in &>(b).sin_addr.s_addr;
+  if (a.ss_family != AF_INET6) return false;
+  const auto &x = reinterpret_cast<const sockaddr_in6 &>(a);
+  const auto &y = reinterpret_cast<const sockaddr_in6 &>(b);
+  return x.sin6_scope_id == y.sin6_scope_id &&
+         IN6_ARE_ADDR_EQUAL(&x.sin6_addr, &y.sin6_addr);
+}
 bool sameEndpoint(const sockaddr_storage &a, const sockaddr_storage &b) {
-  if (a.ss_family != b.ss_family || endpointIP(a) != endpointIP(b)) return false;
+  if (!sameHost(a, b)) return false;
   if (a.ss_family == AF_INET)
     return reinterpret_cast<const sockaddr_in &>(a).sin_port ==
            reinterpret_cast<const sockaddr_in &>(b).sin_port;
-  const auto &x = reinterpret_cast<const sockaddr_in6 &>(a);
-  const auto &y = reinterpret_cast<const sockaddr_in6 &>(b);
-  return x.sin6_port == y.sin6_port && x.sin6_scope_id == y.sin6_scope_id;
+  return reinterpret_cast<const sockaddr_in6 &>(a).sin6_port ==
+         reinterpret_cast<const sockaddr_in6 &>(b).sin6_port;
 }
 long nowSec() {
   return chrono::duration_cast<chrono::seconds>(
@@ -35,10 +45,14 @@ long nowSec() {
 void saveFile(string path, string data) {
   string tmp = path + ".new";
   ofstream f(tmp, ios::binary);
+  require(f.is_open(), "Cannot persist " + path);
   f << data;
   f.close();
-  require(f.good() && rename(tmp.c_str(), path.c_str()) == 0,
-          "Cannot persist " + path);
+  if (!f.good() || rename(tmp.c_str(), path.c_str()) != 0) {
+    // A partial checkpoint must not consume the space needed for a retry.
+    unlink(tmp.c_str());
+    throw runtime_error("Cannot persist " + path);
+  }
 }
 using Context = unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
 Context serverContext(string dir, bool ephemeral = false) {
@@ -273,6 +287,7 @@ struct Session {
     long until;
     string request, response;
   };
+  int replyMinute = -2;
   deque<Cached> recent;
   map<int, unsigned> elements;
   int duplicates = 0, rejected = 0, nextSequence = 1;
@@ -377,12 +392,12 @@ struct Session {
     retries = 0;
     transmit();
   }
-  string ack(const string &m) {
+  template<class Remove> void ack(const string &m, Remove removeSlot) {
     if (q.empty() || !sent || q.front()[12] != m[12])
-      return {};
+      return;
     bool wlan = u(q.front(), 11) == 1;
     if (u(m, 11) != (wlan ? 2 : 8) || num(m, 9) != (wlan ? 0x33dd : 0))
-      return {};
+      return;
     int code = -1;
     bool seen = false;
     for (auto &[k, v] : fields(m, 16)) {
@@ -395,7 +410,6 @@ struct Session {
       seen = true;
       code = int(wide(v, 0));
     }
-    string removed;
     if (!code && wlan && num(q.front(), 16) == 1027) {
       unsigned radio = u(q.front(), 20), index = u(q.front(), 21);
       // A replacement deletes and then sets the same slot within one queue.
@@ -404,10 +418,9 @@ struct Session {
                u(frame, 20) == radio && u(frame, 21) == index;
       });
       if (!replacement)
-        removed = slot(radio, index);
+        removeSlot(slot(radio, index));
     }
     finishStep(code);
-    return removed;
   }
   void tick() {
     pruneRequests(nowSec());

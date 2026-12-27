@@ -16,6 +16,14 @@ function normalize(value) {
 		.replace(/\s*([-\/])\s*/g, '$1').replace(/-POEDC(?=$| |易展|标准版)/g, '-POE/DC');
 }
 
+// The two XAP1807GC listings use PoE/DC. Keep discovery identifiers
+// intact for matching and device operations, even before catalog load.
+function displayModel(value) {
+	if (typeof value !== 'string') return '';
+	return value.replace(/^(\s*(?:TL-)?XAP1807GC-)PoEDC(?=(?:\s*(?:易展(?:\s*Turbo)?版|标准版))?(?:\s+V\d+(?:\.\d+){0,2})?\s*$)/i,
+		'$1PoE/DC');
+}
+
 const editionSuffix = /\s*(易展\s*TURBO版|易展版|标准版)$/;
 function identity(value) {
 	return normalize(value).replace(/ V\d+(?:\.\d+){0,2}$/, '');
@@ -135,6 +143,7 @@ function iconFor(index, model) {
 }
 
 return baseclass.extend({
+	displayModel,
 	iconFor,
 	createIndex,
 	match,

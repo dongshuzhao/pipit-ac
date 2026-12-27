@@ -13,17 +13,47 @@ struct ManagedConfig {
   }
 };
 
-struct AP {
-  J info, discoveryReport;
-  int minute = Window::current(time(nullptr));
-  long scheduleRetry = 0;
+// Only durable choices are staged. Sessions and client ownership stay live
+// until the entire choice (including any new slot records) has been saved.
+struct APSettings {
   ManagedConfig managed;
-  unsigned invalidReports = 0;
   vector<string> profiles = {"default"};
   bool adopted = false;
   string driver = "probe";
+  string country, desired, name;
+};
+
+// Discovery is a short-lived routing hint, never a durable identity.
+struct DiscoveryAddress {
+  sockaddr_storage address{};
+  long seen = 0;
+  bool fresh(long now) const {
+    return address.ss_family != AF_UNSPEC && now - seen <= 120;
+  }
+};
+
+struct AP : APSettings {
+  DiscoveryAddress hints[2];
+  unsigned latest = 0;
+  void rememberAddress(const sockaddr_storage &remote, long now) {
+    latest = remote.ss_family == AF_INET6;
+    hints[latest] = {remote, now};
+    last = now;
+  }
+  void clearAddresses() { hints[0] = hints[1] = {}; }
+  bool discovered(const sockaddr_storage &remote, long now) const {
+    const auto &hint = hints[remote.ss_family == AF_INET6];
+    return hint.fresh(now) && sameHost(hint.address, remote);
+  }
+  bool claims(const sockaddr_storage &remote, long now) const {
+    return (session && sameHost(session->remote, remote)) || discovered(remote, now);
+  }
+  J info, discoveryReport;
+  int minute = Window::current(time(nullptr));
+  long scheduleRetry = 0;
+  unsigned invalidReports = 0;
   uint64_t epoch = 0;
-  string country, led, desired, name;
+  string led;
   long last = nowSec();
   unique_ptr<Session> session;
   J lastFailure;
@@ -38,6 +68,7 @@ struct AP {
       ++failures;
       if (string(h.failure) == "timeout") ++timeouts;
     }
+    if (session && (session->handshake.complete || online())) clearAddresses();
     session.reset();
   }
   bool online() const { return session && session->ready(); }
@@ -101,8 +132,10 @@ struct Controller {
     require(RAND_bytes(nonce, sizeof nonce) == 1, "No session identifier");
     for (auto b : nonce)
       instance += hex2(b);
-    if (!fs::exists(state))
+    if (!fs::exists(state)) {
+      history.samples.clear();
       return;
+    }
     J data = J::parse(ifstream(state));
     aliases = data.value("aliases", map<string, string>{});
     lastReboot = data.value("last_reboot", -1L);
@@ -111,6 +144,8 @@ struct Controller {
       require(mac(rawmac(id)) == id);
       auto &a = aps[id];
       a.info = d.at("info");
+      a.info.erase("source_ip"); // Older state files persisted the last peer IP.
+      require(val(a.info, "identity") == id, "Inconsistent AP identity");
       auto known = d.value("managed_slots", set<string>{});
       for (int radio = 1; radio <= 2; ++radio)
         for (int wlan = 1; wlan <= 7; ++wlan) {
@@ -130,6 +165,13 @@ struct Controller {
                        a.profiles.end());
       validateDriver(a.driver, val(a.info, "model"), cfg.merge(a.profiles, id));
     }
+    // Forget may have been interrupted between the two file replacements.
+    auto &points = history.samples;
+    auto count = points.size();
+    points.erase(remove_if(points.begin(), points.end(), [&](const auto &p) {
+      return !aps.count(p.id);
+    }), points.end());
+    history.dirty |= count != points.size();
   }
   void save() {
     J data = {{"devices", J::object()},
@@ -143,6 +185,16 @@ struct Controller {
             {"led", a.desired},  {"name", a.name},     {"profiles", a.profiles},
             {"managed_slots", a.managed.slots}, {"managed_wireless", a.managed.wireless}};
     saveFile(state, data.dump(-1, ' ', false, J::error_handler_t::replace));
+  }
+  template<class T> void commit(T &current, T next) {
+    static_assert(is_nothrow_swappable_v<T>);
+    swap(current, next);
+    try {
+      save();
+    } catch (...) {
+      swap(current, next);
+      throw;
+    }
   }
   void event(string id, string title) {
     events.push_back(
@@ -294,6 +346,12 @@ struct Controller {
       names.push_back(k);
     for (auto &[id, a] : aps) {
       J d = a.info;
+      if (a.session)
+        d["source_ip"] = endpointIP(a.session->remote);
+      else if (a.hints[a.latest].fresh(nowSec()))
+        d["source_ip"] = endpointIP(a.hints[a.latest].address);
+      else if (a.adopted && !cfg.discoveryOnly)
+        d["awaiting_discovery"] = true;
       if (a.adopted && rates.count(id))
         d["rate_history"] = move(rates.at(id));
       d["invalid_capabilities"] = a.invalidReports;
@@ -495,9 +553,9 @@ struct Controller {
               }
           }
         }
-      devices.push_back(d);
+      devices.push_back(move(d));
     }
-    return {{"devices", devices},
+    J result = {
             {"temporary_blocks", temporary},
             {"allowlist_active", !cfg.allow.empty()},
             {"ipv6", cfg.ipv6},
@@ -513,6 +571,8 @@ struct Controller {
             {"counters",
              {{"discovery_requests", requests},
               {"discovery_responses", responses}}}};
+    result["devices"] = move(devices);
+    return result;
   }
   Nets recoverySlots(const AP &a, Nets old, const Nets &desired,
                      bool legacy) const {
@@ -538,22 +598,6 @@ struct Controller {
     invalidate(id);
     aps.at(id).session->recent.clear();
     aps.at(id).session->start(move(q));
-  }
-
-  void startProvision(const string &id, Queue q) {
-    auto &a = aps.at(id);
-    require(a.session->q.empty(), "AP busy");
-    auto known = plannedConfig(a, q);
-    if (known != a.managed) {
-      swap(a.managed, known);
-      try {
-        save();
-      } catch (...) {
-        swap(a.managed, known);
-        throw;
-      }
-    }
-    queueProvision(id, move(q));
   }
 
   void reload(Config next) {
@@ -624,6 +668,7 @@ struct Controller {
     if (cfg.discoveryOnly)
       for (auto &[id, a] : aps) {
         a.session.reset();
+        a.clearAddresses();
         invalidate(id);
       }
     for (auto &[id, q] : work)
@@ -632,20 +677,30 @@ struct Controller {
   string ledMsg(string v) {
     return msg(7, 230, tlv(37, string(6, 0) + tlv(57, word(v == "on"))));
   }
-  void apply(const string &id, const Nets &old, const Nets &nets, bool full) {
+  void apply(const string &id, const Nets &old, const Nets &nets, bool full,
+             APSettings *edit = nullptr) {
     auto &a = aps.at(id);
     require(a.driver != "probe" && a.online() && a.session->started,
             "Managed session required");
+    require(a.session->q.empty(), "AP busy");
     validateDriver(a.driver, val(a.info, "model"), nets);
     bool legacy = a.driver == "legacy";
     require(legacy || widthReady(a, cfg), "160 MHz needs a matching join report");
     const auto &result = a.session->provisionResult;
     full = full || result == "failed" || result == "timed_out";
     Queue q = provision(cfg, recoverySlots(a, old, nets, legacy), nets,
-                        id, a.country, legacy, full, a.managed.wireless);
-    if (full && !a.desired.empty())
-      q.push_back(ledMsg(a.desired));
-    startProvision(id, move(q));
+                        id, edit ? edit->country : a.country, legacy, full, a.managed.wireless);
+    const auto &desired = edit ? edit->desired : a.desired;
+    if (full && !desired.empty())
+      q.push_back(ledMsg(desired));
+    auto known = plannedConfig(a, q);
+    if (edit) {
+      edit->managed = move(known);
+      commit<APSettings>(a, move(*edit));
+    } else if (known != a.managed) {
+      commit(a.managed, move(known));
+    }
+    queueProvision(id, move(q));
   }
   J associations() {
     J active = J::array();
@@ -745,11 +800,14 @@ struct Controller {
               "Maximum 50 characters");
       if (op == "client_name") {
         require(clients.count(id) || aliases.count(id), "Unknown client");
+        if ((aliases.count(id) ? aliases.at(id) : "") == v)
+          return {{"ok", true}};
+        auto next = aliases;
         if (v.empty())
-          aliases.erase(id);
+          next.erase(id);
         else
-          aliases[id] = v;
-        save();
+          next[id] = v;
+        commit(aliases, move(next));
         return {{"ok", true}};
       }
     }
@@ -761,30 +819,31 @@ struct Controller {
       validateDriver(driver, val(a.info, "model"), cfg.merge(a.profiles, id));
       require(driver == "probe" || !a.session || a.session->q.empty(),
               "AP busy");
-      a.driver = driver;
+      APSettings next = a;
+      next.driver = driver;
+      next.adopted = true;
+      commit<APSettings>(a, move(next));
+      if (a.session) a.clearAddresses();
       a.session.reset();
       invalidate(id);
-      a.adopted = true;
     } else {
       require(a.adopted, "AP not adopted");
       if (a.driver == "probe")
         require(op == "forget" || op == "rename",
                 "Probe mode blocks AP commands");
       if (op == "rename")
-        a.name = v;
+        commit(a.name, v);
       else if (op == "default_led" && (v.empty() || v == "on" || v == "off"))
-        a.desired = v;
+        commit(a.desired, v);
       else if (op == "forget" && v == id) {
+        commit<APSettings>(a, APSettings{});
         invalidate(id);
         a.session.reset();
+        a.clearAddresses();
         a.lastFailure = nullptr;
         a.attempts = a.failures = a.timeouts = 0;
         history.forget(id);
-        a.adopted = false;
-        a.driver = "probe";
-        a.profiles = {"default"};
-        a.managed = {};
-        a.country = a.desired = a.name = "";
+        a.led.clear();
         for (auto it = clients.begin(); it != clients.end();)
           if (it->second.owner == id)
             it = clients.erase(it);
@@ -800,11 +859,14 @@ struct Controller {
         validateDriver(a.driver, val(a.info, "model"), cfg.merge(names, id));
         auto nets = cfg.merge(names, id, a.minute);
         auto before = cfg.merge(a.profiles, id, a.minute);
+        APSettings next = a;
+        next.profiles = move(names);
+        if (before != nets && a.online() && a.session->started)
+          apply(id, before, nets, false, &next);
+        else
+          commit<APSettings>(a, move(next));
         if (a.session && !cfg.rules.empty())
           a.session->recent.clear();
-        if (before != nets && a.online() && a.session->started)
-          apply(id, before, nets, false);
-        a.profiles = names;
       } else if (op == "reapply") {
         apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
       } else if (op == "country") {
@@ -812,9 +874,12 @@ struct Controller {
                 "Unsupported country");
         require(a.driver == "modern" && (!a.session || a.session->q.empty()),
                 "Requires idle modern AP");
-        a.country = v;
+        APSettings next = a;
+        next.country = v;
         if (a.online() && a.session->started)
-          apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
+          apply(id, {}, cfg.merge(a.profiles, id, a.minute), true, &next);
+        else
+          commit<APSettings>(a, move(next));
       } else if (op == "led" && (v == "on" || v == "off")) {
         require(a.online(), "AP offline");
         a.session->start({ledMsg(v)}, "led");
@@ -830,7 +895,6 @@ struct Controller {
       } else
         throw runtime_error("Unknown action or missing confirmation");
     }
-    save();
     event(id, op);
     return {{"ok", true}};
   }
@@ -869,8 +933,23 @@ struct Controller {
       }
       return;
     }
-    if (clients.size() >= 4096 && it == clients.end())
-      return;
+    if (clients.size() >= 4096 && it == clients.end()) {
+      // Retained display rows must not lock out new join evidence.
+      // Samples alone cannot evict a client or resurrect a departure.
+      if (e.kind != Evidence::Join) return;
+      auto rank = [](const Client &row) {
+        return make_pair(!row.left, row.left ? row.left : row.heard);
+      };
+      auto victim = clients.end();
+      for (auto i = clients.begin(); i != clients.end(); ++i) {
+        const auto &old = i->second;
+        if (!old.mapped && !old.generation &&
+            (victim == clients.end() || rank(old) < rank(victim->second)))
+          victim = i;
+      }
+      if (victim == clients.end()) return;
+      clients.erase(victim);
+    }
     auto &c = clients[addr];
     bool moved = c.owner != id || c.service != service;
     bool joining = e.kind == Evidence::Join;
@@ -884,8 +963,12 @@ struct Controller {
       auto &ap = aps.at(id);
       if (ap.session->configured && ap.driver != "probe")
         nets = cfg.merge(ap.profiles, id, ap.minute);
-      if (wasActive && !nets.count(service))
+      if (wasActive && !nets.count(service)) {
+        // An observing or still-provisioning peer cannot take ownership
+        // from a different AP with a confirmed mapping.
+        if (c.owner != id) return;
         retire(addr, c, "unmapped");
+      }
     }
     if (!c.heard || moved || c.left) {
       event(addr,
@@ -955,14 +1038,13 @@ struct Controller {
     int t = u(m, 11), x = u(m, 12);
     if (t == 8 || t == 2) {
       auto prior = s.result;
-      if (auto removed = s.ack(m); !removed.empty() && a.managed.slots.erase(removed)) {
-        try {
-          save();
-        } catch (...) {
-          a.managed.slots.insert(removed);
-          throw;
-        }
-      }
+      // Acknowledging a delete may immediately send the next frame. Commit
+      // removal first so a failed write cannot advance a partial queue.
+      s.ack(m, [&](const string &removed) {
+        auto slots = a.managed.slots;
+        if (slots.erase(removed))
+          commit(a.managed.slots, move(slots));
+      });
       if (prior == "pending" && s.result == "failed")
         event(id, "AP rejected " + s.operation + " (" + to_string(s.lastCode) +
                       ")");
@@ -997,8 +1079,13 @@ struct Controller {
     if (t != 9 && t != 13)
       return;
     expireBlocks();
-    if (cfg.scheduled && a.minute != Window::current(time(nullptr)))
+    // A busy AP can lag the policy clock. Expire cached decisions once
+    // per transition, including when tick already advanced a.minute.
+    int minute = Window::current(time(nullptr));
+    if (cfg.scheduled && s.replyMinute != minute) {
       s.recent.clear();
+      s.replyMinute = minute;
+    }
     if (t == 9 && s.repeat(m))
       return;
     Rules local;
@@ -1015,7 +1102,7 @@ struct Controller {
         resolved = true;
       }
       auto rule = local.find(slot(e.radio, e.network));
-      return rule != local.end() && rule->second->declines(e.addr, Window::current(time(nullptr)));
+      return rule != local.end() && rule->second->declines(e.addr, minute);
     });
     s.declined += batch.declined;
     s.rejected += batch.rejected;
@@ -1064,7 +1151,7 @@ struct Controller {
     }
   }
   void packet(int fd, SSL_CTX *ctx, string m, sockaddr_storage remote) {
-    string addr = endpointIP(remote);
+    long now = nowSec();
     if (m.size() >= 21 && m[0] == 0 && m[11] == 1) {
       auto d = parseAP(m);
       string id = d["identity"];
@@ -1072,14 +1159,16 @@ struct Controller {
       if (!aps.count(id) && aps.size() >= 512)
         return;
       auto &a = aps[id];
-      if (a.online() && val(a.info, "source_ip") != addr)
+      bool moved = a.session && !sameHost(a.session->remote, remote);
+      if (moved && (a.online() || !a.session->handshake.waitingForCookie))
         return;
       if (a.adopted && !cfg.discoveryOnly)
         validateDriver(a.driver, val(d, "model"), cfg.merge(a.profiles, id));
+      if (moved && a.session->remote.ss_family == remote.ss_family)
+        a.closeSession("replaced");
       a.discoveryReport = readCapabilities(m, 21, a.invalidReports);
       a.info = d;
-      a.info["source_ip"] = addr;
-      a.last = nowSec();
+      a.rememberAddress(remote, now);
       if (!a.adopted || cfg.discoveryOnly)
         return;
       string resp = discovery(u(m, 12), ip);
@@ -1091,45 +1180,52 @@ struct Controller {
     if (cfg.discoveryOnly || m.size() < 17 ||
         m.substr(0, 4) != word(0x01000000))
       return;
-    // Never choose an arbitrary adopted identity when two share an IP.
-    if (count_if(aps.begin(), aps.end(), [&](const auto &entry) {
-          return entry.second.adopted &&
-                 val(entry.second.info, "source_ip") == addr;
-        }) != 1)
-      return;
-    for (auto &[id, a] : aps)
-      if (a.adopted && val(a.info, "source_ip") == addr) {
-        bool hello =
-            m.size() > 17 && m[4] == 22 && m[17] == 1 && num(m, 7) == 0;
-        if (hello &&
-            (!a.session || !sameEndpoint(a.session->remote, remote) ||
-             a.online())) {
-          validateDriver(a.driver, val(a.info, "model"),
-                         cfg.merge(a.profiles, id));
-          invalidate(id);
-          a.epoch = ++generation;
-          a.closeSession("replaced");
-          a.session = make_unique<Session>(ctx, fd, remote);
-          ++a.attempts;
-        }
-        if (!a.session || !sameEndpoint(a.session->remote, remote))
-          return;
-        try {
-          for (auto &data : a.session->receive(m.substr(4)))
-            try {
-              control(id, data);
-            } catch (const runtime_error &e) {
-              if (string(e.what()) != "Malformed packet")
-                throw;
-              ++a.session->rejected;
-            }
-        } catch (...) {
-          a.closeSession("handshake");
-          invalidate(id);
-          throw;
-        }
+    // Established traffic follows the exact endpoint, even after a
+    // conflicting discovery. New handshakes require one fresh claimant,
+    // including pending APs when checking ambiguity.
+    bool initial = num(m, 7) == 0;
+    bool hello = initial && m.size() >= 29 && m[4] == 22 && m[17] == 1;
+    auto match = aps.end();
+    for (auto it = aps.begin(); it != aps.end(); ++it) {
+      const auto &a = it->second;
+      if (hello ? !a.claims(remote, now)
+                : !a.session || !sameEndpoint(a.session->remote, remote))
+        continue;
+      if (match != aps.end()) return;
+      match = it;
+    }
+    if (match == aps.end() || !match->second.adopted) return;
+    auto &[id, a] = *match;
+    if (a.session && sameEndpoint(a.session->remote, remote)) {
+      if (!a.session->last || (initial && a.online())) return;
+    } else {
+      // A stray first flight must not pin a dual-stack AP to the wrong
+      // endpoint. Once the handshake progresses, keep that endpoint.
+      if (!hello || !a.discovered(remote, now) ||
+          (a.session && (a.online() || !a.session->handshake.waitingForCookie)))
         return;
-      }
+      validateDriver(a.driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+      auto next = make_unique<Session>(ctx, fd, remote);
+      a.closeSession("replaced");
+      invalidate(id);
+      a.epoch = ++generation;
+      a.session = move(next);
+      ++a.attempts;
+    }
+    try {
+      for (auto &data : a.session->receive(m.substr(4)))
+        try {
+          control(id, data);
+        } catch (const runtime_error &e) {
+          if (string(e.what()) != "Malformed packet")
+            throw;
+          ++a.session->rejected;
+        }
+    } catch (...) {
+      a.closeSession("handshake");
+      invalidate(id);
+      throw;
+    }
   }
   void scheduled(time_t t) {
     if (cfg.discoveryOnly || cfg.rebootDay < 0 || t < 1704067200)
@@ -1141,8 +1237,12 @@ struct Controller {
     if (utc.tm_wday != cfg.rebootDay || lastReboot >= day || elapsed < 0 ||
         elapsed > 2)
       return;
-    lastReboot = day;
-    save();
+    try {
+      commit(lastReboot, day);
+    } catch (const exception &) {
+      event("", "Scheduled reboot deferred (state write failed)");
+      return;
+    }
     for (auto &[id, a] : aps)
       if (a.adopted && a.driver != "probe") {
         if (!a.online() || !a.session->started || !a.session->q.empty()) {
@@ -1189,9 +1289,16 @@ struct Controller {
   void tick() {
     auto wall = time(nullptr);
     history.flush();
+    long now = nowSec();
+    // Retire idle owners before scheduled actions or retries can transmit.
+    for (auto &[id, a] : aps)
+      if (a.session && (!a.session->last || now - a.session->last > 120)) {
+        a.closeSession("timeout");
+        invalidate(id);
+        event(id, "Session closed");
+      }
     scheduled(wall);
     int minute = Window::current(wall);
-    long now = nowSec();
     for (auto it = aps.begin(); it != aps.end();) {
       auto &a = it->second;
       updateWindow(it->first, a, minute, now);
@@ -1205,8 +1312,6 @@ struct Controller {
           a.session->tick();
           if (previous != "timed_out" && a.session->result == "timed_out")
             event(it->first, "Timeout during " + a.session->operation);
-          if (now - a.session->last > 120)
-            a.closeSession("timeout");
         } catch (...) {
           a.closeSession("handshake");
         }

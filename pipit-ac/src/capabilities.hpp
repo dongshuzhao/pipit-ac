@@ -37,8 +37,10 @@ J radioLimits(const string &v) {
       require(b.size() == 1);
       if (k == 8 || k == 16 || k == 17)
         r[key] = u(b, 0);
+      else if (u(b, 0) <= 1)
+        r[key] = u(b, 0) == 1;
       else
-        r[key] = u(b, 0) != 0;
+        require(false); // An unknown flag must never authorize a feature.
     }
   });
   for (int i = 1; i <= 4; ++i)

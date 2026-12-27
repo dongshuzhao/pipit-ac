@@ -116,6 +116,8 @@ The offline reader accepts Ethernet classic pcap up to 64 MiB. Convert pcapng lo
 
 ## Diagnose a DTLS join
 
+For **AP306I V3** and other adopted APs, check **Waiting for AP discovery** first. In active mode, `awaiting_discovery: true` in the sanitized summary means no session and no fresh discovery hint. A controller restart or expiry of an established session clears the previous address. A ClientHello alone cannot select the AP. Compare discovery request and reply counts under the new instance with the AP's first current DTLS attempt. The counters cover all APs. If the state persists, record J01 or R02 as blocked at discovery, note any sampling gaps and keep the capture private. An older handshake failure may still appear in diagnostics. A brief wait can pass between samples. Older daemons omit this flag and the summary defaults it to false.
+
 **Temporary debugging feature.** The `--check-dtls` command and detailed handshake diagnostics may change or be removed after hardware compatibility testing. Keep production startup and monitoring independent of them.
 
 On the controller run `pipit-ac --check-dtls` before starting the service. This standalone test creates an in-memory identity and performs a DTLS 1.2 handshake with a local client that trusts that temporary certificate. It opens no sockets, changes no configuration and does not inspect saved controller keys. Exit 0 and `state: established` confirm that this executable can complete the test. A nonzero exit means the local check failed. Record the reported category or setup error. Check package and library compatibility before attempting adoption.
@@ -311,9 +313,54 @@ Run `make -j1 test` with both loopback families available. The additional Probe 
 
 The managed fixtures separate WLAN intent, the most recent provisioning attempt and fresh type 84 reports. They check interrupted updates, absent reports, a zero client count, history retention, private file permissions and recovery after malformed storage. The Modern test also restores 1,024 samples across 32 simulated APs and checks rejection of an oversized checkpoint. Modern discovery tests include synthetic XAP1807 V1 and XAP3000GI 易展版 V2 model IDs and capacity fields. A synthetic report cannot establish driver compatibility.
 
+### Persistence and concurrent sessions
+
+Keep fault injection inside the disposable loopback fixture in `tests/native.js`. Run `make -j1 test` on a Linux host with IPv4 and IPv6 loopback. The second AP uses 127.0.0.2. The following errors are expected only at the indicated steps.
+
+- On Linux the fixture uses `/dev/full` for an out-of-space write without filling the disk. Block replacement of the state file during adoption, profile and alias edits, driver changes and forgetting. Compare the inventory, assignment, alias, event stream, binding generations and file contents before and after each failure. The live session must receive no new commands. LuCI should offer a retry without showing the state path.
+- Interrupt Legacy before the first assignment acknowledgement. Restart with the extra profile removed. On both managed drivers, simulate a successful removal reply while the slot checkpoint is unwritable. The session must end before the next command. Restart, rejoin and verify that the retained slot is retried and then cleared. This exercises process interruption and filesystem errors. It cannot establish flash durability under power loss.
+- Adopt a second identity on the first address and check the original session's echo. Move the second discovery to IPv4 loopback and establish both sessions. For managed peers, move a synthetic station between them, replay a cached join and delay the old departure. Check a single binding after each move. Observe the same transitions under S01–S05 and E17 only when two isolated APs are available.
+- Compare `capability_source` and `invalid_capabilities` in the sanitized snapshot. Discovery can supply an advisory preview. An ambiguous join or unknown feature flag cannot justify 160 MHz. Check that a valid replacement report restores eligibility.
+- The init test stages a synthetic backup, restores it into a temporary root, and checks content and access modes with service startup disabled. This leaves installation, sysupgrade and actual rpcd permissions for router validation.
+
+### Address rotation and session ownership
+
+Run `make -j1 test-churn` in a disposable Linux environment with IPv4 and IPv6 loopback. The test binds ephemeral AP sockets only on loopback. It feeds synthetic discovery and encrypted datagrams directly to the controller packet handler. OpenSSL drives both ends and the fixture reads controller replies from loopback. This optional manual CI target shares the recovery executable and has its own 120-second execution limit.
+
+- Restore three adopted boards with stale addresses. Reject an unsolicited ClientHello, ambiguous discovery including a pending board and an expired address.
+- Rotate three boards over two IPv4 endpoints and one IPv6 endpoint for six rounds. Offer both families to one board, start a cookie challenge on the alternate route, then establish on the other family. Replay first flights on the original port, another port and the alternate route. Inject delayed encrypted data from the previous occupant of a reused endpoint.
+- Confirm each WLAN, move one station among the three APs and inject delayed departures, unmapped joins and stale samples. Require one current binding and the expected session. Advance idle ages and require zero bindings after expiry. Check three inventory entries, one client record before the pressure phase, at most 40 events and one session per board. These are structure counts, not a heap or throughput benchmark.
+
+The ordinary native tests separately replay a captured synthetic ClientHello against a running daemon and verify that the session and client generation survive. Status summaries expose `address_family` (4, 6 or null), `shared_address` for duplicate displayed IPs and a numeric `session` only while connected. Session numbers are local to one controller instance. A unique displayed address cannot rule out a second discovery hint. No raw addresses are exported by these fields.
+
+### Client and reader pressure
+
+The final rotation of `make -j1 test-churn` also runs the following bounded workload. Client events enter the production station handler directly. The histories use synthesized radio rates and the local readers use Unix socket pairs with small send buffers. The fixture does not transmit thousands of radio reports.
+
+- Hold one confirmed association. Fill the other 4,095 rows with samples. Check that an extra sample cannot displace anyone. Mark one row departed, run 64 join and departure pairs, then keep a second association. Check the original generation, two bindings, the watch sequence and the event bound.
+- Pause a watch, drain part of its queue, verify the remaining bytes and force a disconnect with an oversized synthetic record. Hold an incomplete request and a backpressured status reply. Read associations concurrently, drain and parse the complete status and count all 4,096 rows. The ordinary daemon tests also split one request around two independent readers.
+- Call the history recorder 256 times, checking after each update for a premature checkpoint. Advance the checkpoint age, then compare file identities across a duplicate, an unrelated removal and an actual removal. This checks replacement behavior on a local filesystem with hard links. It cannot measure flash wear, CPU headroom, RPC transport limits or how many real stations a router supports.
+
+### Queue interruption matrix
+
+Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.
+
+The fixture uses the production controller, configuration merge, DTLS session, provisioning queue, acknowledgement parser, retry logic and state serializer. It inspects outgoing commands before encryption, injects synthetic control replies and discards datagrams without opening a network socket. The controller is reconstructed from its saved file without a shutdown save. The separate native test covers process termination and UDP loopback.
+
+| Driver | Ordered commands | Cases |
+| --- | --- | ---: |
+| Legacy | Delete for replacement, delete retired slot, set replacement, add new slot, LED | 25 |
+| Modern | Two country settings, both deletes, both sets, type 118 wireless settings, LED | 40 |
+
+At each step simulate non-delivery, delivery with a lost reply, a successful acknowledgement, rejection and retry exhaustion. Replay acknowledgements to check that duplicates cannot advance the queue. Verify that the replacement slot remains owned, only an acknowledged terminal delete retires the old slot and the unowned fourth slot receives no command. Check the two rejoins and a same-session reapply against the expected WLAN inventory. Decode the compressed service list separately. A failure identifies the step and fault.
+
+The AP model treats setting an existing slot and deleting an absent slot as idempotent. A real AP may reject either operation. Absence of an explicit command for the fourth slot cannot prove that a device preserves it when applying a full wireless configuration. For E04 and R01–R03, record independent scans, readback and any rejected retries on authorized hardware.
+
+The schedule fixture drives UTC minute values directly. It covers a busy Sunday opening, rollover into Monday, the exclusive 06:00 end, forward and backward jumps, admission on both bands and a deferred opening whose window expires. It leaves the host clock unchanged.
+
 ### Multi-AP balancing
 
-Run `node tools/lab.js balance-plan < trial.json`. Use one service and one participating radio per AP. The `radios` array contains AP address, current client count, capacity and load percentage. Each client extends the roaming fixture with a distinct synthetic client address, single-link confirmation and seconds since the last action. Candidate RSSI must come from separate evidence. No real AP is contacted.
+Run `node tools/lab.js balance-plan < trial.json`. Use one service and one participating radio per AP. The `radios` array contains AP address, current client count, capacity and load percentage. Each client extends the roaming fixture with a distinct synthetic client address, single-link confirmation and seconds since the last action. Candidate RSSI must come from separate evidence. Both planners skip repeated destination addresses within one observation window. Ties use stable device identifiers internally and results still refer to input positions. For repeated trials carry forward the simulated move and update each client's cooldown. No real AP is contacted.
 
 ```json
 {

@@ -91,12 +91,12 @@ function discoveryElement(id, value) {
  header.writeUInt16BE(value.length,2);
  return Buffer.concat([header,value]);
 }
-function discover(extra=Buffer.alloc(0),modelName='',revision=0){
+function discover(extra=Buffer.alloc(0),modelName='',revision=0,identity=id,tx=udp,address=host){
  const h=Buffer.from('00104300000000000000000101000000','hex');
  const tlv=discoveryElement;
  // Use the field lengths observed in stock discovery, with synthetic values.
  const board=Buffer.concat([Buffer.alloc(4),tlv(0,Buffer.alloc(4)),
-  tlv(1,Buffer.alloc(16)),tlv(4,Buffer.from(id.replaceAll(':',''),'hex'))]);
+  tlv(1,Buffer.alloc(16)),tlv(4,Buffer.from(identity.replaceAll(':',''),'hex'))]);
  const descriptorField=(id,value)=>Buffer.concat([Buffer.alloc(4),tlv(id,value)]);
  const descriptor=Buffer.concat([Buffer.alloc(6),
   descriptorField(0,revision?Buffer.from([0,revision,0,0]):Buffer.from('00030002','hex')),
@@ -109,7 +109,7 @@ function discover(extra=Buffer.alloc(0),modelName='',revision=0){
   tlv(41,Buffer.alloc(1)),tlv(1048,Buffer.alloc(5)),tlv(1048,Buffer.alloc(5)),
   tlv(44,Buffer.alloc(1)),tlv(37,vendor(0,Buffer.alloc(4))),tlv(37,vendor(26,model)),extra]);
  message.writeUInt16BE(message.length-13,13);
- udp.send(message,5246,host);
+ tx.send(message,5246,address);
 }
 async function exercise(){
  if(driver==='probe'){
@@ -205,6 +205,56 @@ async function exercise(){
  assert.equal(responses,0);
  assert.equal((await call('status')).devices[0].identity,id);
  const device=async()=> (await call('status')).devices[0];
+ // Hold an unfinished request across two successful reads. A blocking
+ // server times out the first request before it can process either read.
+ {
+  const partial=net.connect(sock);
+  let reply='';
+  partial.setEncoding('utf8');
+  partial.on('data',chunk=>reply+=chunk);
+  const ended=once(partial,'end');
+  partial.write('{"method":"sta');
+  const [other,bindings]=await Promise.all([device(),call('associations')]);
+  assert.equal(other.identity,id);
+  assert.equal(other.awaiting_discovery,undefined);
+  assert.deepEqual(bindings.associations,[]);
+  partial.end('tus"}\n');
+  await ended;
+  assert(reply.endsWith('\n'));
+  assert.equal(JSON.parse(reply).devices[0].identity,id);
+ }
+ // A directory in place of the temporary file fails even as root. Compare
+ // durable bytes and stable live fields, excluding clocks and telemetry age.
+ const state=dir+'/native.json';
+ const readState=()=>fs.existsSync(state)?fs.readFileSync(state,'utf8'):null;
+ async function failedWrites(actions){
+  const snapshot=async()=>{
+   const status=await call('status'), ap=status.devices[0];
+   return {disk:readState(),events:status.events,
+    ap:Object.fromEntries(['status','driver','session','profiles','name','default_led','country',
+     'connected','configured','networks','apply_status','apply_slots','rate_history'].map(k=>[k,ap[k]])),
+    clients:ap.stations.map(s=>[s.mac,s.name,s.generation]),
+    bindings:(await call('associations')).associations.map(s=>[s.mac,s.ap,s.generation])};
+  };
+  const before=await snapshot();
+  fs.mkdirSync(state+'.new');
+  try {
+   for(const args of actions){
+    assert.match((await call(...args)).error,/Cannot persist/,args[0]);
+    assert.deepEqual(await snapshot(),before,args[0]+' must leave no side effects');
+   }
+  } finally { fs.rmdirSync(state+'.new'); }
+ }
+ // Discovery cannot assign a peer by whichever conflicting board ID came last.
+ const priorRequests=(await call('status')).counters.discovery_requests;
+ const board=bytes=>discoveryElement(38,Buffer.concat([Buffer.alloc(4),discoveryElement(4,bytes)]));
+ discover(board(Buffer.from([2,0,0,0,0,2])));
+ discover(board(Buffer.alloc(6)));
+ discover(board(Buffer.from([1,0,0,0,0,2])));
+ await delay(150);
+ const checked=await call('status');
+ assert.equal(checked.counters.discovery_requests,priorRequests);
+ assert.equal(checked.devices.length,1);
  const discovered=await device();
  assert.equal(discovered.hardware,'3.2');
  assert.equal(discovered.source_ip,host);
@@ -236,6 +286,11 @@ async function exercise(){
    discover(fixture,label,revision);await delay(250);
    const simulated=await device(), caps=simulated.capabilities;
    assert.equal(simulated.model,label);
+   if(revision===1){
+    const alias=label.replace('/','');
+    discover(fixture,alias,revision);await delay(150);
+    assert.equal((await device()).model,alias);
+   }
    assert.equal(simulated.hardware,revision+'.0');
    assert.equal(caps.hardware,simulated.hardware);
    assert.equal(caps.model_id,model);
@@ -265,15 +320,19 @@ async function exercise(){
  assert.equal(plan.commands.length===0,driver==='probe');
  assert(!JSON.stringify(plan).includes(wlan.key));
  assert((await call('adopt','bad')).error);
+ await failedWrites([['adopt',driver]]);
+ assert.deepEqual(JSON.parse(readState() || '{"devices":{}}').devices,{});
  assert((await call('adopt')).ok);
  assert.equal((await call('status')).devices[0].driver,'probe');
  assert((await call('default_led','on')).error);
  if(driver!=='probe')assert((await call('driver',driver)).ok);
  discover(report());await delay(250);assert.equal(responses,1);
  assert((await call('firmware')).error);
+ await failedWrites([['rename','Draft'],['forget',id],['driver','probe']]);
  assert((await call('rename','Office')).ok);
  assert((await call('rename','a'.repeat(51))).error);
  if(driver!=='probe'){
+ await failedWrites([['assign','guest'],['default_led','on'],...(driver==='modern'?[['country','CN']]:[])]);
  assert((await call('default_led','off')).ok);
  assert.equal((await call('status')).devices[0].led,'');
  assert((await call('assign','guest')).ok);
@@ -328,7 +387,10 @@ async function exercise(){
  config([...rows,{...wlan,profile:'extra'}]);server.kill('SIGHUP');await delay(400);
  assert((await call('status')).profiles.includes('extra'));
  // Only relay the CAPWAP transport prefix. OpenSSL handles both ends of DTLS.
- proxy.on('message',(packet,r)=>{peer=r;udp.send(Buffer.concat([Buffer.from([1,0,0,0]),packet]),5246,host);});
+ let firstHello;
+ proxy.on('message',(packet,r)=>{
+  if(packet[0]===22 && packet[13]===1 && !firstHello)firstHello=Buffer.from(packet);
+  peer=r;udp.send(Buffer.concat([Buffer.from([1,0,0,0]),packet]),5246,host);});
  proxy.bind(0,'127.0.0.1');await once(proxy,'listening');
  const timedOut=driver==='probe' && process.env.PIPIT_TEST_DTLS_TIMEOUT==='1' ? 1 : 0;
  if(timedOut){
@@ -344,6 +406,7 @@ async function exercise(){
   assert(expired.last_failure.retransmits>0);
   assert(expired.last_failure.elapsed_ms>0);
   dropFlight=false;
+  discover(report());await delay(150);
  }
  if(driver==='probe'){
   // The server identity is RSA. A client offering only ECDSA cannot match it.
@@ -379,6 +442,14 @@ async function exercise(){
  for(let i=0;i<60&&received.length<16;i++)await delay(100);
  assert.equal(received[11],14,'DTLS echo');
  assert.equal(received[12],5);
+ // A delayed initial flight must not evict an established peer.
+ const current=await device();
+ assert(firstHello);
+ const staleHello=Buffer.concat([Buffer.from([1,0,0,0]),firstHello]);
+ udp.send(staleHello,5246,host);
+ await delay(150);
+ assert.equal((await device()).session,current.session,'replayed ClientHello replaced the live AP');
+ assert.equal((await device()).connected,true);
  const transport=(await device()).transport;
  assert.equal(transport.version,'DTLSv1.2');
  assert(transport.cipher.length);
@@ -396,6 +467,86 @@ async function exercise(){
   assert.equal(safe.devices[0].dtls.last_failure.reason,'certificate');
  }
  let pos=16;
+ const other='02:00:00:00:00:fe';
+ async function concurrentPeer(){
+   // An adopted but idle duplicate IP cannot displace an established peer.
+   discover(report(),'TL-AP306I-PoE',0,other);
+   await delay(150);
+   assert((await call('adopt',driver==='probe'?'probe':'legacy',other)).ok);
+   const echo=Buffer.from('00104300000000000000000d55000300','hex');
+   tls.stdin.write(echo);
+   assert.equal((await take())[12],85);
+   const wire=require('node:dgram').createSocket('udp4');
+   const relay=require('node:dgram').createSocket('udp4');
+   let client,endpoint,second=Buffer.alloc(0);
+   try {
+    wire.bind(0,'127.0.0.2');await once(wire,'listening');
+    relay.bind(0,'127.0.0.1');await once(relay,'listening');
+    relay.on('message',(p,r)=>{
+     endpoint=r;wire.send(Buffer.concat([Buffer.from([1,0,0,0]),p]),5246,'127.0.0.1');
+    });
+    wire.on('message',p=>{
+     if(p[0]===1 && endpoint)relay.send(p.subarray(4),endpoint.port,endpoint.address);
+    });
+    discover(report(),'TL-AP306I-PoE',0,other,wire,'127.0.0.1');
+    await once(wire,'message',{signal:AbortSignal.timeout(3000)});
+    client=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+relay.address().port]);
+    client.stdin.on('error',()=>{});
+    client.stdout.on('data',p=>second=Buffer.concat([second,p]));
+    client.stdin.write(Buffer.from('00104300000000000000000956000300','hex'));
+    tls.stdin.write(echo);
+    assert.equal((await take())[12],85);
+    for(let i=0;i<60 && second.length<16;i++)await delay(100);
+    assert.equal(second[11],10);
+    assert.equal(second[12],86);
+    const pair=(await call('status')).devices;
+    assert.deepEqual(pair.map(a=>a.source_ip),[host,'127.0.0.2']);
+    assert(pair.every(a=>a.connected));
+    if(driver==='probe'){
+     assert(pair.every(a=>a.apply_status==='observing'));
+    }else{
+     let offset=second.readUInt16BE(13)+13;
+     async function readPeer(){
+      for(let n=0;n<150;n++){
+       if(second.length>=offset+16){
+        const end=offset+13+second.readUInt16BE(offset+13);
+        if(end<=second.length){
+         const frame=second.subarray(offset,end);offset=end;
+         return frame;
+        }
+       }
+       await delay(20);
+      }
+      throw Error('No transaction for second AP');
+     }
+     const frame=await readPeer();
+     assert.equal(frame.readUInt16BE(16),1024);
+     assert.equal(frame[21],3);
+     const ack=Buffer.from('00104300000000000033dd0200000b000021000400000000','hex');
+     ack[12]=frame[12];client.stdin.write(ack);
+     const old='01010200000000cc',next='01030200000000cc';
+     await stationEvent(2,old+'ffffffb000000000');
+     const bindings=async()=> (await call('associations')).associations.map(b=>b.ap);
+     assert.deepEqual(await bindings(),[id]);
+     const join=eventFrame(2,next+'ffffffb000000000',90);
+     client.stdin.write(join);
+     const answer=await readPeer();
+     assert.equal(answer[11],10);
+     assert.deepEqual(await bindings(),[other]);
+     await stationEvent(3,old);
+     assert.deepEqual(await bindings(),[other]);
+     await stationEvent(2,old+'ffffffb000000000');
+     client.stdin.write(join);
+     assert.deepEqual(await readPeer(),answer);
+     client.stdin.write(eventFrame(3,next,91));
+     assert.equal((await readPeer())[11],10);
+     assert.deepEqual(await bindings(),[id]);
+    }
+    assert((await call('forget',other,other)).ok);
+    tls.stdin.write(echo);
+    assert.equal((await take())[12],85);
+   } finally {client?.kill();wire.close();relay.close();}
+ }
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
    const changeState=Buffer.from('0020000301010000200003020203','hex');
@@ -456,6 +607,7 @@ async function exercise(){
    for(const op of ['reapply','led','reboot','factory_reset','country','assign'])
      assert((await call(op,id)).error);
    await delay(250);assert.equal(pos,received.length);
+   await concurrentPeer();
    await stop();console.log('Probe mode and discovery-only guard passed');return;
  }
  assert.equal((await call('status')).devices[0].apply_status,'pending');
@@ -531,6 +683,7 @@ async function exercise(){
  const summary=require('../tools/lab').observer()(await call('status'));
  assert.equal(summary.devices[0].provisioning,'confirmed');
  assert.equal(summary.devices[0].phase,'run');
+ assert.equal(summary.devices[0].capability_source,driver==='legacy'?'discovery':'join');
  assert(!JSON.stringify(summary).includes(id));
  assert.equal(applied.apply_slots.radio1_wlan2.ssid,'Guest');
  const feed=await watch();
@@ -624,6 +777,19 @@ async function exercise(){
   config(wideRows);server.kill('SIGHUP');await delay(400);
   assert.equal((await call('status')).config_reload.result,'failed');
   assert.equal((await device()).configured,true);
+  const unknown=report(2,0,false,true);
+  const flag=unknown.lastIndexOf(Buffer.from([9,1,1,10,1,1]));
+  assert(flag>0);unknown[flag+2]=255;
+  for(const caps of [report(4,0,false,true),unknown]){
+   const msg=Buffer.concat([Buffer.from('00104300000000000000000307000300','hex'),caps]);
+   msg.writeUInt16BE(msg.length-13,13);
+   tls.stdin.write(msg);
+   assert.equal((await take())[11],4);
+   assert.equal((await device()).capabilities.source,caps===unknown?'discovery':'join');
+   config(wideRows);server.kill('SIGHUP');await delay(350);
+   assert.equal((await call('status')).config_reload.result,'failed');
+   assert.equal(pos,received.length);
+  }
   const joined=Buffer.concat([Buffer.from('00104300000000000000000308000300','hex'),report(2,0,false,true)]);
   joined.writeUInt16BE(joined.length-13,13);tls.stdin.write(joined);
   assert.equal((await take())[11],4);
@@ -650,13 +816,40 @@ async function exercise(){
  const station=(await call('status')).devices[0].stations[0];
  const live=await expectEvent('join');
  assert.equal(live.generation,station.generation);
+ udp.send(staleHello,5246,host);
+ await delay(120);
+ const preserved=(await call('associations')).associations;
+ assert.equal(preserved.length,1);
+ assert.equal(preserved[0].generation,live.generation);
+ assert.equal(preserved[0].session,live.session);
  const resumed=await watch();
  const snapshot=await resumed.next();
  assert.equal(snapshot.sequence,cursor);
  assert.equal(snapshot.associations[0].generation,live.generation);
  resumed.socket.destroy();
  assert(station.weak && station.since && station.vlan===19);
+ await failedWrites([['client_name','Draft',station.mac]]);
+ // Trigger ENOSPC at flush instead of open without consuming disk space.
+ if(process.platform==='linux' && fs.existsSync('/dev/full')){
+  const before=readState();
+  fs.symlinkSync('/dev/full',state+'.new');
+  assert.match((await call('assign','')).error,/Cannot persist/);
+  assert.equal(fs.existsSync(state+'.new'),false);
+  assert.equal(readState(),before);
+  assert.deepEqual((await device()).profiles,['default','guest']);
+  assert.equal((await call('associations')).associations[0].generation,live.generation);
+ }
  assert((await call('client_name','Desk',station.mac)).ok);
+ fs.mkdirSync(state+'.new');
+ try {
+  assert((await call('client_name','Desk',station.mac)).ok);
+ } finally {fs.rmdirSync(state+'.new');}
+ await failedWrites([['client_name','',station.mac],['client_name','Draft',station.mac],
+  ['assign',''],['rename','Draft'],['default_led','on'],['driver','probe'],['forget',id],
+  ...(driver==='modern'?[['country','HK']]:[])]);
+ await delay(120);
+ assert.equal(pos,received.length,'failed edits must not send AP commands');
+ assert.equal(JSON.parse(readState()).aliases[station.mac],'Desk');
  function eventFrame(type,hex,seq){
   const v=Buffer.from(hex,'hex');
   const h=Buffer.from('001043000000000000000009080000000025000012345678000000000000','hex');
@@ -1033,11 +1226,24 @@ async function exercise(){
  tls.stdin.write(removalAck);
  await ackConfig(false);await delay(150);
  assert(!(await call('preview',driver)).commands.some(c=>c.command==='delete_wlan'));
+ // This assignment introduces a new managed slot. It must share the
+ // profile commit, and both must survive a crash before the first ACK.
+ await failedWrites([['assign','guest']]);
  assert((await call('assign','guest')).ok);
  assert.equal((await take()).readUInt16BE(16),1024);
- // Restart while the new slot assignment is still awaiting an acknowledgement.
- await stop();
- config(rows.filter(row=>row.profile!=='guest'));
+ const committed=JSON.parse(readState()).devices[id];
+ assert.deepEqual(committed.profiles,['default','guest']);
+ assert(committed.managed_slots.includes('radio1_wlan2'));
+ assert.equal(committed.info.source_ip,undefined);
+ // Force an unclean Legacy restart. Modern separately tests the optional
+ // rate-history checkpoint on a graceful shutdown.
+ if(driver==='legacy'){
+  const crashed=once(server,'exit');
+  server.kill('SIGKILL');
+  assert.equal((await crashed)[1],'SIGKILL');
+  server=null;
+ }else await stop();
+ config([...rows.filter(row=>row.profile!=='guest'),{...wlan,slot:'radio1_wlan3',aps:[other]}]);
  await start();
  assert.equal((await device()).statistics,undefined);
  assert.equal((await device()).multi_link_requests,undefined);
@@ -1052,6 +1258,51 @@ async function exercise(){
  }
  const cleanup=await call('preview',driver);
  assert(cleanup.commands.some(c=>c.command==='delete_wlan' && c.slot==='radio1_wlan2'));
+ // Repeat recovery with fresh DTLS sessions. A successful deletion ACK
+ // cannot advance to the next WLAN if the slot checkpoint failed.
+ for(const fail of [true,false]){
+  tls.kill();
+  await once(tls,'close');
+  assert.equal((await device()).source_ip,undefined);
+  udp.send(staleHello,5246,host);
+  await delay(100);
+  assert.equal((await device()).dtls,undefined);
+  discover(report());await delay(150);
+  received=Buffer.alloc(0);pos=0;
+  tls=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+proxy.address().port]);
+  tls.stdin.on('error',()=>{});
+  tls.stdout.on('data',b=>received=Buffer.concat([received,b]));
+  tls.stdin.write(Buffer.from('00104300000000000000000906000300','hex'));
+  assert.equal((await take())[11],10);
+  let next=await take();
+  for(let i=0;i<2 && next[11]===7;i++){
+   assert.equal(next.readUInt16BE(16),31);
+   const reply=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
+   reply[12]=next[12];tls.stdin.write(reply);next=await take();
+  }
+  assert.equal(next.readUInt16BE(16),1027);
+  assert.equal(next[21],2);
+  removalAck[12]=next[12];
+  if(fail){
+   const before=readState();
+   fs.mkdirSync(state+'.new');
+   try {
+    tls.stdin.write(removalAck);
+    for(let i=0;i<50 && (await device()).connected;i++)await delay(40);
+    assert.equal((await device()).connected,false);
+    assert.equal(readState(),before);
+    assert.equal(pos,received.length);
+   } finally {fs.rmdirSync(state+'.new');}
+   await stop();await start();
+  }else{
+   tls.stdin.write(removalAck);
+   await ackConfig(false);await delay(200);
+   assert.equal((await device()).apply_status,'confirmed');
+   assert.deepEqual(JSON.parse(readState()).devices[id].managed_slots,['radio1_wlan1']);
+  }
+ }
+ await concurrentPeer();
+ assert.deepEqual((await call('associations')).associations.map(b=>b.ap),[id]);
  // After all networks and overrides are gone, a managed Modern AP still
  // needs the controller's default wireless section after a restart.
  await stop();
@@ -1060,12 +1311,14 @@ async function exercise(){
  if(driver==='modern'){
   savedState.devices[id].managed_slots=[];
   const at=Math.floor(Date.now()/1000)-2;
-  fs.writeFileSync(dir+'/native.json.history',JSON.stringify([[id,at-3601,5,6],[id,at,7,8],[id,at+600,9,10]]));
+  fs.writeFileSync(dir+'/native.json.history',JSON.stringify([[id,at-3601,5,6],[id,at,7,8],[id,at+600,9,10],
+   [id,at-60,1,2],[id,at-120,3,4],[id,at-60,5,6],['02:00:00:00:00:fe',at,8,9]]));
  }
  fs.writeFileSync(dir+'/native.json',JSON.stringify(savedState));
  config([main]);
  await start();
- if(driver==='modern')assert.deepEqual((await device()).rate_history.map(row=>row.slice(1)),[[7,8]]);
+ if(driver==='modern')assert.deepEqual((await device()).rate_history.map(row=>row.slice(1)),[[3,4],[5,6],[7,8]]);
+ assert.equal((await device()).awaiting_discovery,true);
  const emptyPlan=await call('preview',driver);
  assert.equal(emptyPlan.commands.some(c=>c.element===118),driver==='modern');
  assert(!JSON.stringify(cleanup).includes(wlan.key));

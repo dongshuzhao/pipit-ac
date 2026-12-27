@@ -63,10 +63,13 @@ jobs:
       - name: Build and inventory the static musl executable
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
-          docker run --rm -v "$PWD:/work" -w /work alpine:3.23.8 sh -ec '
+          docker run --rm -e GITHUB_EVENT_NAME -v "$PWD:/work" -w /work alpine:3.23.8 sh -ec '
             apk add --no-cache g++ make pkgconf openssl-dev openssl-libs-static xz-dev xz-static binutils
             make -j1 static
             tools/package-static.sh
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              make -j1 test-recovery test-churn
+            fi
           '
       - name: Simulate the packaged executable and LuCI
         run: |

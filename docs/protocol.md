@@ -8,6 +8,16 @@ See the [compatibility matrix](compatibility.md) for analyzed firmware and test 
 
 The AP database parsers in both controller builds contain field checks for per-radio SSID and station limits, power, streams, WPA3, 802.11ac/ax, 160 MHz and 80+80 MHz. The R5010 build also contains checks for 802.11be and 240 MHz. These checks describe the parser's vocabulary. Actual reports, field encodings and the timing of database updates still need validation.
 
+## Session routing and address changes
+
+Discovery identifies an AP by one nonzero unicast board MAC. Conflicting board MACs invalidate the entire report. The controller keeps one address per family per AP in memory for up to 120 seconds. IPv6 scope is significant. A new ClientHello requires exactly one claimant for the host address, and that AP must be adopted. Other pending discoveries can make an address ambiguous. A discovery port need not match the subsequent DTLS port.
+
+A pending challenge can yield to a different freshly discovered endpoint while waiting for a cookie reply. Once the handshake progresses, the address and UDP port stay pinned. Established sessions ignore epoch-zero flights, including replayed ClientHellos. DTLS processes protected records for the matching endpoint. A second discovery cannot redirect a live peer. Each AP has at most one session across both families.
+
+Idle expiry runs before scheduled commands and retransmissions. On established session closure Pipit drops address hints and live bindings. After restart, saved adoptions remain and any old `source_ip` is ignored. Expect fresh discovery before rejoin. A delayed discovery may require another attempt after the previous session times out. A different observing or unconfigured AP cannot displace a valid mapped client with an unmapped join.
+
+These checks reduce misrouting on trusted management networks. They do not authenticate the claimed board identity. A controller cannot infer the physical device solely from a reused IP.
+
 ## DTLS diagnostics
 
 The self-test and detailed handshake fields are temporary debugging aids. They may change or be removed in a future release.
@@ -16,7 +26,7 @@ For each adopted AP, `devices[].dtls` appears after the first recognized ClientH
 
 | Field | Meaning |
 | --- | --- |
-| `attempts`, `failures`, `timeouts` | Session attempts, failed handshakes and the timeout subset. A new endpoint replacing a pending attempt counts as a failure. Administrative session resets are excluded from failures. |
+| `attempts`, `failures`, `timeouts` | Session attempts, failed handshakes and the timeout subset. An endpoint replacing a pending cookie challenge counts as a failure. Administrative session resets are excluded from failures. |
 | `current` | Pending or established handshake while the session exists. Completion freezes elapsed time. |
 | `last_failure` | Most recent unsuccessful attempt with its number and reason. Remains available after a successful retry. |
 | `stage` | Most recent tracked handshake milestone. It describes progress, independently of the failure category. |

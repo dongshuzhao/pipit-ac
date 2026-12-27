@@ -31,7 +31,8 @@ function allocation(rows, w, radio, devices) {
 	let limit = 7, limiting = w.profile;
 	let uncertain = !matched.length || ids.some(id => !matched.some(a => a.identity.toLowerCase() === id));
 	for (const a of matched) {
-		const candidates = (a.capabilities?.radios || []).filter(r => Number(r.band_ghz) === (radio === '1' ? 2.4 : 5));
+		const candidates = a.connected && a.capabilities?.source === 'join'
+			? (a.capabilities.radios || []).filter(r => r.band_ghz === (radio === '1' ? '2.4' : '5')) : [];
 		const report = candidates.length === 1 ? candidates[0] : null;
 		const cap = legacy(a) ? (radio === '1' ? 4 : 0) : 7;
 		const max = report?.max_ssids > 0 ? Math.min(cap, report.max_ssids) : cap;
@@ -75,7 +76,7 @@ function observation(ap, radio) {
 // claims must not silently change a draft or hide a valid assignment.
 function serviceWarnings(ap, w, band) {
 	if (!ap.connected || ap.capabilities?.source!=='join') return [];
-	const reports = ap.capabilities.radios.filter(r=>r.band_ghz===(band==='1'?'2.4':'5'));
+	const reports = (ap.capabilities.radios || []).filter(r=>r.band_ghz===(band==='1'?'2.4':'5'));
 	if (reports.length!==1) return [_('Check the reported band assignment.')];
 	const r = reports[0], warnings = [];
 	if (w.auth==='sae-mixed' && r.wpa3===false) warnings.push(_('The radio reports no WPA3 support'));

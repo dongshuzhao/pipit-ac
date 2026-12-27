@@ -47,12 +47,21 @@ struct RateHistory {
   }
   void add(Sample s) {
     if (s.at < 1704067200) return;
-    for (auto it = samples.rbegin(); it != samples.rend(); ++it)
-      if (it->id == s.id) {
-        if (s.at / 60 == it->at / 60) samples.erase(next(it).base());
+    // Restore may be unordered. Keep the newest point per AP per minute
+    // and evict by timestamp even after a wall-clock correction.
+    auto pos = samples.end();
+    while (pos != samples.begin() && prev(pos)->at / 60 >= s.at / 60) {
+      --pos;
+      if (pos->at / 60 == s.at / 60 && pos->id == s.id) {
+        if (pos->at > s.at ||
+            (pos->at == s.at && pos->up == s.up && pos->down == s.down)) return;
+        samples.erase(pos);
         break;
       }
-    samples.push_back(move(s));
+    }
+    samples.insert(upper_bound(samples.begin(), samples.end(), s.at,
+                               [](int64_t t, const Sample &p) { return t < p.at; }),
+                   move(s));
     if (samples.size() > 1024) samples.pop_front();
     dirty = true;
   }
@@ -63,11 +72,14 @@ struct RateHistory {
       s.up += r.at("up_kbps").get<uint64_t>();
       s.down += r.at("down_kbps").get<uint64_t>();
     }
+    prune(s.at);
     add(move(s));
   }
   void forget(const string &id) {
+    const auto count = samples.size();
     samples.erase(remove_if(samples.begin(), samples.end(),
                             [&](const Sample &s) { return s.id == id; }), samples.end());
+    if (count == samples.size()) return;
     dirty = true;
     flush(true);
   }

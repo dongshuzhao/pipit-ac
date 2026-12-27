@@ -11,7 +11,8 @@
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
 const stoppedService = message=>/no such file or directory|connection refused/i.test(message);
 function actionFailure(error) {
-	const message = stoppedService(error.message) ? _('Controller is not running') :
+	const message = /^Cannot persist(?: |$)/.test(error.message) ? _('Could not save controller state. Check free space and write permissions, then retry.') :
+		stoppedService(error.message) ? _('Controller is not running') :
 		/access denied|permission denied/i.test(error.message) ? _('You do not have permission for this action.') : error.message;
 	ui.addNotification(null,E('p',{},[text(message)]));
 }
@@ -155,7 +156,7 @@ function overview(notice, details) {
 					(ap.connected ? _('Clients') + ' ' + ap.stations.length : _('No live data')))])
 			])
 		]);
-		const model = text(ap.model || _('Unknown'));
+		const model = text(catalog.displayModel(ap.model) || _('Unknown'));
 		const node = networks.length ?
 			E('details',{'data-ap':ap.identity,open:expanded.has(ap.identity)?'open':null},[
 				E('summary',{},[model]),
@@ -214,7 +215,7 @@ function overview(notice, details) {
 		}
 		for (const ap of adopted)
 			ap.displayName = ap.name && duplicates.has(ap.name) ? ap.name+' · '+ap.identity.slice(-8) : policy.name(ap);
-		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.source_ip,a.connected,a.model,a.networks,a.driver,a.radios,
+		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.source_ip,a.awaiting_discovery,a.connected,a.model,a.networks,a.driver,a.radios,
 			a.stations.map(s=>[s.slot,s.mac,s.name,s.ssid])]));
 		if (next!==signature) {
 			drawMap(adopted);
@@ -409,7 +410,7 @@ function previewWarning(w) {
 
 function apModel(ap, icon) {
 	return E('span', {class:'pipit-ap-model'}, [
-		apIcon(icon), text(ap.model || _('Unknown'))
+		apIcon(icon), text(catalog.displayModel(ap.model) || _('Unknown'))
 	]);
 }
 
@@ -480,9 +481,9 @@ function deviceHeader(ap) {
 	return E('div',{class:'pipit-device-header'},[
 		deviceIcon(ap.model),
 		E('div',{},[
-			E('strong',{},[text(ap.name || ap.model || id)]),
+			E('strong',{},[text(ap.name || catalog.displayModel(ap.model) || id)]),
 			text(' · '+state(ap)),
-			E('div',{class:'description'},[text([ap.name && ap.model,(ap.name || ap.model) && id,ap.source_ip].filter(Boolean).join(' · '))])
+			E('div',{class:'description'},[text([ap.name && catalog.displayModel(ap.model),(ap.name || ap.model) && id,ap.source_ip].filter(Boolean).join(' · '))])
 		])
 	]);
 }
@@ -800,7 +801,8 @@ function band(slot) {
 }
 
 function state(ap) {
-	return ap.status === 'pending' ? _('Pending') : ap.connected ? _('Online') : _('Offline');
+	return ap.status === 'pending' ? _('Pending') : ap.connected ? _('Online') :
+		ap.awaiting_discovery ? _('Waiting for AP discovery') : _('Offline');
 }
 
 function stationName(s, refresh) {
@@ -974,10 +976,10 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 			const actions = [button(_('Details'), () => showDetails(a))];
 			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments)));
 			return {key:a.identity,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
-				search:[a.name,a.identity,a.model,a.source_ip], cells:[
+				search:[a.name,a.identity,a.model,catalog.displayModel(a.model),a.source_ip], cells:[
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
 				apModel(a, catalog.iconFor(reference, a.model)), a.source_ip,
-				failedHandshake(a) ? _('DTLS handshake failed') : a.dtls?.current?.state === 'pending' ? _('Handshake in progress') : state(a),
+				!a.awaiting_discovery && failedHandshake(a) ? _('DTLS handshake failed') : a.dtls?.current?.state === 'pending' ? _('Handshake in progress') : state(a),
 				a.status === 'pending' ? null : E('div', {}, radios),
 				a.profiles.join(', '), [a.driver,a.provision_status ?? a.apply_status].filter(Boolean).join(' · '), actions]};
 		}));
@@ -1377,12 +1379,12 @@ function editors(getStatus,goWireless) {
 	const label = id => {
 		const ap = find(id);
 		const duplicate = ap?.name && known.some(other=>other!==ap && other.name===ap.name);
-		return ap ? [policy.name(ap), ap.model, duplicate ? id.slice(-8) : '',getStatus().error?_('Unavailable'):state(ap)].filter(Boolean).join(' · ') :
+		return ap ? [policy.name(ap), catalog.displayModel(ap.model), duplicate ? id.slice(-8) : '',getStatus().error?_('Unavailable'):state(ap)].filter(Boolean).join(' · ') :
 			id+' · '+_('Unavailable');
 	};
 	function targetLabel(id, ap=find(id)) {
 		if (!ap) return id+' · '+_('Unavailable');
-		return [ap.name,ap.model,ap.source_ip,id,getStatus().error?_('Unavailable'):state(ap)].filter(Boolean).join(' · ');
+		return [ap.name,catalog.displayModel(ap.model),ap.source_ip,id,getStatus().error?_('Unavailable'):state(ap)].filter(Boolean).join(' · ');
 	}
 	const apHelp = _('Select an AP or enter its MAC or unique IP address and press Enter. Assignments use the MAC address.');
 	function picker(ids, single, refresh) {
@@ -1409,7 +1411,12 @@ function editors(getStatus,goWireless) {
 			const byId = new Map(adopted().map(a=>[a.identity.toLowerCase(),a]));
 			const keys = [...new Set([...byId.keys(),...selected])];
 			const signature = JSON.stringify(keys.map(id=>[id,targetLabel(id,byId.get(id)),selected.has(id)]));
-			if (signature === previous) return;
+			if (signature === previous) {
+				// Pending APs can introduce an address conflict without changing
+				// the list of assignable identities.
+				query.oninput();
+				return;
+			}
 			previous = signature;
 			const position = options.scrollTop, active = document.activeElement;
 			const nodes = keys.map(id => {
@@ -1427,11 +1434,17 @@ function editors(getStatus,goWireless) {
 			dom.content(options,[...nodes,empty]);
 			query.oninput = () => {
 				const needle = query.value.trim().toLowerCase();
-				nodes.forEach(n=>{ n.hidden = !n.textContent.toLowerCase().includes(needle); });
+				nodes.forEach((n,i)=>{
+					const raw = byId.get(keys[i])?.model || '';
+					n.hidden = !n.textContent.toLowerCase().includes(needle) && !raw.toLowerCase().includes(needle);
+				});
 				// Only a unique reported IP may resolve to an AP. Persist its MAC.
-				const matches = needle && !getStatus().error ? keys.filter(id=>byId.get(id)?.source_ip===needle) : [];
+				const status = getStatus();
+				const matches = needle && !status.error ? status.devices.filter(ap=>ap.source_ip===needle) : [];
+				const unique = matches.length===1 && matches[0].status==='adopted' ?
+					matches[0].identity.toLowerCase() : null;
 				candidate = mac.test(needle) && !admissionError(needle) ? needle :
-					matches.length===1 ? matches[0] : null;
+					unique;
 				add.disabled = add.hidden = !candidate || selected.has(candidate);
 				empty.hidden = nodes.some(n=>!n.hidden) || !add.hidden;
 				dom.content(empty,text(needle?_('No matching entries'):_('No access points available')));

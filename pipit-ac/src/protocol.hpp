@@ -95,8 +95,13 @@ J parseAP(const string &s) {
   for (auto &[t, v] : fields(s, 21)) {
     if ((t == 38 || t == 0) && v.size() >= 4)
       for (auto &[k, b] : fields(v, 4)) {
-        if (k == 4 && b.size() == 6)
+        if (k == 4) {
+          require(b.size() == 6 && !(u(b, 0) & 1) && b != string(6, 0),
+                  "Invalid board MAC");
+          require(!d.contains("base_mac") || d.at("base_mac") == mac(b),
+                  "Conflicting board MACs");
           d["base_mac"] = mac(b);
+        }
         if (k == 2 || k == 3)
           d[k == 2 ? "hardware" : "firmware"] = b.substr(0, b.find(char(0)));
       }

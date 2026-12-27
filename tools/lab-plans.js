@@ -10,6 +10,17 @@ function check(value) {
 const integer=(n,min,max)=>Number.isSafeInteger(n) && n>=min && n<=max;
 const mac=s=>typeof s==='string' && /^[\da-f][02468ace](:[\da-f]{2}){5}$/.test(s) && /[1-9a-f]/.test(s);
 
+// One observation per destination in a window. Repeated reports are
+// ambiguous even when only one of them passes the freshness checks.
+function repeatedAPs(rows) {
+  const seen=new Set(), repeated=new Set();
+  for (const r of rows) {
+    if (seen.has(r?.ap)) repeated.add(r?.ap);
+    seen.add(r?.ap);
+  }
+  return repeated;
+}
+
 // Estimates compare simultaneous observations of the same client. Load is
 // a modest penalty. The signal threshold and minimum gain are hard gates.
 function roam({current,candidates,dwellSeconds}) {
@@ -22,13 +33,15 @@ function roam({current,candidates,dwellSeconds}) {
   if (dwellSeconds<60) return {decision:'hold'};
   if (current.rssi>=-70) return {decision:'healthy'};
   const score=r=>10*r.rssi-r.load;
+  const repeated=repeatedAPs(candidates);
   let best=null;
   candidates.forEach((r,i)=>{
-    if (!usable(r) || r.ap===current.ap || r.ssid!==current.ssid ||
+    if (!usable(r) || repeated.has(r.ap) || r.ap===current.ap || r.ssid!==current.ssid ||
         r.security!==current.security || r.vlan!==current.vlan ||
         r.admitted!==true || r.load>=90 || r.rssi<-67 || r.rssi-current.rssi<8) return;
     const gain=score(r)-score(current);
-    if (gain>=50 && (!best || gain>best.gain)) best={candidate:i+1,gain};
+    if (gain>=50 && (!best || gain>best.gain ||
+        (gain===best.gain && r.ap<candidates[best.candidate-1].ap))) best={candidate:i+1,gain};
   });
   return best ? {decision:'consider',...best} : {decision:'stay'};
 }
@@ -79,12 +92,14 @@ function balance({radios,clients,budget=3}) {
         c.current.mapped!==true || !integer(c.current.age,0,14) || !integer(c.current.rssi,-110,-1) ||
         !integer(c.current.vlan,0,4094) || !['ssid','security'].every(k=>
           typeof c.current[k]==='string' && c.current[k].length)) continue;
+    const repeated=repeatedAPs(c.candidates);
     for (const [j,r] of c.candidates.entries()) {
+      if (!r || repeated.has(r.ap)) continue;
       const dst=inventory.get(r.ap);
       if (!dst || src===dst || dst.load>=80 || !integer(r.rssi,-67,-1) || r.rssi<c.current.rssi-3 ||
           r.online!==true || r.mapped!==true || r.admitted!==true || !integer(r.age,0,14) ||
           ['ssid','security','vlan'].some(k=>r[k]!==c.current[k])) continue;
-      options.push({src,dst,i,j,rssi:r.rssi});
+      options.push({src,dst,i,j,rssi:r.rssi,key:c.client+dst.ap});
     }
   }
   const used=new Set(), moves=[];
@@ -97,7 +112,7 @@ function balance({radios,clients,budget=3}) {
       const after=Math.ceil(100*(dst.clients+1)/dst.limit);
       if (gap<20 || after>=pressure(src) || after>80) continue;
       const gain=gap*100+rssi-dst.load;
-      if (gain>score) { best=o; score=gain; }
+      if (gain>score || (best && gain===score && o.key<best.key)) { best=o; score=gain; }
     }
     if (!best) break;
     best.src.clients--;

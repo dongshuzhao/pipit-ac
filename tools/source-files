@@ -68,6 +68,7 @@ pipit-ac/licenses/NOTICE.txt
 pipit-ac/runtime-licenses/GCC-exception-3.1.txt
 pipit-ac/runtime-licenses/liblzma-0BSD.txt
 pipit-ac/src/capabilities.hpp
+pipit-ac/src/control.hpp
 pipit-ac/src/controller.hpp
 pipit-ac/src/dtls.hpp
 pipit-ac/src/events.hpp
@@ -131,9 +132,11 @@ screenshots/edit-wireless.png
 screenshots/overview.png
 screenshots/radio-override.png
 screenshots/wireless-networks.png
+tests/churn.hpp
 tests/lab.js
 tests/native.js
 tests/openwrt-init.sh
+tests/recovery.cpp
 tests/view.js
 tools/OpenSSL-LICENSE.txt
 tools/audit-apks.sh

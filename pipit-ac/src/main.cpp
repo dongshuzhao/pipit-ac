@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "controller.hpp"
+#include "control.hpp"
 #include <csignal>
-#include <fcntl.h>
 #include <net/if.h>
-#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
-// JSON exceptions may include raw configuration tokens, including Wi-Fi keys.
-const char *publicError(const exception &e) {
-  return dynamic_cast<const J::exception *>(&e) ? "Invalid JSON data" : e.what();
-}
 volatile sig_atomic_t stopFlag = 0, reloadFlag = 0;
 void signalHandler(int sig) {
   if (sig == SIGHUP)
@@ -19,16 +13,6 @@ void signalHandler(int sig) {
   else
     stopFlag = 1;
 }
-struct FD {
-  int n;
-  explicit FD(int f) : n(f) {
-    if (f < 0)
-      throw runtime_error(strerror(errno));
-  }
-  ~FD() { close(n); }
-  operator int() const { return n; }
-  FD(const FD &) = delete;
-};
 void check(int r) {
   if (r < 0)
     throw runtime_error(strerror(errno));
@@ -112,71 +96,6 @@ void sendJson(int fd, J data) {
     i += n;
   }
 }
-// Single-threaded local NDJSON stream. Never wait on a subscriber while
-// processing CAPWAP. Drop lagging peers rather than skipping a transition.
-struct Subscribers {
-  struct Reader {
-    unique_ptr<FD> fd;
-    string pending;
-    size_t offset = 0;
-  };
-  vector<Reader> readers;
-  long heartbeat = nowSec();
-  static string line(const J &j) {
-    return j.dump(-1, ' ', false, J::error_handler_t::replace) + "\n";
-  }
-  void subscribe(int fd, Controller &ac) {
-    require(readers.size() < 4, "Subscriber limit reached");
-    J first = ac.associations();
-    first["type"] = "snapshot";
-    string data = line(first);
-    require(data.size() <= (2u << 20), "Snapshot too large");
-    readers.push_back({make_unique<FD>(fcntl(fd, F_DUPFD_CLOEXEC, 0)), move(data)});
-  }
-  void publish(const J &data) {
-    if (readers.empty())
-      return;
-    string msg = line(data);
-    for (auto it = readers.begin(); it != readers.end();) {
-      if (it->pending.size() + msg.size() > (2u << 20))
-        it = readers.erase(it);
-      else {
-        it->pending += msg;
-        ++it;
-      }
-    }
-  }
-  void flush(const Controller &ac) {
-    if (nowSec() - heartbeat >= 15) {
-      heartbeat = nowSec();
-      publish({{"type","heartbeat"},{"instance",ac.instance},{"sequence",ac.sequence}});
-    }
-    for (auto it = readers.begin(); it != readers.end();) {
-      auto &r = *it;
-      pollfd p{*r.fd, 0, 0};
-      if (poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR))) {
-        it = readers.erase(it);
-        continue;
-      }
-      if (!r.pending.empty()) {
-        auto sent = send(*r.fd, r.pending.data()+r.offset, r.pending.size()-r.offset,
-                         MSG_DONTWAIT | MSG_NOSIGNAL);
-        if (sent > 0) {
-          r.offset += size_t(sent);
-          if (r.offset == r.pending.size()) {
-            string().swap(r.pending);
-            r.offset = 0;
-          }
-        } else if (!sent || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
-          it = readers.erase(it);
-          continue;
-        }
-      }
-      ++it;
-    }
-  }
-};
-
 void timeout(int fd, int sec) {
   timeval t{sec, 0};
   for (int k : {SO_RCVTIMEO, SO_SNDTIMEO})
@@ -227,7 +146,9 @@ J client(vector<string> args, string path) {
     }
   }
   shutdown(fd, SHUT_WR);
-  return J::parse(readAll(fd));
+  auto reply = readAll(fd);
+  require(!reply.empty() && reply.back() == '\n', "Incomplete controller response");
+  return J::parse(reply);
 }
 void serve(Config cfg, string file, string dir, string path) {
   fs::create_directories(dir);
@@ -267,6 +188,7 @@ void serve(Config cfg, string file, string dir, string path) {
   auto ctx = serverContext(dir);
   Controller ac(cfg, dir + "/native.json", string((char *)&addr, 4));
   Subscribers streams;
+  ControlPeers controls;
   ac.publish = [&](J data) { streams.publish(data); };
   FD listener(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
   auto a = local(path);
@@ -298,29 +220,18 @@ void serve(Config cfg, string file, string dir, string path) {
         ac.tick();
       }
       streams.flush(ac);
-      pollfd fds[] = {{udp, POLLIN, 0}, {listener, POLLIN, 0},
+      vector<pollfd> fds = {{udp, POLLIN, 0}, {listener, POLLIN, 0},
                       {udp6 ? udp6->n : -1, POLLIN, 0}};
-      int n = poll(fds, 3, 300);
+      controls.prepare(fds);
+      for (auto &reader : streams.readers)
+        if (!reader.pending.empty()) fds.push_back({*reader.fd, POLLOUT, 0});
+      int n = poll(fds.data(), fds.size(), 300);
       if (n < 0 && errno == EINTR)
         continue;
       check(n);
-      if (fds[1].revents & POLLIN) {
-        FD peer(accept4(listener, nullptr, nullptr, SOCK_CLOEXEC));
-        timeout(peer, 2);
-        try {
-          string req;
-          char c;
-          while (req.size() < 16384 && read(peer, &c, 1) == 1 && c != '\n')
-            req += c;
-          auto request = J::parse(req);
-          if (val(request,"method") == "watch")
-            streams.subscribe(peer, ac);
-          else
-            sendJson(peer, ac.call(request));
-        } catch (const exception &e) {
-          sendJson(peer, {{"error", publicError(e)}});
-        }
-      }
+      controls.service(fds.data()+3, ac, streams);
+      if (fds[1].revents & POLLIN)
+        controls.acceptPeer(accept4(listener, nullptr, nullptr, SOCK_CLOEXEC));
       for (int i : {0, 2}) {
         if (!(fds[i].revents & POLLIN)) continue;
         sockaddr_storage from{};

@@ -1476,3 +1476,9 @@ msgstr "用戶端數已達設定上限的 75% 或以上"
 
 msgid "Check nearby AP coverage and channel load before moving clients."
 msgstr "移轉用戶端前，請檢查附近存取點的涵蓋範圍與頻道負載。"
+
+msgid "Could not save controller state. Check free space and write permissions, then retry."
+msgstr "無法儲存控制器狀態。請檢查剩餘空間和寫入權限，然後重試。"
+
+msgid "Waiting for AP discovery"
+msgstr "正在等待 AP 探索請求"

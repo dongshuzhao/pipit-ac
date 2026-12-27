@@ -43,6 +43,7 @@ A Modern WLAN can pair a 2.4 GHz `slot` with an optional `slot_5g`. The controll
 | AP discovery table | New identities stop at 512 entries, including pending and adopted APs |
 | Pending AP expiry | After 300 seconds without discovery |
 | AP session idle expiry | After 120 seconds |
+| Address hints | One IPv4 and one scoped IPv6 address per AP, valid for 120 seconds in memory. One DTLS session per identity. |
 | Station table | 4,096 entries including retained departures |
 | Station inactivity | 120 seconds before marking a departure |
 | Departure display grace | 15 seconds by default, configurable from 0 to 600 seconds |

@@ -2,6 +2,7 @@
 // Host-side only. Never echo a remote string, SSH diagnostic or packet body.
 'use strict';
 const fs = require('node:fs');
+const { isIP } = require('node:net');
 const { spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { summarize } = require('./lab-pcap');
@@ -167,6 +168,9 @@ function observer() {
       instance = s.instance;
       epoch++;
     }
+    const counts = new Map();
+    for (const {source_ip: ip} of s.devices)
+      if (typeof ip === 'string' && isIP(ip)) counts.set(ip,(counts.get(ip)||0)+1);
     return {
       controller: epoch, ipv6:s.ipv6===true, history_error:s.history_error===true, passive: s.discovery_only,
       meshInventory: meshInventory(s.devices),
@@ -179,6 +183,10 @@ function observer() {
         driver: pick(d.driver, ['probe','legacy','modern']),
         phase: pick(d.phase, ['dtls','join','configure','change_state','run']),
         connected: d.connected === true,
+        session: d.connected === true ? number(d.session) : null,
+        address_family: counts.has(d.source_ip) ? isIP(d.source_ip) : null,
+        shared_address: counts.get(d.source_ip) > 1,
+        awaiting_discovery: d.awaiting_discovery === true,
         indicators: indicators(d),
         roamingElements: Object.fromEntries([87,89,155,157].map(k=>[k,number(d.vendor_elements?.[k])])),
         transport: version(d.transport?.version), cipher_id: number(d.transport?.cipher_id),
@@ -194,6 +202,8 @@ function observer() {
           slot: slot(d.provision_failure.slot), code: number(d.provision_failure.code),
           completed: number(d.provision_failure.completed), skipped: number(d.provision_failure.skipped)
         } : null,
+        capability_source: pick(d.capabilities?.source,['join','discovery']),
+        invalid_capabilities: number(d.invalid_capabilities),
         rate_samples: Array.isArray(d.rate_history) ? d.rate_history.length : 0,
         reconciliation: Array.isArray(d.reconciliation) ? d.reconciliation.map(r=>({
           slot:slot(r.slot),desired:r.desired===true,action:pick(r.action,['set','delete']),

@@ -11,7 +11,7 @@ struct Handshake {
   const char *stage = "client_hello", *failure = nullptr;
   unsigned offered = 0, retransmits = 0;
   int alert = -1;
-  bool incoming = false, complete = false;
+  bool incoming = false, complete = false, waitingForCookie = false;
 
   static void observe(int write, int, int type, const void *buf, size_t n,
                       SSL *, void *arg) noexcept {
@@ -33,10 +33,16 @@ struct Handshake {
       }
       break;
     case DTLS1_MT_HELLO_VERIFY_REQUEST:
-      if (write) h.stage = "cookie";
+      if (write) {
+        h.stage = "cookie";
+        h.waitingForCookie = true;
+      }
       break;
     case SSL3_MT_SERVER_HELLO:
-      if (write) h.stage = "server_hello";
+      if (write) {
+        h.stage = "server_hello";
+        h.waitingForCookie = false;
+      }
       break;
     case SSL3_MT_CERTIFICATE:
       if (write) h.stage = "certificate";

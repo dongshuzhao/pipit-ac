@@ -59,6 +59,28 @@ Start with reversible diagnostics. Keep active commands opt-in per verified driv
 | Wired management | Build inventories and previews for port roles, trunks and PoE. | Confirm port and power behavior per model. |
 | Operations | Test optional history storage, retention and traffic aggregation under router memory limits. | Check writes, upgrades, recovery and LuCI permissions on target systems. |
 
+## P7 offline coverage
+
+See the [test procedure](docs/testing.md#persistence-and-concurrent-sessions). Each row describes simulation coverage. Hardware status remains in the compatibility matrix.
+
+| Area | Covered locally | Remaining work |
+| --- | --- | --- |
+| P7.1 Recovery | [Every step of two representative queues](docs/testing.md#queue-interruption-matrix), failed removal checkpoint and repeated restart | Verify actual deletion of absent slots, replacement behavior and type 118 effects with independent AP readback |
+| P7.2 Storage | Failed state edits, bounded history, duplicate minutes and stale checkpoints | Measure sustained write volume and memory under concurrent traffic and actual filesystem exhaustion |
+| P7.3 Sessions | Duplicate address, address change, concurrent loopback peers and delayed departures | Larger fleets and longer rejoin traces |
+| P7.4 Reports | Missing, repeated and invalid flags, ambiguous bands and slot guidance | Compare independent AP and client observations per firmware |
+| P7.5 Scheduling | Relocated guest policy, UTC boundaries, busy opening, Sunday rollover and backward clock jumps | Simultaneous profile and admission edits at midnight |
+| P7.6 Planning | Stable ties, repeated reports and simulated cooldown windows | Longer traces with changing capacity and independently sampled signal |
+| P7.7 LuCI and OpenWrt | Mock actions, translated write errors and synthetic backup restore | Browser layouts in three languages, package upgrades and on-router restore |
+
+## P8.1 Address changes and reconnects
+
+[Session routing](docs/protocol.md#session-routing-and-address-changes) uses transient discovery evidence and the live endpoint. The [rotation fixture](docs/testing.md#address-rotation-and-session-ownership) exercises three identities, IPv4 and IPv6, endpoint reuse, conflicting claims, crossed handshakes and client movement. The next hardware question is whether each stock AP rediscovers automatically after a controller restart or idle expiry. An AP that sends only a ClientHello after reboot needs further investigation before enabling any fallback.
+
+## P8.2 Client and reader pressure
+
+The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises retained rows, live association ownership, stalled readers and history file replacements. Next measure status construction time and peak memory with metric-rich clients, including rpcd and LuCI limits. Check saturation when every client has join evidence and measure real flash activity separately.
+
 ## Keep integrations separate
 
 Preserve the association snapshot as a read-only interface. A future DHCP integration should measure when a client can send its first packet and how the provider handles delayed events. Any admission hook needs its own timing and failure tests. No DHCP adapter is part of this release.

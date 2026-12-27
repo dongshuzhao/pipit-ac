@@ -1476,3 +1476,9 @@ msgstr "客户端数已达到配置上限的 75% 或以上"
 
 msgid "Check nearby AP coverage and channel load before moving clients."
 msgstr "迁移客户端前，请检查附近接入点的覆盖范围和信道负载。"
+
+msgid "Could not save controller state. Check free space and write permissions, then retry."
+msgstr "无法保存控制器状态。请检查剩余空间和写入权限，然后重试。"
+
+msgid "Waiting for AP discovery"
+msgstr "正在等待 AP 发现请求"

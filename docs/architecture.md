@@ -8,6 +8,7 @@ Use one repository named **pipit-ac** and release the controller and web app tog
 | [pipit-ac/src/session.hpp](../pipit-ac/src/session.hpp) | DTLS, control fragments, response cache and command queue |
 | [pipit-ac/src/events.hpp](../pipit-ac/src/events.hpp) | Decode vendor messages into station observations |
 | [pipit-ac/src/controller.hpp](../pipit-ac/src/controller.hpp) | Device state, station ownership, configuration and actions |
+| [pipit-ac/src/control.hpp](../pipit-ac/src/control.hpp) | Bounded local requests, replies and watch queues |
 | [pipit-ac/src/main.cpp](../pipit-ac/src/main.cpp) | Linux sockets, CLI, JSON configuration and OpenWrt adapters |
 | [pipit-ac/files](../pipit-ac/files/) | UCI defaults, procd lifecycle and upgrade preservation |
 | [luci-app-pipit](../luci-app-pipit/) | LuCI views, menu registration and access rules |
@@ -26,6 +27,10 @@ Keep protocol logic independent of LuCI and UCI. A future platform port can repl
 A join identifies an AP session, radio, slot and client MAC. The controller resolves the actual slot after profile merging. A move replaces the previous binding. A departure for another endpoint cannot retire it. Statistics and IP reports supply observations without independently establishing a binding.
 
 The associations method exposes the controller instance, session, generation, join time and resolved WLAN. Compare the instance before comparing generations. Joins observed before a confirmed configuration, samples, closed sessions and departed clients are excluded. Display history may still show clients during departure grace. The snapshot is not proof of client authorization or a synchronization barrier for DHCP.
+
+The client table holds 4,096 entries. At capacity, new samples cannot allocate a row. A new join may replace the oldest departure first, then the oldest sample without join evidence. If every row has join evidence, the new identity is ignored. Display retention is a maximum. Explicit aliases are stored separately and survive row eviction.
+
+Local control I/O uses nonblocking reads and writes. Up to eight pending socket requests or replies share the poll loop. Each phase has a five-second deadline. Once queued reply payloads reach 4 MiB, further ordinary requests receive a busy error until space clears. Each reply is capped at 4 MiB, so the last admitted payload can bring queued data close to 8 MiB plus small errors. These limits exclude JSON construction, socket buffers and watch queues. Treat a missing final newline as a failed read. If an action loses its reply, check current state before retrying it.
 
 ## Association stream
 

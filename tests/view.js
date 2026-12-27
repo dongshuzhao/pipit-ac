@@ -150,6 +150,7 @@ const nativeUI = {
 const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
+let actionError,notification;
 const rpc = {declare(spec) {
 	return async (...args) => {
 		if (spec.object === 'uci') { configReads++; return config; }
@@ -161,6 +162,7 @@ const rpc = {declare(spec) {
 			return statusOverride ?? data;
 		}
 		call = args;
+		if (actionError) return {error:actionError};
         if(args[0]==='preview')return {commands:[{command:'wireless',element:118,
 			radios:[{radio:1,channel:'11',mode:'9',bandwidth:'1',power:'6',ofdma:'on',radio_max_sta:'128'}]}],warnings:[
 			{code:'be_unverified',band_ghz:'5',source:'join'},{code:'wpa3_unavailable',band_ghz:'2.4',source:'discovery'}]};
@@ -176,7 +178,7 @@ const schedule = (fn, delay) => {
 };
 const view = new Function('setTimeout','clearTimeout','policy','catalog','view','rpc','ui','form','E','document','Node','_','poll','dom','L',
 	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,{extend: v => v}, rpc,
-	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modal = children[0]; }, hideModal(){}, addNotification(){}},
+	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modal = children[0]; }, hideModal(){}, addNotification(_,msg){notification=msg.textContent;}},
 	form, E, {createTextNode: s => s, createDocumentFragment: () => E('fragment')}, Element, s => s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }},
 	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path});
@@ -216,6 +218,14 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(lookup(product(3949).model).rates,[]);
 	assert.deepEqual(lookup(product(4565).model),{candidateIds:[4565],selectedId:null,conflict:true});
 	assert.equal(lookup('TL-XAP1807GC'),null);
+	const alias1807='TL-XAP1807GC-PoEDC', canonical1807=product(1706).model;
+	assert.equal(canonical1807,'TL-XAP1807GC-PoE/DC');
+	assert.equal(catalog.displayModel(alias1807),canonical1807);
+	assert.equal(catalog.displayModel(canonical1807),canonical1807);
+	assert.equal(catalog.displayModel('XAP1807GC-PoEDC 易展版 V2.0'),'XAP1807GC-PoE/DC 易展版 V2.0');
+	for(const other of ['TL-XAP9907GC-PoEDC',alias1807+'2','prefix '+alias1807])
+		assert.equal(catalog.displayModel(other),other);
+	assert.deepEqual(lookup(alias1807),lookup(canonical1807));
 	const iconFor = model => catalog.iconFor(index,model);
 	assert.equal(lookup(' tl-ap306i - POE V3.0 ').selectedId,910);
 	assert.equal(lookup('TL-xap1807gc-poedc').selectedId,null);
@@ -289,8 +299,10 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(radioTables()[1],[['Features','2.4 GHz'],['WPA3','No']]);
 	assert(!JSON.stringify(report).includes('11ax'));
 	// Overview requests icons even before the Access points tab opens.
-	statusOverride={devices:[{...data.devices[0],status:'adopted',model:product(1706).model}],events:[]};
+	statusOverride={devices:[{...data.devices[0],status:'adopted',model:alias1807}],events:[]};
 	await polls.at(-1).fn();
+	assert(monitor.querySelector('.pipit-topology').textContent.includes(canonical1807));
+	assert.equal(statusOverride.devices[0].model,alias1807);
 	const pendingIcon=monitor.querySelector('.pipit-device-icon');
 	assert(pendingIcon.firstChild.class.includes('generic'));
 	assert.equal(catalogRequests,1);
@@ -438,6 +450,12 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal([...panel('aps').walk()].find(n=>n.class==='pipit-ap-icon').style,
 		'mask-image:url("/luci-static/resources/pipit/ap-catalog/icons/ceiling-rings.svg")');
 	assert.equal(catalogRequests,1);
+	currentAP.model=alias1807;
+	await polls.at(-1).fn();
+	assert(panel('aps').querySelector('.pipit-ap-model').textContent.includes(canonical1807));
+	tree.button('Details').click();
+	assert(modal.textContent.includes(canonical1807));
+	assert.equal(currentAP.model,alias1807);
 	currentAP.model='TL-XAP9907GC';
 	await polls.at(-1).fn();
 	tree.button('Details').click();
@@ -708,6 +726,12 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Offline · No live data');
 	const addresses=()=>panel('overview').querySelectorAll('.pipit-ap-card').map(n=>n.querySelector('.pipit-ap-ip')?.textContent);
 	assert.deepEqual(addresses(),['192.0.2.11','Last IP 192.0.2.12',undefined]);
+	statusOverride.devices[1].awaiting_discovery=true;
+	delete statusOverride.devices[1].source_ip;
+	await live.fn();
+	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Waiting for AP discovery · No live data');
+	delete statusOverride.devices[1].awaiting_discovery;
+	statusOverride.devices[1].source_ip='192.0.2.12';
 	statusOverride.devices[0].source_ip='192.0.2.111';
 	await live.fn();
 	assert.equal(addresses()[0],'192.0.2.111');
@@ -947,7 +971,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	await view.handleReset();
 	assert.equal(view.editor.lists.rows().wlan.length,2);
 	const id='02:00:00:00:00:01', id2='02:00:00:00:00:02';
-	const devices=[id,id2].map((identity,i)=>({identity,model:i?'unknown':product(1706).model,name:'AP '+i,driver:'modern',status:'adopted',connected:true,
+	const devices=[id,id2].map((identity,i)=>({identity,model:i?'unknown':alias1807,name:'AP '+i,driver:'modern',status:'adopted',connected:true,
 		profiles:['default','office'],stations:[],radios:[{radio:1,channel:'1'}]}));
 	// Refresh a modal in place. Never broaden an empty or missing selection.
 	statusOverride={error:'unavailable'};
@@ -970,6 +994,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	statusOverride={devices,events:[]};
 	await live.fn();
 	assert.equal(get('Network name (SSID)').value,'selected');
+	assert(modal.textContent.includes(canonical1807));
 	const pick=()=>[...modal.walk()].find(el=>el.name==='pipit-target' && el.value===id);
 	const checkIcons = async container => {
 		await new Promise(resolve=>setImmediate(resolve));
@@ -983,11 +1008,21 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	await checkIcons(modal);
 	assert(modal.textContent.includes('AP 0'));
 	const query=[...modal.walk()].find(n=>n.placeholder==='Name, MAC, IP or model');
+	for(const model of [alias1807,canonical1807]){
+		query.value=model; query.oninput();
+		assert(!pick().parentNode.hidden);
+	}
 	devices[0].source_ip=devices[1].source_ip='192.0.2.11';
 	await live.fn();
 	query.value='192.0.2.11'; query.oninput();
 	assert(modal.button('Select AP').disabled);
 	devices[1].source_ip='192.0.2.12';
+	await live.fn();
+	assert(!modal.button('Select AP').disabled);
+	statusOverride.devices=[...devices,{...devices[0],identity:'02:00:00:00:00:ee',status:'pending',connected:false}];
+	await live.fn();
+	assert(modal.button('Select AP').disabled);
+	statusOverride.devices=devices;
 	await live.fn();
 	assert(!modal.button('Select AP').disabled);
 	modal.button('Select AP').click();
@@ -1093,10 +1128,16 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(free(split).error);
 	assert(!free(split,{aps:[id]}).error);
 	devices[0].driver='modern';
-	devices[1].capabilities={radios:[{band_ghz:'2.4',max_ssids:1},{band_ghz:'2.4',max_ssids:7}]};
+	devices[1].capabilities={source:'join',radios:[{band_ghz:'2.4',max_ssids:1},{band_ghz:'2.4',max_ssids:7}]};
 	const ambiguous=free([w(1)],{aps:[id2]});
 	assert(ambiguous.uncertain && !ambiguous.error);
-	devices[1].capabilities={radios:[{band_ghz:'2.4',max_ssids:2}]};
+	devices[1].capabilities={source:'discovery',radios:[{band_ghz:'2.4',max_ssids:2}]};
+	const tentative=free([w(1),w(2)],{aps:[id2]});
+	assert(tentative.uncertain && !tentative.error);
+	devices[1].capabilities.source='join';
+	devices[1].connected=false;
+	assert(!free([w(1),w(2)]).error);
+	devices[1].connected=true;
 	assert(free([w(1),w(2)]).error);
 	const third={...devices[0],identity:'02:00:00:00:00:03',radios:[{radio:1},{radio:2}]};
 	const measuredAP={...devices[0],configured:true,stations:[{slot:'radio1_wlan1',evidence:'left'}],
@@ -1107,6 +1148,10 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(policy.serviceWarnings(limited,{max_sta:'10'},'1').length,0);
 	assert.equal(policy.serviceWarnings({...limited,connected:false},{},'1').length,0);
 	assert.equal(policy.serviceWarnings(limited,{},'2').length,1);
+	for (const radios of [undefined,[],[...limited.capabilities.radios,{band_ghz:'2.4',wpa3:true}]]) {
+		const ap={...limited,capabilities:{source:'join',radios}};
+		assert.deepEqual(policy.serviceWarnings(ap,{auth:'sae-mixed'},'1'),['Check the reported band assignment.']);
+	}
 	const measure=()=>policy.planRows([measuredAP]).radios[0];
 	assert.equal(measure().measured,6);
 	assert.equal(measure().load,0);
@@ -1175,6 +1220,11 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	restricted.button('Rename').click();
 	const newName=modal.querySelector('input');
 	newName.value='  New name  ';
+	actionError='Cannot persist /private/example';
+	await modal.button('Save').click();
+	assert.equal(notification,'Could not save controller state. Check free space and write permissions, then retry.');
+	assert.equal(newName.value,'  New name  ');
+	actionError=null;
 	await modal.button('Save').click();
 	assert.deepEqual(call,['client_name',id,'New name']);
 	form.Map = formMap;
