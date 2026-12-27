@@ -30,9 +30,9 @@ struct Peer {
     static auto server = serverContext("", true);
     ac.packet(tx, server.get(), packet, remote);
   }
-  void discover(Controller &ac, const string &identity) {
+  void discover(Controller &ac, const string &identity, const string &modelName = "TL-AP306I-PoE") {
     send(ac, msg(1, 1, tlv(20, byte1(0)) +
-         tlv(38, word(0) + tlv(4, rawmac(identity))) + tlv(37, "TL-AP306I-PoE")));
+         tlv(38, word(0) + tlv(4, rawmac(identity))) + tlv(37, modelName)));
   }
   string outgoing() {
     char data[8192];

@@ -106,7 +106,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.9 Failed deletion checkpoint
 
-[Loopback persistence failure](docs/testing.md#failed-deletion-checkpoint) combines a successful AP delete, an unwritable checkpoint, two rejections and an eventual confirmation after restart on both drivers. The Events tab identifies the affected slot until the event expires or the daemon exits. Next test an unrelated AP saving its own state while a failed removal remains unresolved.
+[Loopback persistence failure](docs/testing.md#failed-deletion-checkpoint) combines a successful AP delete, an unwritable checkpoint, two rejections and an eventual confirmation after restart on both drivers. The Events tab identifies the affected slot until the event expires or the daemon exits.
+
+## P8.10 Shared controller state
+
+[Cross-AP isolation](docs/testing.md#cross-ap-persistence-isolation) exercises both driver pairings. A successful profile write on B preserves A's unresolved removal through restart. A's retry leaves B's settings and fresh client binding intact. Next exercise a multi-AP reload that fails its shared save before either queue can start.
 
 ## Keep integrations separate
 

@@ -411,6 +411,16 @@ Run `make -j1 test-recovery` for Legacy and Modern. The fixture confirms a base 
 
 The synthetic responses 3, 4294967294 and 4294967295 test result handling. None is an established missing-WLAN code. The default Modern loopback test also checks that an explicit 4294967294 is reported as a failure. Run `PIPIT_TEST_TIMEOUT=1 make -j1 test` to compare genuine retry exhaustion. If a removal fails during an authorized isolated test, record the sanitized result and independently verify service. Avoid inducing failures or assuming the WLAN is absent.
 
+### Cross-AP persistence isolation
+
+Run `make -j1 test-churn` on isolated Linux loopback. The bounded test runs twice with Legacy and Modern swapping roles. It uses the production discovery, adoption and profile assignment paths. The failing delete ACK enters through encrypted packet dispatch. The fixture models the two AP inventories separately and feeds ordinary command results to the controller's control handler.
+
+1. AP A removes slots two and three. Save the first confirmation and block the second state write with a temporary directory. Check that A disconnects, its client disappears and B's client generation stays unchanged.
+2. Restore writes and assign B an office WLAN on slot three. Read both records directly from the shared file before acknowledging B's new queue. A must retain only slot three for removal alongside its base slot. B must own slot three as a desired service.
+3. Discard the controller without a shutdown save. Rejoin B first and observe a fresh client on slot three. Reject A's pending removal, then accept it on reapply. Verify that only A's slot list changes on disk and B keeps its binding and configuration. Neither AP may target the unmanaged fourth slot.
+
+The inventory check covers individual WLAN commands and the managed list in Modern type 118. It cannot establish firmware behavior for unmanaged services. For authorized hardware observations, compare per-AP previews, sanitized client ownership and independent scans across a restart. Keep the shared state file private and never obstruct live storage.
+
 ### Failed deletion checkpoint
 
 Run `make -j1 test` for the Legacy and Modern loopback cases. The simulated AP applies a guest add without returning the ACK. After rejoin it deletes that guest WLAN and acknowledges removal while a temporary directory blocks the controller's state write. The session must close before the next command. Check for unchanged state bytes, no active associations and one unsaved deletion event for the affected slot.

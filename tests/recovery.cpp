@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // In-process controller regression. Only the AP's effects are modeled.
-// No transport socket, wall-clock changes, or production state directory.
+// Only churn mode uses loopback sockets. No host clock or live state changes.
 #include "memory-peer.hpp"
 #include "churn.hpp"
 
@@ -604,6 +604,125 @@ void absentDeletes(const string &path, bool modern) {
   cout << (modern ? "Modern" : "Legacy") << " absent delete recovery passed" << endl;
 }
 
+// Use packet dispatch for the failing ACK so the normal session teardown
+// runs. The AP inventories survive both controller instances.
+void sharedCheckpoint(const string &path, bool modernA) {
+  const string other = "02:00:00:00:00:02", ca = "02:00:00:00:00:11",
+               cb = "02:00:00:00:00:12";
+  auto old1 = network(stale,"Retired"), old2 = network(added,"Temporary");
+  old1["profile"] = old2["profile"] = "old";
+  auto extra = network(added,"Office");
+  extra["profile"] = "office";
+  Config cfg(J::array({J{{"type","controller"},{"interface","lo"}},
+                       network(first,"Base"),old1,old2,extra}));
+  Inventory left{{foreign,"External A"}}, right{{foreign,"External B"}};
+  const Inventory targetA{{first,"Base"},{foreign,"External A"}};
+  const Inventory targetB{{first,"Base"},{added,"Office"},{foreign,"External B"}};
+  auto plan = [](bool modern, Steps steps) {
+    if (modern) steps.push_back("118");
+    return steps;
+  };
+  auto join = [&](Controller &ac, churn::Peer &p, const string &key, bool modern) -> Session & {
+    p.discover(ac,key,modern ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE");
+    p.begin();
+    p.establish(ac,key);
+    p.send(ac,p.seal(msg(9,1)));
+    return *ac.aps.at(key).session;
+  };
+  auto saved = [&] { return J::parse(ifstream(path)).at("devices"); };
+  auto onlyB = [&](Controller &ac, const string &service) {
+    auto rows = ac.associations().at("associations");
+    require(rows.size()==1 && rows[0].at("ap")==other && rows[0].at("mac")==cb &&
+            rows[0].at("slot")==service,"cross-AP client ownership");
+    return rows[0].at("generation");
+  };
+  fs::remove(path);
+  J checkpoint;
+  {
+    Controller ac(cfg,path,hexbin("7f000001"));
+    churn::Peer a("127.0.0.2"), b("127.0.0.3");
+    auto adopt = [&](churn::Peer &p, const string &key, bool modern) {
+      p.discover(ac,key,modern ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE");
+      ac.call({{"method","adopt"},{"identity",key},{"value",modern ? "modern" : "legacy"}});
+    };
+    adopt(a,id,modernA);
+    adopt(b,other,!modernA);
+    ac.call({{"method","assign"},{"identity",id},{"value","old"}});
+    auto &sa = join(ac,a,id,modernA);
+    expect(sa,plan(modernA,{"+"+first,"+"+stale,"+"+added}));
+    finish(ac,left);
+    auto &sb = join(ac,b,other,!modernA);
+    expect(sb,plan(!modernA,{"+"+first}));
+    finish(ac,right,other);
+    ac.station(id,{Evidence::Join,ca,1,3});
+    ac.station(other,{Evidence::Join,cb,1,1});
+    require(ac.associations().at("associations").size()==2,"missing initial clients");
+    ac.call({{"method","assign"},{"identity",id},{"value",""}});
+    expect(sa,plan(modernA,{"-"+stale,"-"+added}));
+    acknowledge(ac,left);
+    auto before = saved();
+    require(before.at(id).at("managed_slots")==J::array({first,added}) &&
+            before.at(id).at("profiles")==J::array({"default"}),"wrong initial checkpoint");
+    auto generation = onlyB(ac,first);
+    auto frame = sa.q.front();
+    deliver(left,frame);
+    require(fs::create_directory(path+".new"),"cannot block checkpoint");
+    bool failed = false;
+    try {
+      a.send(ac,a.seal(msg(2,u(frame,12),tlv(33,word(0)),true)));
+    } catch (const runtime_error &e) {
+      failed = string(e.what())=="Cannot persist "+path;
+    }
+    fs::remove(path+".new");
+    require(failed && !ac.aps.at(id).session && left==targetA && saved()==before &&
+            onlyB(ac,first)==generation,"failed checkpoint affected peer");
+    ac.call({{"method","assign"},{"identity",other},{"value","office"}});
+    checkpoint = saved();
+    require(checkpoint.size()==2 && checkpoint.at(id)==before.at(id) &&
+            checkpoint.at(other).at("profiles")==J::array({"default","office"}) &&
+            checkpoint.at(other).at("managed_slots")==J::array({first,added}),
+            "B commit lost A removal or B assignment");
+    expect(sb,plan(!modernA,{"+"+added}));
+    finish(ac,right,other);
+    require(saved()==checkpoint && right==targetB,"unexpected pre-restart state");
+  } // Reconstruct directly from B's commit, without a shutdown save.
+  {
+    Controller ac(cfg,path,hexbin("7f000001"));
+    churn::Peer a("127.0.0.2"), b("127.0.0.3");
+    require(ac.clients.empty() && saved()==checkpoint,"unexpected state on restart");
+    require(ac.aps.at(id).profiles==Steps{"default"} &&
+            ac.aps.at(other).profiles==Steps{"default","office"},"profile isolation lost");
+    auto &sb = join(ac,b,other,!modernA);
+    expect(sb,plan(!modernA,{"+"+first,"+"+added}));
+    finish(ac,right,other);
+    ac.station(other,{Evidence::Join,cb,1,3});
+    auto generation = onlyB(ac,added);
+    auto &sa = join(ac,a,id,modernA);
+    auto recovery = plan(modernA,{"-"+added,"+"+first});
+    expect(sa,recovery);
+    acknowledge(ac,left,3);
+    auto devices = ac.status().at("devices");
+    require(devices.size()==2 && devices[0].at("identity")==id &&
+            devices[1].at("identity")==other && devices[0].at("recovery").at("ready") &&
+            devices[0].at("recovery").at("set")==J::array({first}) &&
+            devices[0].at("recovery").at("delete")==J::array({added}) &&
+            !devices[1].contains("recovery") && saved()==checkpoint &&
+            onlyB(ac,added)==generation,"A rejection affected B");
+    ac.call({{"method","reapply"},{"identity",id}});
+    expect(sa,recovery);
+    acknowledge(ac,left);
+    checkpoint.at(id)["managed_slots"] = J::array({first});
+    require(saved()==checkpoint,"A checkpoint changed B");
+    finish(ac,left);
+    require(onlyB(ac,added)==generation && sb.configured && sb.q.empty() &&
+            left==targetA && right==targetB && saved()==checkpoint,
+            "independent recovery did not converge");
+  }
+  cout << (modernA ? "Modern/Legacy" : "Legacy/Modern")
+       << " shared checkpoint isolation passed" << endl;
+}
+
+
 void schedules(const string &path) {
   auto night = network(added, "Night");
   night["schedule"] = "7@22:00-06:00";
@@ -667,6 +786,8 @@ int main(int argc, char **argv) {
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
     if (argc == 3) {
       churn::run(path);
+      sharedCheckpoint(path,false);
+      sharedCheckpoint(path,true);
       return 0;
     }
     absentDeletes(path,false);
