@@ -411,6 +411,15 @@ Run `make -j1 test-recovery` for Legacy and Modern. The fixture confirms a base 
 
 The synthetic responses 3, 4294967294 and 4294967295 test result handling. None is an established missing-WLAN code. The default Modern loopback test also checks that an explicit 4294967294 is reported as a failure. Run `PIPIT_TEST_TIMEOUT=1 make -j1 test` to compare genuine retry exhaustion. If a removal fails during an authorized isolated test, record the sanitized result and independently verify service. Avoid inducing failures or assuming the WLAN is absent.
 
+### Multi-AP reload rollback
+
+Run `make -j1 test-churn` in the isolated loopback environment above. Both APs start with a base WLAN and a different assigned profile. Synthetic station joins establish two live bindings. The candidate configuration removes both profiles, moves A's service from slot two to three and B's from three to two, and enables history persistence. The test swaps Legacy and Modern roles and calls the production reload handler directly.
+
+- Block the temporary state file with a directory. Where available, also direct the temporary write to `/dev/full` to fail at flush without consuming storage. Check unchanged file bytes, profiles, managed slots, effective networks, history mode and client generations. After a timer tick both queues and loopback sockets must remain empty and command sequence numbers must be unchanged.
+- Retry with storage restored. Before the first send, check both saved reservations, removed profiles and invalidated bindings. Complete B first and verify A still owns its pending removal. Finish A, compare both inventories including unmanaged fourth slots and repeat the same reload. Expect no new commands.
+
+This checks controller rollback before publication. APs acknowledge commands independently after a successful save. For authorized hardware observations use a normal reload, compare each AP's preview and client connectivity, and verify actual service after both queues finish. Keep all storage fault injection in the disposable test directory.
+
 ### Cross-AP persistence isolation
 
 Run `make -j1 test-churn` on isolated Linux loopback. The bounded test runs twice with Legacy and Modern swapping roles. It uses the production discovery, adoption and profile assignment paths. The failing delete ACK enters through encrypted packet dispatch. The fixture models the two AP inventories separately and feeds ordinary command results to the controller's control handler.

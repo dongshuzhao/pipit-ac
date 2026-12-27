@@ -110,7 +110,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.10 Shared controller state
 
-[Cross-AP isolation](docs/testing.md#cross-ap-persistence-isolation) exercises both driver pairings. A successful profile write on B preserves A's unresolved removal through restart. A's retry leaves B's settings and fresh client binding intact. Next exercise a multi-AP reload that fails its shared save before either queue can start.
+[Cross-AP isolation](docs/testing.md#cross-ap-persistence-isolation) exercises both driver pairings. A successful profile write on B preserves A's unresolved removal through restart. A's retry leaves B's settings and fresh client binding intact.
+
+## P8.11 Shared reload rollback
+
+[Multi-AP reload](docs/testing.md#multi-ap-reload-rollback) covers open and flush failures before publication, unchanged client bindings, successful retry and independent queue completion in both driver orders. Next interrupt a successful reload after the shared write and before either queue sends its first frame, then compare recovery across staggered rejoins.
 
 ## Keep integrations separate
 

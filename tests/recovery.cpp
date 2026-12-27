@@ -604,6 +604,123 @@ void absentDeletes(const string &path, bool modern) {
   cout << (modern ? "Modern" : "Legacy") << " absent delete recovery passed" << endl;
 }
 
+Steps plan(bool modern, Steps steps) {
+  if (modern) steps.push_back("118");
+  return steps;
+}
+
+Session &join(Controller &ac, churn::Peer &p, const string &key, bool modern) {
+  p.discover(ac,key,modern ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE");
+  p.begin();
+  p.establish(ac,key);
+  p.send(ac,p.seal(msg(9,1)));
+  return *ac.aps.at(key).session;
+}
+
+void adopt(Controller &ac, churn::Peer &p, const string &key, bool modern) {
+  p.discover(ac,key,modern ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE");
+  ac.call({{"method","adopt"},{"identity",key},{"value",modern ? "modern" : "legacy"}});
+}
+
+// One shared write retires both profiles and reserves opposite slots.
+void sharedReload(const string &path, bool modernA) {
+  const string other = "02:00:00:00:00:02";
+  auto left = network(stale,"Old A"), right = network(added,"Old B");
+  left["profile"] = "left";
+  right["profile"] = "right";
+  const J controller{{"type","controller"},{"interface","lo"}};
+  Config original(J::array({controller,network(first,"Base"),left,right}));
+  auto x = network(added,"New A"), y = network(stale,"New B");
+  x["aps"] = id;
+  y["aps"] = other;
+  auto settings = controller;
+  settings["persist_history"] = 1;
+  Config next(J::array({settings,network(first,"Base"),x,y}));
+  fs::remove(path);
+  Controller ac(original,path,hexbin("7f000001"));
+  churn::Peer a("127.0.0.2"), b("127.0.0.3");
+  Inventory ia{{foreign,"External A"}}, ib{{foreign,"External B"}};
+  auto setup = [&](churn::Peer &peer, const string &key, bool modern,
+                   const string &profile, Inventory &inventory, int index) -> Session & {
+    adopt(ac,peer,key,modern);
+    ac.call({{"method","assign"},{"identity",key},{"value",profile}});
+    auto &s = join(ac,peer,key,modern);
+    expect(s,plan(modern,{"+"+first,"+"+slot(1,index)}));
+    finish(ac,inventory,key);
+    auto client = index==2 ? "02:00:00:00:00:11" : "02:00:00:00:00:12";
+    peer.send(ac,peer.seal(msg(9,4,tlv(37,word(0x12345678)+be(2)+
+        tlv(2,be(256+index)+rawmac(client)+word(-48)+word(0))))));
+    peer.drain(false);
+    return s;
+  };
+  auto &sa = setup(a,id,modernA,"left",ia,2);
+  auto &sb = setup(b,other,!modernA,"right",ib,3);
+  auto bindings = [&] {
+    auto state = ac.associations();
+    for (auto &row : state.at("associations")) row.erase("age");
+    return state;
+  };
+  auto bytes = [&] {
+    ifstream file(path);
+    require(file.good(),"missing shared state");
+    return string(istreambuf_iterator<char>(file),{});
+  };
+  auto quiet = [](churn::Peer &p) {
+    char byte;
+    return recv(p.rx,&byte,1,MSG_DONTWAIT)<0 && (errno==EAGAIN || errno==EWOULDBLOCK);
+  };
+  const auto before = bytes();
+  const auto live = bindings();
+  require(live.at("associations").size()==2,"missing pre-reload clients");
+  const auto seqA = sa.nextSequence, seqB = sb.nextSequence;
+  for (bool flush : {false,true}) {
+    if (flush) {
+      if (!fs::exists("/dev/full")) continue;
+      fs::create_symlink("/dev/full",path+".new");
+    } else require(fs::create_directory(path+".new"),"cannot block state save");
+    bool failed = false;
+    try { ac.reload(next); }
+    catch (const runtime_error &e) { failed = string(e.what())=="Cannot persist "+path; }
+    if (!flush) fs::remove(path+".new");
+    require(failed && bytes()==before && !fs::exists(path+".new"),"failed reload wrote state");
+    ac.tick();
+    require(quiet(a) && quiet(b) && sa.q.empty() && sb.q.empty() &&
+            sa.nextSequence==seqA && sb.nextSequence==seqB && sa.configured && sb.configured,
+            "failed reload published commands");
+    const auto devices = J::parse(before).at("devices");
+    for (auto &[key,ap] : ac.aps) {
+      const auto &d = devices.at(key);
+      require(d.at("profiles")==ap.profiles && d.at("managed_slots")==ap.managed.slots &&
+              d.at("managed_wireless")==ap.managed.wireless &&
+              ac.cfg.merge(ap.profiles,key)==original.merge(ap.profiles,key),
+              "failed reload leaked profile or slot changes");
+    }
+    require(!ac.history.persistent && bindings()==live,"failed reload changed live state");
+  }
+  ac.reload(next);
+  auto saved = [&] { return J::parse(bytes()).at("devices"); };
+  auto staged = saved();
+  for (auto &key : {id,other})
+    require(staged.at(key).at("profiles")==J::array({"default"}) &&
+            staged.at(key).at("managed_slots")==J::array({first,stale,added}),
+            "incomplete shared reservation");
+  require(quiet(a) && quiet(b) && ac.history.persistent &&
+          bindings().at("associations").empty(),"unexpected state before first send");
+  expect(sa,plan(modernA,{"-"+stale,"+"+added}));
+  expect(sb,plan(!modernA,{"-"+added,"+"+stale}));
+  finish(ac,ib,other);
+  staged.at(other)["managed_slots"] = J::array({first,stale});
+  require(saved()==staged,"B completion released A's reservation");
+  finish(ac,ia);
+  staged.at(id)["managed_slots"] = J::array({first,added});
+  require(saved()==staged && ia==Inventory{{first,"Base"},{added,"New A"},{foreign,"External A"}} &&
+          ib==Inventory{{first,"Base"},{stale,"New B"},{foreign,"External B"}},
+          "reload retry did not converge");
+  ac.reload(next);
+  require(sa.q.empty() && sb.q.empty() && saved()==staged,"duplicate reload replayed commands");
+  cout << (modernA ? "Modern/Legacy" : "Legacy/Modern") << " shared reload rollback passed" << endl;
+}
+
 // Use packet dispatch for the failing ACK so the normal session teardown
 // runs. The AP inventories survive both controller instances.
 void sharedCheckpoint(const string &path, bool modernA) {
@@ -618,17 +735,6 @@ void sharedCheckpoint(const string &path, bool modernA) {
   Inventory left{{foreign,"External A"}}, right{{foreign,"External B"}};
   const Inventory targetA{{first,"Base"},{foreign,"External A"}};
   const Inventory targetB{{first,"Base"},{added,"Office"},{foreign,"External B"}};
-  auto plan = [](bool modern, Steps steps) {
-    if (modern) steps.push_back("118");
-    return steps;
-  };
-  auto join = [&](Controller &ac, churn::Peer &p, const string &key, bool modern) -> Session & {
-    p.discover(ac,key,modern ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE");
-    p.begin();
-    p.establish(ac,key);
-    p.send(ac,p.seal(msg(9,1)));
-    return *ac.aps.at(key).session;
-  };
   auto saved = [&] { return J::parse(ifstream(path)).at("devices"); };
   auto onlyB = [&](Controller &ac, const string &service) {
     auto rows = ac.associations().at("associations");
@@ -641,12 +747,8 @@ void sharedCheckpoint(const string &path, bool modernA) {
   {
     Controller ac(cfg,path,hexbin("7f000001"));
     churn::Peer a("127.0.0.2"), b("127.0.0.3");
-    auto adopt = [&](churn::Peer &p, const string &key, bool modern) {
-      p.discover(ac,key,modern ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE");
-      ac.call({{"method","adopt"},{"identity",key},{"value",modern ? "modern" : "legacy"}});
-    };
-    adopt(a,id,modernA);
-    adopt(b,other,!modernA);
+    adopt(ac,a,id,modernA);
+    adopt(ac,b,other,!modernA);
     ac.call({{"method","assign"},{"identity",id},{"value","old"}});
     auto &sa = join(ac,a,id,modernA);
     expect(sa,plan(modernA,{"+"+first,"+"+stale,"+"+added}));
@@ -788,6 +890,8 @@ int main(int argc, char **argv) {
       churn::run(path);
       sharedCheckpoint(path,false);
       sharedCheckpoint(path,true);
+      sharedReload(path,false);
+      sharedReload(path,true);
       return 0;
     }
     absentDeletes(path,false);
