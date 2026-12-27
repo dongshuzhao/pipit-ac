@@ -118,7 +118,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.12 Restart before the first send
 
-[Staggered recovery after a shared save](docs/testing.md#restart-before-the-first-send) covers both driver orders, unchanged AP inventories at interruption, retained offline reservations and a quiet identical reload. Next change the desired configuration again during downtime and verify that returning APs reconcile the latest targets with outstanding reservations.
+[Staggered recovery after a shared save](docs/testing.md#restart-before-the-first-send) covers both driver orders, unchanged AP inventories at interruption, retained offline reservations and a quiet identical reload.
+
+## P8.13 Configuration changes during downtime
+
+[Downtime edits](docs/testing.md#configuration-changes-during-downtime) cover a renamed reservation, an abandoned reservation, independent progress after a rejected removal and convergence after confirmation in both driver orders. Next reintroduce a rejected slot under a new SSID while the AP remains connected and check that a late response cannot release its new ownership.
 
 ## Keep integrations separate
 

@@ -428,6 +428,16 @@ Reconstruct the controller with the committed configuration and that file. AP A 
 
 This models loss of the controller instance after a completed write. It assumes the external configuration survives and does not test filesystem durability during power loss. The fixture checks modeled AP inventories and the managed Modern service list. For an authorized isolated restart, compare per-AP discovery, fresh bindings and independent scans of related and unrelated WLANs. Avoid forcing power loss.
 
+### Configuration changes during downtime
+
+The `make -j1 test-churn` fixture also starts from a copy of the same pre-send state file and untouched AP inventories. Supply a third configuration before reconstructing the controller. A keeps its reserved third slot under a new SSID. B drops the never-sent second slot and retires its original third slot. Repeat with Legacy and Modern in both roles.
+
+1. Check the offline previews and ordered queues against the new targets. Compare individual WLAN SSIDs and independently decode the Modern type 118 service list, including the queued tail skipped on rejection.
+2. Rejoin B first. Reject its second-slot delete with synthetic code 3. Both pending removals must remain saved. Allow A to finish while B is failed. No old client binding may return.
+3. Supply fresh evidence that a former B client joined A's renamed WLAN. Reapply B and confirm each removal. Check that only the acknowledged slot is released and the new client generation survives. Compare base and unmanaged services in both inventories. Repeat the latest reload and check both sockets and queues for activity.
+
+The rejection is generic. No missing-slot meaning is assumed. Eventual success is a simulated reply. This checks controller command construction and handling, including frames that were queued but never sent. A physical test would still need independent scans of unmanaged services and actual client connectivity. During an authorized isolated rejoin, compare previews with observed WLANs and record any naturally occurring rejection before retrying.
+
 ### Cross-AP persistence isolation
 
 Run `make -j1 test-churn` on isolated Linux loopback. The bounded test runs twice with Legacy and Modern swapping roles. It uses the production discovery, adoption and profile assignment paths. The failing delete ACK enters through encrypted packet dispatch. The fixture models the two AP inventories separately and feeds ordinary command results to the controller's control handler.

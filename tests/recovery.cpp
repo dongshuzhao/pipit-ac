@@ -626,6 +626,104 @@ void adopt(Controller &ac, churn::Peer &p, const string &key, bool modern) {
   ac.call({{"method","adopt"},{"identity",key},{"value",modern ? "modern" : "legacy"}});
 }
 
+bool quiet(churn::Peer &p) {
+  char byte;
+  return recv(p.rx,&byte,1,MSG_DONTWAIT)<0 && (errno==EAGAIN || errno==EWOULDBLOCK);
+}
+
+// Branch from the same crash snapshot with a newer external configuration.
+// A reuses its unsent reservation. B drops its unsent and retired slots.
+void downtimeEdit(const string &path, bool modernA, const string &other,
+                  const Config &latest, Inventory ia, Inventory ib) {
+  auto saved = [&] { return J::parse(ifstream(path)).at("devices"); };
+  auto staged = saved();
+  Controller ac(latest,path,hexbin("7f000001"));
+  churn::Peer a("127.0.0.2"), b("127.0.0.3");
+  const Inventory targetA{{first,"Base"},{added,"Latest A"},{foreign,"External A"}};
+  const Inventory targetB{{first,"Base"},{foreign,"External B"}};
+  const auto qa = plan(modernA,{"-"+stale,"+"+first,"+"+added});
+  const auto qb = plan(!modernA,{"-"+stale,"-"+added,"+"+first});
+  auto preview = [&](const string &key, const Steps &expected, const Inventory &target) {
+    auto result = ac.call({{"method","preview"},{"identity",key}});
+    Steps actual;
+    for (const auto &row : result.at("commands")) {
+      auto op = row.at("command");
+      if (op=="delete_wlan") actual.push_back("-"+val(row,"slot"));
+      else if (op=="wlan") {
+        auto k = val(row,"slot");
+        require(row.at("ssid")==target.at(k),"obsolete preview SSID");
+        actual.push_back("+"+k);
+      } else {
+        require(op=="wireless" && row.at("element")==118,"unexpected preview command");
+        actual.push_back("118");
+      }
+    }
+    require(actual==expected,"wrong downtime preview");
+  };
+  // Check even the skipped tail of a rejected queue. Decode the compressed
+  // document against the latest targets independently of the WLAN frames.
+  auto queued = [&](Session &s, const Steps &expected, const Inventory &target) {
+    expect(s,expected);
+    for (const auto &frame : s.q) {
+      auto op = step(frame);
+      if (op=="118") checkWireless(frame,target);
+      if (op[0]=='+')
+        require(frame.substr(39,num(frame,18)-19)==target.at(op.substr(1)),
+                "obsolete WLAN command");
+    }
+  };
+  preview(id,qa,targetA);
+  preview(other,qb,targetB);
+  auto &sb = join(ac,b,other,!modernA);
+  queued(sb,qb,targetB);
+  require(!ib.count(stale),"dropped reservation already installed");
+  acknowledge(ac,ib,3,other); // Generic rejection, no inferred absence code.
+  auto devices = ac.status().at("devices");
+  auto &failed = devices.at(1);
+  require(failed.at("identity")==other && failed.at("provision_status")=="failed" &&
+          failed.at("provision_failure").at("slot")==stale &&
+          failed.at("recovery").at("delete")==J::array({stale,added}) &&
+          failed.at("recovery").at("set")==J::array({first}) &&
+          !sb.configured && sb.q.empty() && saved()==staged &&
+          !ac.aps.at(id).session && ac.clients.empty(),"rejection consumed pending slots");
+  b.drain(false);
+  auto &sa = join(ac,a,id,modernA);
+  queued(sa,qa,targetA);
+  finish(ac,ia);
+  staged.at(id)["managed_slots"] = J::array({first,added});
+  require(saved()==staged && ia==targetA && ib.at(added)=="Old B" &&
+          quiet(b) && sb.provisionResult=="failed" && ac.clients.empty() &&
+          ac.associations().at("associations").empty(),"A did not recover independently");
+
+  // A former B client now joins A's reused slot. B's retry must leave it there.
+  const string client = "02:00:00:00:00:12";
+  ac.station(id,{Evidence::Join,client,1,3});
+  auto binding = [&] {
+    auto rows = ac.associations().at("associations");
+    require(rows.size()==1 && rows[0].at("mac")==client && rows[0].at("ap")==id &&
+            rows[0].at("slot")==added && rows[0].at("ssid")=="Latest A","stale client mapping");
+    return rows[0].at("generation");
+  };
+  auto generation = binding();
+  a.drain(false);
+  preview(other,qb,targetB);
+  ac.call({{"method","reapply"},{"identity",other}});
+  queued(sb,qb,targetB);
+  acknowledge(ac,ib,0,other);
+  staged.at(other)["managed_slots"] = J::array({first,added});
+  require(saved()==staged && binding()==generation,"wrong reservation released");
+  finish(ac,ib,other);
+  staged.at(other)["managed_slots"] = J::array({first});
+  require(quiet(a) && saved()==staged && ia==targetA && ib==targetB &&
+          sb.provisionFailure.is_null(),"downtime recovery diverged");
+  b.drain(false);
+  ac.reload(latest);
+  ac.tick();
+  require(quiet(a) && quiet(b) && sa.q.empty() && sb.q.empty() &&
+          saved()==staged && binding()==generation,"identical reload disturbed recovery");
+  cout << (modernA ? "Modern/Legacy" : "Legacy/Modern") << " downtime edit passed" << endl;
+}
+
 // One shared write retires both profiles and reserves opposite slots.
 void sharedReload(const string &path, bool modernA) {
   const string other = "02:00:00:00:00:02";
@@ -646,10 +744,6 @@ void sharedReload(const string &path, bool modernA) {
     ifstream file(path);
     require(file.good(),"missing shared state");
     return string(istreambuf_iterator<char>(file),{});
-  };
-  auto quiet = [](churn::Peer &p) {
-    char byte;
-    return recv(p.rx,&byte,1,MSG_DONTWAIT)<0 && (errno==EAGAIN || errno==EWOULDBLOCK);
   };
   auto saved = [&] { return J::parse(bytes()).at("devices"); };
   auto run = [&](bool interrupt) {
@@ -748,6 +842,13 @@ void sharedReload(const string &path, bool modernA) {
   const Inventory oldB{{first,"Base"},{added,"Old B"},{foreign,"External B"}};
   require(bytes()==committed && ia==Inventory{{first,"Base"},{stale,"Old A"},{foreign,"External A"}} &&
           ib==oldB,"shutdown changed the crash fixture");
+  const auto branch = path+".edited";
+  fs::copy_file(path,branch,fs::copy_options::overwrite_existing);
+  auto revised = x;
+  revised["ssid"] = "Latest A";
+  Config latest(J::array({settings,network(first,"Base"),revised}));
+  downtimeEdit(branch,modernA,other,latest,ia,ib);
+
   Controller restored(next,path,hexbin("7f000001"));
   churn::Peer a("127.0.0.2"), b("127.0.0.3");
   auto noClients = [&] {
