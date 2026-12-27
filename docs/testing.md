@@ -382,6 +382,21 @@ Run `make -j1 test-recovery` for E19 and E26. Both Legacy and Modern cases injec
 - Hold a pending LED command across 00:01. Accept an admission edit, reject a conflicting WLAN edit and verify refusal at the exclusive closing time. Acknowledge the LED and assign a profile (Legacy) or reload a replacement SSID (Modern) before the next timer tick. Require one deletion of slot 2, the Modern type 118 update where applicable, no stale replacement and no change to slots 1 or 4.
 - Default managed loopback tests also retry an extended type 138 request after moving and toggling a temporary block. Compare the response, generation and slot. Hardware validation still needs independent observations of AP refusal behavior, client reachability and actual SSID availability.
 
+### Simultaneous schedule recovery
+
+Run `make -j1 test-recovery` for the four-peer case. A single controller tick handles two Legacy and two Modern sessions. The fixture advances UTC across a one-minute Monday window, with a separate monotonic input for deferral. It uses in-memory DTLS peers and synthetic ACKs. The clock jump models a boundary, without waiting a minute or changing host time.
+
+| Peer | Opening and closing | Required outcome |
+| --- | --- | --- |
+| Modern A | Opens both WLANs, confirms the first removal and rejects the second | The saved record and next full apply retain only the outstanding removal |
+| Legacy B | LED action occupies the entire window | The missed opening expires and the base client keeps its generation |
+| Modern C | Acknowledges one add and rejects the next after closing | Preview and immediate recovery remove both potentially installed slots |
+| Legacy D | Receives both adds but loses the second ACK and exhausts retries | The uncertain slot remains eligible for removal on recovery |
+
+Check **Outside schedule**, desired slot presence, prior command results and recovery separately. A confirmed set can coincide with a desired deletion. The fixture compares socket and in-process plans, rejects an early reapply while busy, reloads the saved inventory into a fresh controller and completes the queues out of order. It also checks a second opening and a country edit just before the closing tick. The simulated fourth slot stays unmanaged. Type 118 SSIDs are decoded before comparison with the individual WLAN frames.
+
+For authorized E04 and E26 hardware work, compare per-AP `scheduled_off`, `schedule_deferred`, `reconciliation` and `recovery` in sanitized snapshots with independent scans and client connectivity. Record any sampling gaps. Do not infer RF state from acknowledgements or induce failures on a live network.
+
 ### Queue interruption matrix
 
 Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.

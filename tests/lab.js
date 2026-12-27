@@ -96,6 +96,17 @@ try {
   assert.deepEqual(snapshotDevice.scheduled_off,['radio1_wlan1',null]);
   assert.equal(snapshotDevice.schedule_deferred,true);
   assert.deepEqual(snapshotDevice.recovery,{set:[null],delete:['radio2_wlan1'],ready:false});
+  // The previous command and the current schedule can legitimately disagree.
+  const slot2='radio1_wlan2', slot3='radio1_wlan3';
+  const schedulePeers=observer()({...state,devices:[[slot2,slot3],[slot3]].map((remove,i)=>({
+    ...state.devices[0],identity:secret+i,scheduled_off:[slot2,slot3],
+    schedule_deferred:i===0,recovery:{set:['radio1_wlan1'],delete:remove,ready:true},
+    reconciliation:[{slot:slot2,desired:false,action:i?'delete':'set',result:'confirmed'}]
+  }))});
+  assert.deepEqual(schedulePeers.devices.map(d=>[d.schedule_deferred,d.recovery.delete,
+    d.reconciliation[0].desired,d.reconciliation[0].action]),
+    [[true,[slot2,slot3],false,'set'],[false,[slot3],false,'delete']]);
+  assert(!JSON.stringify(schedulePeers).includes(secret));
   assert.equal(snapshotDevice.declined_requests,2);
   assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});
   assert.equal(snapshotDevice.stations[0].moves,2);

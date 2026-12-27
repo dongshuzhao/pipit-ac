@@ -90,7 +90,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.5 Midnight admission and profile edits
 
-[Legacy and Modern regressions](docs/testing.md#midnight-admission-and-profile-edits) cover mixed cached decisions, a newer client move, profile swaps, allowlist reloads and deferred closure of a relocated slot. Next exercise partial failures across multiple APs with different queue states at the same boundary.
+[Legacy and Modern regressions](docs/testing.md#midnight-admission-and-profile-edits) cover mixed cached decisions, a newer client move, profile swaps, allowlist reloads and deferred closure of a relocated slot.
+
+## P8.6 Simultaneous schedule recovery
+
+[Four-peer recovery](docs/testing.md#simultaneous-schedule-recovery) covers missed windows, partial application, rejected removals, retry exhaustion and independent saved ownership. Recovery uses the current UTC window. Next combine a controller restart with outstanding work on multiple APs and verify convergence after staggered rejoins.
 
 ## Keep integrations separate
 

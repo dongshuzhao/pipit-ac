@@ -332,9 +332,9 @@ struct Controller {
   }
   // Only the socket path needs a serialized response. Keep its station
   // rows out of the object tree and finish the entire line before sending.
-  string statusLine(size_t limit) {
+  string statusLine(size_t limit, time_t wall = time(nullptr)) {
     string line = "{\"devices\":[";
-    auto metadata = status(&line, limit);
+    auto metadata = status(&line, limit, wall);
     line += ']';
     appendFields(line, metadata);
     line += "}\n";
@@ -350,7 +350,8 @@ struct Controller {
       line += it->dump(-1, ' ', false, J::error_handler_t::replace);
     }
   }
-  J status(string *line = nullptr, size_t limit = 0) {
+  J status(string *line = nullptr, size_t limit = 0, time_t wall = time(nullptr)) {
+    const int current = Window::current(wall);
     expireBlocks();
     J temporary = J::array();
     auto now = Clock::now();
@@ -451,16 +452,22 @@ struct Controller {
       }
       Rules local;
       auto nets = cfg.merge(a.profiles, id, a.minute, &local);
+      // Keep station interpretation on the queued layout. A recovery
+      // started now must target the current window, even before tick().
+      const bool deferred = cfg.scheduled && current != a.minute;
+      Nets target;
+      if (deferred) target = cfg.merge(a.profiles, id, current);
+      const auto &desired = deferred ? target : nets;
       d["scheduled_off"] = J::array();
       for (auto &[key, rule] : local)
-        if (!rule->window.open(a.minute))
+        if (!rule->window.open(current))
           d["scheduled_off"].push_back(key);
       d["schedule_deferred"] = a.scheduleRetry != 0;
       if (a.session && !a.session->provisionFailure.is_null() && a.driver != "probe") {
         J restore = J::array(), remove = J::array();
-        for (auto &[key, net] : nets)
+        for (auto &[key, net] : desired)
           restore.push_back(key);
-        for (auto &[key, unused] : recoverySlots(a, {}, nets, a.driver == "legacy"))
+        for (auto &[key, unused] : recoverySlots(a, {}, desired, a.driver == "legacy"))
           remove.push_back(key);
         d["recovery"] = {{"set", restore}, {"delete", remove},
                          {"ready", a.online() && a.session->started && a.session->q.empty() &&
@@ -508,13 +515,13 @@ struct Controller {
       // Only managed slots are eligible for recovery. A fresh report can
       // corroborate activity but silence never establishes deletion.
       if (a.adopted && a.driver != "probe") {
-        d["warnings"] = capabilityWarnings(a, nets, a.driver == "legacy");
+        d["warnings"] = capabilityWarnings(a, desired, a.driver == "legacy");
         set<string> keys = a.managed.slots;
-        for (const auto &entry : nets) keys.insert(entry.first);
+        for (const auto &entry : desired) keys.insert(entry.first);
         for (const auto &entry : d.at("apply_slots").items()) keys.insert(entry.key());
         d["reconciliation"] = J::array();
         for (const auto &key : keys) {
-          J row = {{"slot",key}, {"desired",nets.count(key) != 0}};
+          J row = {{"slot",key}, {"desired",desired.count(key) != 0}};
           if (d.at("apply_slots").contains(key)) {
             const auto &step = d.at("apply_slots").at(key);
             row["action"] = step.at("op");
@@ -752,6 +759,14 @@ struct Controller {
     }
     queueProvision(id, move(q));
   }
+  void reapply(const string &id, time_t wall, APSettings *edit = nullptr) {
+    auto &a = aps.at(id);
+    const int target = Window::current(wall);
+    apply(id, {}, cfg.merge(a.profiles, id, target), true, edit);
+    // Do not consume a deferred transition on a busy or failed apply.
+    a.minute = target;
+    a.scheduleRetry = 0;
+  }
   J associations() {
     J active = J::array();
     for (auto &[id, a] : aps) {
@@ -770,13 +785,13 @@ struct Controller {
   J call(const J &r, time_t wall = time(nullptr)) {
     string op = val(r, "method"), id = val(r, "identity"), v = val(r, "value");
     if (op == "status")
-      return status();
+      return status(nullptr, 0, wall);
     if (op == "preview") {
       require(aps.count(id), "Unknown AP");
       auto &a = aps.at(id);
       string driver = v.empty() ? a.driver : v;
       validateDriver(driver, val(a.info, "model"), cfg.merge(a.profiles, id));
-      auto nets = cfg.merge(a.profiles, id, a.minute);
+      auto nets = cfg.merge(a.profiles, id, Window::current(wall));
       J plan = J::array();
       if (driver != "probe") {
         bool legacy = driver == "legacy";
@@ -924,7 +939,7 @@ struct Controller {
         if (a.session && !cfg.rules.empty())
           a.session->recheckAdmissions();
       } else if (op == "reapply") {
-        apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
+        reapply(id, wall);
       } else if (op == "country") {
         require(find(countries.begin(), countries.end(), v) != countries.end(),
                 "Unsupported country");
@@ -933,7 +948,7 @@ struct Controller {
         APSettings next = a;
         next.country = v;
         if (a.online() && a.session->started)
-          apply(id, {}, cfg.merge(a.profiles, id, a.minute), true, &next);
+          reapply(id, wall, &next);
         else
           commit<APSettings>(a, move(next));
       } else if (op == "led" && (v == "on" || v == "off")) {
@@ -1378,10 +1393,8 @@ struct Controller {
     a.minute = minute;
     a.scheduleRetry = 0;
   }
-  void tick() {
-    auto wall = time(nullptr);
+  void tick(time_t wall = time(nullptr), long now = nowSec()) {
     history.flush();
-    long now = nowSec();
     // Retire idle owners before scheduled actions or retries can transmit.
     for (auto &[id, a] : aps)
       if (a.session && (!a.session->last || now - a.session->last > 120)) {

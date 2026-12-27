@@ -64,7 +64,16 @@ void checkWireless(const string &m, Inventory expected) {
     int radio = number(val(service, "radio_id"), 1, 2);
     int index = number(val(service, "apIdx"), 0, 6);
     auto k = slot(radio, index + 1);
-    require(expected.count(k) && expected.at(k) == val(service, "ssid"),
+    // Type 118 percent-encodes SSIDs, while the WLAN frame carries bytes.
+    string encoded = val(service, "ssid"), decoded;
+    for (size_t pos = 0; pos < encoded.size(); ++pos) {
+      if (encoded[pos] == '%') {
+        require(pos+2 < encoded.size(), "short SSID escape");
+        decoded += hexbin(encoded.substr(pos+1,2));
+        pos += 2;
+      } else decoded += encoded[pos];
+    }
+    require(expected.count(k) && expected.at(k) == decoded,
             "unexpected wireless service");
     expected.erase(k);
   }
@@ -78,22 +87,22 @@ void deliver(Inventory &ap, const string &m) {
   if (op[0] == '+') ap[op.substr(1)] = m.substr(39, num(m, 18) - 19);
 }
 
-void acknowledge(Controller &ac, Inventory &ap, unsigned code = 0) {
-  auto &s = *ac.aps.at(id).session;
+void acknowledge(Controller &ac, Inventory &ap, unsigned code = 0, const string &peer = id) {
+  auto &s = *ac.aps.at(peer).session;
   require(!s.q.empty() && s.sent, "ACK without command");
   const auto frame = s.q.front();
   bool wlan = u(frame, 11) == 1;
   auto reply = msg(wlan ? 2 : 8, u(frame, 12), tlv(33, word(code)), wlan);
   if (!code) deliver(ap, frame);
   auto pending = s.q.size();
-  ac.control(id, reply);
-  ac.control(id, reply); // duplicate, including after the last step
+  ac.control(peer, reply);
+  ac.control(peer, reply); // duplicate, including after the last step
   require(s.q.size() == (code ? 0 : pending - 1), "wrong ACK progress");
 }
 
-void finish(Controller &ac, Inventory &ap) {
-  auto &s = *ac.aps.at(id).session;
-  for (unsigned i = 0; i < 16 && !s.q.empty(); ++i) acknowledge(ac, ap);
+void finish(Controller &ac, Inventory &ap, const string &peer = id) {
+  auto &s = *ac.aps.at(peer).session;
+  for (unsigned i = 0; i < 16 && !s.q.empty(); ++i) acknowledge(ac, ap, 0, peer);
   require(s.q.empty() && s.configured && s.provisionResult == "confirmed",
           "queue did not converge");
 }
@@ -305,6 +314,131 @@ void midnight(const string &path, bool modern) {
   require(s.q.empty(),"duplicate scheduled deletion");
 }
 
+// One real controller tick fans out to four independent in-memory peers.
+// Advance UTC across a short window without waiting or changing host time.
+void fleet(const string &path) {
+  constexpr time_t opens = 1704672000, closes = opens + 60;
+  const string busy = "02:00:00:00:00:02", rejected = "02:00:00:00:00:03",
+               lost = "02:00:00:00:00:04", client = "02:00:00:00:00:11";
+  auto one = network(stale,"Night A"), two = network(added,"Night B");
+  one["schedule"] = two["schedule"] = "1@00:00-00:01";
+  Config cfg(J::array({J{{"type","controller"},{"interface","lo"}},
+                       network(first,"Base"),one,two}));
+  fs::remove(path);
+  Controller ac(cfg,path,"");
+  map<string,Inventory> inventory;
+  const Inventory base{{first,"Base"},{foreign,"External"}};
+  for (auto &key : {id,busy,rejected,lost}) {
+    auto &a = ac.aps[key];
+    a.info = {{"identity",key}};
+    a.adopted = true;
+    a.driver = key == id || key == rejected ? "modern" : "legacy";
+    a.minute = Window::current(opens-1);
+    a.managed.slots.insert(first);
+    inventory[key] = base;
+    auto &s = connectAP(ac,key);
+    s.remote.ss_family = AF_INET;
+    s.started = s.configured = true;
+    s.provisionResult = "confirmed";
+  }
+  auto session = [&](const string &key) -> Session & { return *ac.aps.at(key).session; };
+  auto action = [&](const string &key, string op) {
+    return ac.call({{"method",op},{"identity",key}},closes);
+  };
+  ac.station(busy,{Evidence::Join,client,1,1});
+  auto original = ac.clients.at(client).generation;
+  session(busy).start({ac.ledMsg("on")},"led");
+  const long start = nowSec();
+  ac.tick(opens,start);
+  expect(session(busy),{"57"});
+  require(ac.aps.at(busy).scheduleRetry,"busy peer skipped without deferral");
+  for (auto &key : {id,rejected}) expect(session(key),{"+"+stale,"+"+added,"118"});
+  expect(session(lost),{"+"+stale,"+"+added});
+  finish(ac,inventory[id]);
+  for (auto &key : {rejected,lost}) acknowledge(ac,inventory[key],0,key);
+  // The last Legacy add reached the AP, but its ACK never arrived.
+  deliver(inventory[lost],session(lost).q.front());
+  ac.tick(closes,start+1);
+  expect(session(id),{"-"+stale,"-"+added,"118"});
+  require(!ac.aps.at(busy).scheduleRetry && session(busy).q.size()==1,
+          "missed opening outlived its window");
+  for (auto &key : {rejected,lost})
+    require(ac.aps.at(key).scheduleRetry,"closing lost during queue");
+  bool blocked = false;
+  try { action(rejected,"reapply"); }
+  catch (const runtime_error &e) { blocked = string(e.what())=="AP busy"; }
+  require(blocked && ac.aps.at(rejected).scheduleRetry &&
+          ac.aps.at(rejected).minute==Window::current(opens),"busy reapply lost deferral");
+  acknowledge(ac,inventory[rejected],3,rejected);
+  auto &timeout = session(lost);
+  for (int n=0; n<5; ++n) {
+    timeout.sent = nowSec()-5;
+    timeout.tick();
+  }
+  require(timeout.provisionResult=="timed_out" &&
+          session(rejected).provisionResult=="failed","failure attribution");
+  acknowledge(ac,inventory[busy],0,busy);
+  // Recovery can be requested between the last ACK and the next timer.
+  auto state = action(id,"status");
+  auto wire = J::parse(ac.statusLine(ControlPeers::limit,closes));
+  bool plans = true, previews = true, queues = true;
+  for (auto &key : {rejected,lost}) {
+    auto &devices = state.at("devices");
+    auto it = find_if(devices.begin(),devices.end(),[&](const J &d) {
+      return d.at("identity")==key;
+    });
+    require(it!=devices.end() && it->at("recovery").at("ready"),"missing recovery");
+    auto &plan = it->at("recovery");
+    auto &row = wire.at("devices").at(size_t(it-devices.begin()));
+    require(row.at("recovery")==plan && row.at("scheduled_off")==J::array({stale,added}) &&
+            row.at("schedule_deferred")==true, "socket recovery mismatch");
+    for (const auto &slot : row.at("reconciliation"))
+      require(slot.at("desired")== (slot.at("slot")==first),"stale desired slot");
+    plans &= plan.at("set")==J::array({first}) && plan.at("delete")==J::array({stale,added});
+    auto preview = action(key,"preview");
+    previews &= preview.at("commands").at(0).at("command")=="delete_wlan";
+    action(key,"reapply");
+    queues &= step(session(key).q.front())=="-"+stale;
+  }
+  cout << "Fleet closing: plans=" << plans << " previews=" << previews
+       << " queues=" << queues << endl;
+  require(plans && previews && queues,"recovery reopened expired WLANs");
+  // One peer fails after its first removal. Other queues and the saved
+  // removal checkpoint must remain independent.
+  acknowledge(ac,inventory[id]);
+  acknowledge(ac,inventory[id],3);
+  require(!ac.aps.at(id).managed.slots.count(stale),"confirmed removal retained");
+  action(id,"reapply");
+  expect(session(id),{"-"+added,"+"+first,"118"});
+  expect(session(rejected),{"-"+stale,"-"+added,"+"+first,"118"});
+  expect(session(lost),{"-"+stale,"-"+added,"+"+first});
+  Controller restored(cfg,path,"");
+  require(restored.aps.at(id).managed.slots==set<string>{first,added} &&
+          restored.aps.at(lost).managed.slots==set<string>{first,stale,added},
+          "cross-peer checkpoint contamination");
+  for (auto &key : {lost,id,rejected}) finish(ac,inventory[key],key);
+  ac.tick(closes+1,start+2);
+  for (auto &[key,a] : ac.aps)
+    require(a.session->configured && a.session->q.empty() && !a.scheduleRetry &&
+            a.managed.slots==set<string>{first} && inventory.at(key)==base,
+            "fleet failed to converge");
+  require(ac.clients.at(client).generation==original &&
+          ac.associations().at("associations").size()==1,"unaffected client lost");
+  // A second opening succeeds everywhere. A country edit just before
+  // the closing tick must not replay the previous minute's services.
+  constexpr time_t week = 7*86400;
+  ac.tick(opens+week,start+3);
+  for (auto &[key,a] : ac.aps) finish(ac,inventory[key],key);
+  ac.call({{"method","country"},{"identity",id},{"value","CN"}},closes+week);
+  expect(session(id),{"country1","country2","-"+stale,"-"+added,"+"+first,"118"});
+  ac.tick(closes+week,start+4);
+  for (auto &[key,a] : ac.aps) {
+    finish(ac,inventory[key],key);
+    require(inventory[key]==base && !a.scheduleRetry,"second closing mismatch");
+  }
+  cout << "Four-peer schedule recovery passed" << endl;
+}
+
 void schedules(const string &path) {
   auto night = network(added, "Night");
   night["schedule"] = "7@22:00-06:00";
@@ -370,6 +504,7 @@ int main(int argc, char **argv) {
       churn::run(path);
       return 0;
     }
+    fleet(path);
     midnight(path,false);
     midnight(path,true);
     matrix(path, false);
