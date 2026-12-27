@@ -739,6 +739,83 @@ bool quiet(churn::Peer &p) {
   return recv(p.rx,&byte,1,MSG_DONTWAIT)<0 && (errno==EAGAIN || errno==EWOULDBLOCK);
 }
 
+// Keep the AP socket, but retire both DTLS peers. Each delayed datagram
+// was written by the old client and is delivered exactly once, unchanged.
+void retiredReply(const string &path, bool modern, unsigned code) {
+  fs::remove(path);
+  Config cfg(J::array({J{{"type","controller"},{"interface","lo"}},network(first,"Base")}));
+  Controller ac(cfg,path,hexbin("7f000001"));
+  churn::Peer p("127.0.0.2");
+  adopt(ac,p,id,modern);
+  auto &a = ac.aps.at(id);
+  a.managed.slots = {first,stale};
+  ac.save();
+  auto saved = [&] { return J::parse(ifstream(path)).at("devices").at(id).at("managed_slots"); };
+  const auto pending = plan(modern,{"-"+stale,"+"+first});
+  auto &old = join(ac,p,id,modern);
+  expect(old,pending);
+  auto epoch = a.epoch;
+  auto endpoint = old.remote;
+  const auto reply = replyFor(old.q.front(),code);
+  auto initial = p.seal(reply);
+  auto retry = p.seal(reply);
+  auto late = p.seal(reply);
+  old.last = nowSec()-121;
+  ac.tick();
+  require(!a.session,"old session still present");
+
+  auto &s = join(ac,p,id,modern);
+  expect(s,pending);
+  require(a.epoch>epoch && sameEndpoint(s.remote,endpoint) &&
+          replyFor(s.q.front(),code)==reply,"missing cross-session overlap");
+  const auto current = a.epoch;
+  const auto queue = s.q;
+  const auto result = s.provisionResult;
+  const auto idle = nowSec()-30;
+  s.last = idle;
+  auto delay = [&](const string &packet) {
+    auto sent = s.sent;
+    auto retries = s.retries;
+    p.drain(false);
+    p.send(ac,packet);
+    require(a.session.get()==&s && a.epoch==current && a.online() && quiet(p) &&
+            s.last==idle && s.sent==sent && s.retries==retries && s.q==queue &&
+            s.provisionResult==result && a.managed.slots==set<string>{first,stale} &&
+            saved()==J::array({first,stale}),"retired reply affected pending delete");
+  };
+  delay(initial);
+  s.sent = nowSec()-5;
+  s.tick();
+  require(s.retries==1 && s.q==queue && !quiet(p),"missing delete retry");
+  delay(retry);
+  Inventory ap{{first,"Base"},{stale,"Retired"},{foreign,"External"}};
+  for (size_t left=queue.size(); left; --left) {
+    auto frame = s.q.front();
+    deliver(ap,frame);
+    p.send(ac,p.seal(replyFor(frame,0)));
+    require(a.session.get()==&s && s.q.size()==left-1 && s.last>idle && !s.retries &&
+            a.managed.slots==set<string>{first} && saved()==J::array({first}),
+            "current reply did not advance provisioning");
+  }
+  require(s.configured && s.provisionResult=="confirmed","replacement did not converge");
+  const string client = "02:00:00:00:00:11";
+  p.send(ac,p.seal(msg(9,8,tlv(37,word(0x12345678)+be(2)+
+                          tlv(2,be(257)+rawmac(client)+word(-48)+word(0))))));
+  auto bound = [&] {
+    auto rows = ac.associations().at("associations");
+    return rows.size()==1 && rows[0].at("mac")==client && rows[0].at("slot")==first;
+  };
+  require(bound(),"missing replacement client");
+  auto sequence = ac.sequence;
+  p.drain(false);
+  s.last = idle;
+  p.send(ac,late);
+  require(a.session.get()==&s && a.epoch==current && a.online() && quiet(p) &&
+          s.last==idle && s.configured && s.q.empty() && bound() && ac.sequence==sequence &&
+          saved()==J::array({first}),"retired reply disturbed replacement binding");
+  cout << (modern ? "Modern" : "Legacy") << " retired WLAN result " << code << " passed" << endl;
+}
+
 // Send complete synthetic datagrams through discovery and DTLS dispatch.
 // The low byte alone must never select a handler.
 void dispatchTypes(const string &path, const string &driver) {
@@ -1241,6 +1318,8 @@ int main(int argc, char **argv) {
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
     if (argc == 3) {
       for (auto driver : {"legacy","modern","probe"}) dispatchTypes(path,driver);
+      for (bool modern : {false,true})
+        for (unsigned code : {0u,3u}) retiredReply(path,modern,code);
       churn::run(path);
       sharedCheckpoint(path,false);
       sharedCheckpoint(path,true);

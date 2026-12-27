@@ -421,6 +421,14 @@ Run `make -j1 test-churn` for bounded loopback discovery and DTLS checks with Le
 
 The default `make -j1 test` includes discovery and managed reset regressions on the daemon. The offline parser already checks complete discovery types 1 and 2. Synthetic captures in both byte orders verify that WLAN types `0x0033dd01` and `0x0033dd02` are excluded from discovery counts. On authorized hardware, observe normal discovery, join and client service only. Keep negative packet tests on loopback.
 
+### Delayed WLAN replies after reconnect
+
+Run `make -j1 test-churn` for four loopback cases. Seed two managed slots and request deletion of the second. For each driver, hold back either success or rejection from the synthetic AP. Expire the session using its idle timestamp, rediscover on the same socket and complete a new DTLS handshake. Require a new session epoch and byte-identical CAPWAP results for the outstanding deletes, including their command numbers.
+
+Deliver separate, unchanged datagrams from the retired peer before and after a retry triggered by aging the send timestamp. Check for a quiet socket, unchanged idle timestamp, queue, retry count and saved slots. Only the current peer's success should release the slot. Complete the remaining commands, report a client on the retained slot and deliver one more retired reply. Check that the client binding and association sequence remain stable.
+
+This covers records produced by the previous DTLS session. The [live-session case](#wlan-acknowledgements-and-sequence-reuse) explains why an AP sending identical result bytes in a current record is different. On authorized hardware, observe ordinary reconnects and confirm provisioning and service with a fresh client. Keep delayed datagrams in simulation.
+
 ### WLAN acknowledgements and sequence reuse
 
 Run `make -j1 test-recovery` for the Legacy and Modern live-session cases. Reject a WLAN delete at sequence 255, then restore that slot with a new SSID. The allocator assigns numbers to the entire queue. Legacy starts the next queue at zero. Modern reserves zero for the skipped type 118 update and starts the next queue at one.

@@ -130,7 +130,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.15 Control message dispatch
 
-[Control type checks](docs/testing.md#control-message-type-dispatch) cover discovery, onboarding, events, echo and reset in Legacy, Modern and Probe. The controller matches the complete type before selecting a handler. Next check delayed responses across a session replacement with overlapping sequence numbers on loopback.
+[Control type checks](docs/testing.md#control-message-type-dispatch) cover discovery, onboarding, events, echo and reset in Legacy, Modern and Probe. The controller matches the complete type before selecting a handler.
+
+## P8.16 Delayed WLAN replies after reconnect
+
+[Replacement sessions](docs/testing.md#delayed-wlan-replies-after-reconnect) exercise overlapping command numbers on the same AP socket in Legacy and Modern. Compare queue progress, idle time, saved slots and fresh client ownership. Next check incomplete CAPWAP report reassembly across a reconnect when fragment identifiers repeat.
 
 ## Keep integrations separate
 
