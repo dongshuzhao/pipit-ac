@@ -373,6 +373,15 @@ One paired run under ARM64 QEMU on a single-core host used the same fixture agai
 
 The proxy, scheduler and emulator contribute to these times. Even idle tails varied. Requests arriving in different poll cycles still require separate builds. This exercise cannot predict sustained router throughput, RPC latency or real AP retransmission behavior.
 
+### Midnight admission and profile edits
+
+Run `make -j1 test-recovery` for E19 and E26. Both Legacy and Modern cases inject UTC values into the production controller without changing the machine clock. The fixture leaves the retransmission timer on its normal monotonic clock. It advances UTC directly, without sleeping through a minute.
+
+- Assign a Sunday 22:00–00:01 profile that requests the base WLAN's slot. Confirm relocation to radio 1 slot 2. Admit one of two stations in a single type 2 event, move that station to slot 1 and retry the original event at Monday 00:00. The slot and generation must survive.
+- Swap to a profile with the same WLAN and opposite allowlist. Reload the first allowlist. Check each response code in order, a newly allowed client, a late approval after a newer join, and no rekey for policy-only changes.
+- Hold a pending LED command across 00:01. Accept an admission edit, reject a conflicting WLAN edit and verify refusal at the exclusive closing time. Acknowledge the LED and assign a profile (Legacy) or reload a replacement SSID (Modern) before the next timer tick. Require one deletion of slot 2, the Modern type 118 update where applicable, no stale replacement and no change to slots 1 or 4.
+- Default managed loopback tests also retry an extended type 138 request after moving and toggling a temporary block. Compare the response, generation and slot. Hardware validation still needs independent observations of AP refusal behavior, client reachability and actual SSID availability.
+
 ### Queue interruption matrix
 
 Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.

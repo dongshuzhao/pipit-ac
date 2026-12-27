@@ -962,7 +962,7 @@ async function exercise(){
  const rejectedGuest=await stationEvent(2,guest+'000000022000');
  assert.equal(rejectedGuest.readUInt32BE(46),37);
  assert.equal((await call('associations')).associations[0].generation,live.generation);
- // Refuse only new single-link associations. Reload invalidates cached replies.
+ // Refuse only new single-link associations. Reload rechecks cached decisions.
  const denied='01010200000000aa';
  const deniedFrame=eventFrame(2,denied+'000000022000',sequence++);
  config([{...main,deny_mac:['02:00:00:00:00:AA']},...rows.slice(1)]);
@@ -1139,6 +1139,17 @@ async function exercise(){
  tls.stdin.write(replay);
  assert.deepEqual(await take(),previous);
  assert.equal((await call('associations')).associations[0].ssid,'Lab');
+ // Recheck extended single-link policy without treating retransmission as a move.
+ const ownerBeforeBlock=(await call('associations')).associations[0];
+ assert((await call('block_client','30',ownerBeforeBlock.mac)).ok);
+ tls.stdin.write(replay);
+ assert.equal((await take()).readUInt32BE(46),37);
+ assert((await call('block_client','0',ownerBeforeBlock.mac)).ok);
+ tls.stdin.write(replay);
+ assert.deepEqual(await take(),previous);
+ const ownerAfterBlock=(await call('associations')).associations[0];
+ assert.equal(ownerAfterBlock.generation,ownerBeforeBlock.generation);
+ assert.equal(ownerAfterBlock.slot,ownerBeforeBlock.slot);
  // Separate CAPWAP elements in one request. Reassemble last fragment first.
  const combined=Buffer.concat([eventFrame(2,guest+'000000020000',60),
     eventFrame(2,'0101020000000004000000022000',61).subarray(16)]);

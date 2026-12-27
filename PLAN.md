@@ -69,7 +69,7 @@ See the [test procedure](docs/testing.md#persistence-and-concurrent-sessions). E
 | P7.2 Storage | Failed state edits, bounded history, duplicate minutes and stale checkpoints | Measure sustained write volume and memory under concurrent traffic and actual filesystem exhaustion |
 | P7.3 Sessions | Duplicate address, address change, concurrent loopback peers and delayed departures | Larger fleets and longer rejoin traces |
 | P7.4 Reports | Missing, repeated and invalid flags, ambiguous bands and slot guidance | Compare independent AP and client observations per firmware |
-| P7.5 Scheduling | Relocated guest policy, UTC boundaries, busy opening, Sunday rollover and backward clock jumps | Simultaneous profile and admission edits at midnight |
+| P7.5 Scheduling | Relocated guest policy, UTC boundaries, busy opening, Sunday rollover and backward clock jumps | Verify midnight edits on a stock AP |
 | P7.6 Planning | Stable ties, repeated reports and simulated cooldown windows | Longer traces with changing capacity and independently sampled signal |
 | P7.7 LuCI and OpenWrt | Mock actions, translated write errors and synthetic backup restore | Browser layouts in three languages, package upgrades and on-router restore |
 
@@ -87,6 +87,10 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 ## P8.4 Concurrent polling
 
 [Loopback echo measurements](docs/testing.md#ap-echoes-during-concurrent-polling) cover bursts of simultaneous readers and AP replies. The controller shares one snapshot within a poll and bounds UDP work per family. Next measure staggered readers that miss batching and compare direct socket delivery with rpcd and LuCI on constrained hosts.
+
+## P8.5 Midnight admission and profile edits
+
+[Legacy and Modern regressions](docs/testing.md#midnight-admission-and-profile-edits) cover mixed cached decisions, a newer client move, profile swaps, allowlist reloads and deferred closure of a relocated slot. Next exercise partial failures across multiple APs with different queue states at the same boundary.
 
 ## Keep integrations separate
 

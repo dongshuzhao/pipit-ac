@@ -286,6 +286,11 @@ struct Session {
   struct Cached {
     long until;
     string request, response;
+    // One entry per validated single-link decision in wire order.
+    struct Admission { bool allowed, recorded; };
+    vector<Admission> admissions;
+    uint64_t generation;
+    bool recheck = false;
   };
   int replyMinute = -2;
   deque<Cached> recent;
@@ -294,19 +299,20 @@ struct Session {
   string phase = "dtls", operation;
   int lastCode = 0;
   bool configured = false;
-  bool repeat(const string &m) {
+  void recheckAdmissions() {
     for (auto &c : recent)
-      if (c.until > nowSec() && c.request == m) {
-        ++duplicates;
-        sendControl(c.response);
-        return true;
-      }
-    return false;
+      if (!c.admissions.empty()) c.recheck = true;
   }
-  void remember(const string &request, const string &reply) {
+  Cached *cached(const string &m) {
+    for (auto &c : recent)
+      if (c.until > nowSec() && c.request == m) return &c;
+    return nullptr;
+  }
+  void remember(const string &request, const string &reply,
+                vector<Cached::Admission> admissions, uint64_t generation) {
     if (recent.size() >= 8)
       recent.pop_front();
-    recent.push_back({nowSec() + 10, request, reply});
+    recent.push_back({nowSec() + 10, request, reply, move(admissions), generation});
   }
   void transmit() {
     if (q.empty()) {

@@ -69,7 +69,9 @@ Type 138 has a 17-byte prefix containing the same identity, a measurement, a rea
 
 The R5010 controller's station check returns a nonzero result on refusal. Both the regular and extended handlers put that result at offset 8 after the radio, slot and station address. Pipit uses the observed failure value 37 for a denied client, preserves the extended reassociation byte and sends an empty data field. No successful association is recorded for a refusal. An earlier binding stays until a real departure, movement or expiry. The AP's response to a refusal is unverified.
 
-This applies to vendor 2 → 4 and single-link 138 → 139 only. Type 1 authentication and multi-link observations are unchanged. A policy change invalidates cached event replies. The per-session counter measures distinct refusals outside the retransmission cache. The generic Delete Station descriptor alone does not establish how a managed AP would process a forced disconnect.
+This applies to vendor 2 → 4 and single-link 138 → 139 only. Type 1 authentication and multi-link observations are unchanged. Policy changes and scheduled minute changes mark cached single-link decisions for rechecking. On an exact retry the controller recomputes the response in wire order. A refusal adds to the session counter on the original decision or on a transition from approval to refusal. An unchanged retransmission does not add another refusal.
+
+For each cached request Pipit remembers which single-link approvals have already been processed. Rechecking does not replay those joins, departures or measurements. A previously refused element can contribute one newly permitted join if the client has no newer active generation. The original ten-second monotonic expiry still applies. After eviction, expiry or session replacement the controller cannot identify an old request by this cache. The generic Delete Station descriptor alone does not establish how a managed AP would process a forced disconnect.
 
 ### Modern radio fields
 

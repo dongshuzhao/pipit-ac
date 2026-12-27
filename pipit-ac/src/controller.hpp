@@ -310,10 +310,10 @@ struct Controller {
   using Clock = chrono::steady_clock;
   map<string, Clock::time_point> blocks;
 
-  void clearReplies() {
+  void recheckAdmissions() {
     for (auto &[id, a] : aps)
       if (a.session)
-        a.session->recent.clear();
+        a.session->recheckAdmissions();
   }
   void expireBlocks() {
     auto now = Clock::now();
@@ -324,7 +324,7 @@ struct Controller {
       else
         ++it;
     if (blocks.size() != size)
-      clearReplies();
+      recheckAdmissions();
   }
   bool declined(const string &addr) const {
     return blocks.count(addr) || cfg.deny.count(addr) ||
@@ -636,11 +636,12 @@ struct Controller {
 
   void queueProvision(const string &id, Queue q) {
     invalidate(id);
-    aps.at(id).session->recent.clear();
+    aps.at(id).session->recheckAdmissions();
     aps.at(id).session->start(move(q));
   }
 
-  void reload(Config next) {
+  void reload(Config next, time_t wall = time(nullptr)) {
+    const int current = Window::current(wall);
     require(cfg.ipv6 == next.ipv6, "Restart to change IPv6 transport");
     require(cfg.device == next.device, "Restart to change device");
     map<string, Queue> work;
@@ -653,7 +654,11 @@ struct Controller {
           if (next.groups.count(p))
             list.push_back(p);
         validateDriver(a.driver, val(a.info, "model"), next.merge(list, id));
-        auto before = cfg.merge(a.profiles, id, a.minute), after = next.merge(list, id, a.minute);
+        // Compare the last queued intent with the current window. While
+        // busy, allow policy-only edits against the queued slot layout.
+        auto before = cfg.merge(a.profiles, id, a.minute);
+        int target = a.session && !a.session->q.empty() ? a.minute : current;
+        auto after = next.merge(list, id, target);
         bool radioChange = a.driver == "modern" &&
                            (cfg.settings(id, 1) != next.settings(id, 1) ||
                             cfg.settings(id, 2) != next.settings(id, 2));
@@ -698,13 +703,18 @@ struct Controller {
     }
     if (cfg.deny != next.deny || cfg.allow != next.allow ||
         !cfg.rules.empty() || !next.rules.empty())
-      clearReplies();
+      recheckAdmissions();
     if (history.persistent != next.persistHistory) {
       history.persistent = next.persistHistory;
       history.dirty = true;
       history.error = !history.persistent && unlink(history.path.c_str()) && errno != ENOENT;
     }
     cfg = move(next);
+    for (auto &[id, a] : aps)
+      if (a.adopted && (!a.session || a.session->q.empty())) {
+        a.minute = current;
+        a.scheduleRetry = 0;
+      }
     if (cfg.discoveryOnly)
       for (auto &[id, a] : aps) {
         a.session.reset();
@@ -757,7 +767,7 @@ struct Controller {
     }
     return {{"instance", instance}, {"sequence",sequence}, {"associations", move(active)}};
   }
-  J call(const J &r) {
+  J call(const J &r, time_t wall = time(nullptr)) {
     string op = val(r, "method"), id = val(r, "identity"), v = val(r, "value");
     if (op == "status")
       return status();
@@ -828,7 +838,7 @@ struct Controller {
         blocks[id] = Clock::now() + chrono::seconds(seconds);
       } else
         blocks.erase(id);
-      clearReplies();
+      recheckAdmissions();
       return {{"ok", true}};
     }
     if (op == "rename" || op == "client_name") {
@@ -897,7 +907,9 @@ struct Controller {
           if (!n.empty() && find(names.begin(), names.end(), n) == names.end())
             names.push_back(n);
         validateDriver(a.driver, val(a.info, "model"), cfg.merge(names, id));
-        auto nets = cfg.merge(names, id, a.minute);
+        const bool busy = a.session && !a.session->q.empty();
+        int target = busy ? a.minute : Window::current(wall);
+        auto nets = cfg.merge(names, id, target);
         auto before = cfg.merge(a.profiles, id, a.minute);
         APSettings next = a;
         next.profiles = move(names);
@@ -905,8 +917,12 @@ struct Controller {
           apply(id, before, nets, false, &next);
         else
           commit<APSettings>(a, move(next));
+        if (!busy) {
+          a.minute = target;
+          a.scheduleRetry = 0;
+        }
         if (a.session && !cfg.rules.empty())
-          a.session->recent.clear();
+          a.session->recheckAdmissions();
       } else if (op == "reapply") {
         apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
       } else if (op == "country") {
@@ -1065,7 +1081,7 @@ struct Controller {
       changed(move(data));
     }
   }
-  void control(const string &id, const string &packet) {
+  void control(const string &id, const string &packet, time_t wall = time(nullptr)) {
     auto &a = aps.at(id);
     auto &s = *a.session;
     auto m = s.assemble(packet);
@@ -1119,18 +1135,22 @@ struct Controller {
     if (t != 9 && t != 13)
       return;
     expireBlocks();
-    // A busy AP can lag the policy clock. Expire cached decisions once
+    // A busy AP can lag the policy clock. Recheck cached decisions once
     // per transition, including when tick already advanced a.minute.
-    int minute = Window::current(time(nullptr));
+    int minute = Window::current(wall);
     if (cfg.scheduled && s.replyMinute != minute) {
-      s.recent.clear();
+      s.recheckAdmissions();
       s.replyMinute = minute;
     }
-    if (t == 9 && s.repeat(m))
+    auto *retry = t == 9 ? s.cached(m) : nullptr;
+    if (retry && !retry->recheck) {
+      ++s.duplicates;
+      s.sendControl(retry->response);
       return;
+    }
     Rules local;
     bool resolved = false;
-    EventBatch batch(m, [&](const StationEvent &e) {
+    auto refuse = [&](const StationEvent &e) {
       if (a.driver == "probe")
         return false;
       if (declined(e.addr))
@@ -1143,7 +1163,39 @@ struct Controller {
       }
       auto rule = local.find(slot(e.radio, e.network));
       return rule != local.end() && rule->second->declines(e.addr, minute);
+    };
+    vector<Session::Cached::Admission> decisions;
+    vector<StationEvent> newJoins;
+    unsigned newRefusals = 0;
+    EventBatch batch(m, [&](const StationEvent &e) {
+      bool allowed = !refuse(e);
+      bool recorded = false;
+      if (retry) {
+        const auto &old = retry->admissions.at(decisions.size());
+        recorded = old.recorded;
+        if (allowed && !recorded) {
+          auto client = clients.find(e.addr);
+          if (client == clients.end() || client->second.generation <= retry->generation)
+            newJoins.push_back(e);
+        }
+        if (!allowed && old.allowed) ++newRefusals;
+      }
+      decisions.push_back({allowed, recorded || allowed});
+      return !allowed;
     });
+    if (retry) {
+      // Re-evaluate the wire answer without replaying moves, departures,
+      // metrics or joins already observed in this exact request.
+      for (const auto &e : newJoins) station(id, e);
+      auto out = batch.reply(x, a.driver == "modern");
+      if (out == retry->response) ++s.duplicates;
+      s.declined += newRefusals;
+      retry->response = move(out);
+      retry->admissions = move(decisions);
+      retry->recheck = false;
+      s.sendControl(retry->response);
+      return;
+    }
     s.declined += batch.declined;
     s.rejected += batch.rejected;
     if (!batch.statistics.is_null() &&
@@ -1169,9 +1221,9 @@ struct Controller {
     for (auto &e : batch.events)
       station(id, e);
     s.sendControl(out);
-    s.remember(m, out);
+    s.remember(m, out, move(decisions), generation);
     if (!s.started) {
-      a.minute = Window::current(time(nullptr));
+      a.minute = minute;
       a.scheduleRetry = 0;
       s.phase = "run";
       s.started = true;

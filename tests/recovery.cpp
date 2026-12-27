@@ -188,6 +188,123 @@ void matrix(const string &path, bool modern) {
        << " steps x 5 cases passed" << endl;
 }
 
+// Drive policy time independently of the monotonic retransmission TTL.
+void midnight(const string &path, bool modern) {
+  constexpr time_t midnightUTC = 1704672000; // Monday, 2024-01-08
+  const string one = "02:00:00:00:00:11", two = "02:00:00:00:00:12";
+  auto settings = [&](string ssid, string permitted) {
+    J rows = J::array({J{{"type","controller"},{"interface","lo"}}, network(first,"Base")});
+    for (auto name : {"night", "alternate"}) {
+      auto w = network(first, ssid);
+      w["profile"] = name;
+      w["schedule"] = "7@22:00-00:01";
+      w["allow_mac"] = string(name) == "night" ? one : permitted;
+      rows.push_back(w);
+    }
+    return Config(rows);
+  };
+  fs::remove(path);
+  Controller ac(settings("Night",two),path,"");
+  auto &a = ac.aps[id];
+  a.info = {{"identity",id}};
+  a.driver = modern ? "modern" : "legacy";
+  a.adopted = true;
+  a.minute = Window::current(midnightUTC-1);
+  auto &s = connectAP(ac,id);
+  s.started = true;
+  Inventory ap{{first,"Base"},{foreign,"External"}};
+  a.managed.slots.insert(first);
+  auto assign = [&](string profile, time_t wall) {
+    ac.call({{"method","assign"},{"identity",id},{"value",profile}},wall);
+  };
+  auto steps = [&](string op) {
+    Steps q{op+stale};
+    if (modern) q.push_back("118");
+    expect(s,q);
+  };
+  assign("night",midnightUTC-1);
+  steps("+");
+  finish(ac,ap);
+  require(ap.at(stale)=="Night", "profile did not relocate");
+  auto join = [&](string addr, int index) {
+    return tlv(37,word(0x12345678)+be(2)+tlv(2,be(256+index)+rawmac(addr)+word(-48)+word(0)));
+  };
+  const auto mixed = msg(9,40,join(one,2)+join(two,2));
+  auto decisions = [&](const string &request) {
+    for (auto &cached : s.recent)
+      if (cached.request == request) {
+        vector<unsigned> codes;
+        for (auto &[key,value] : fields(cached.response,16))
+          if (key==37 && num(value,6)==4) codes.push_back(wide(value,18));
+        return codes;
+      }
+    throw runtime_error("missing decision");
+  };
+  ac.control(id,mixed,midnightUTC-1);
+  require(decisions(mixed)==vector<unsigned>{0,37},"initial admission");
+  ac.control(id,msg(9,41,join(one,1)),midnightUTC-1);
+  auto gen = ac.clients.at(one).generation;
+  auto stable = [&]() {
+    return ac.clients.at(one).generation==gen && ac.clients.at(one).service==first;
+  };
+  ac.updateWindow(id,a,Window::current(midnightUTC),20);
+  ac.control(id,mixed,midnightUTC);
+  bool replaySafe = stable();
+  assign("alternate",midnightUTC);
+  require(s.q.empty(),"policy-only assignment rekeyed");
+  ac.control(id,mixed,midnightUTC);
+  require(decisions(mixed)==vector<unsigned>{37,0} && ac.clients.at(two).mapped,
+          "replacement policy missed");
+  ac.reload(settings("Night",one),midnightUTC);
+  ac.control(id,mixed,midnightUTC);
+  require(s.q.empty() && decisions(mixed)==vector<unsigned>{0,37},"allowlist reload");
+  bool editsSafe = stable();
+  ac.control(id,mixed,midnightUTC);
+  require(s.duplicates && s.recent.size()<=8,"missing retransmission cache");
+  // The first request for a third station was denied. A new successful
+  // join elsewhere must win even if a later edit permits the old request.
+  const string three = "02:00:00:00:00:13";
+  auto delayed = msg(9,42,join(three,2));
+  ac.control(id,delayed,midnightUTC+58);
+  require(decisions(delayed)==vector<unsigned>{37},"missing initial decline");
+  ac.control(id,msg(9,43,join(three,1)),midnightUTC+58);
+  auto newer = ac.clients.at(three).generation;
+  ac.reload(settings("Night",three),midnightUTC+59);
+  ac.control(id,delayed,midnightUTC+59);
+  require(decisions(delayed)==vector<unsigned>{0} && ac.clients.at(three).generation==newer &&
+          ac.clients.at(three).service==first,"late approval stole newer join");
+  const auto closing = msg(9,44,join(two,2)+join(three,2));
+  ac.control(id,closing,midnightUTC+59);
+  require(decisions(closing)==vector<unsigned>{37,0},"pre-close decisions");
+  // A pending LED action spans closing time. Policy may change while it
+  // drains, but a conflicting wire edit must leave the accepted state alone.
+  s.start({ac.ledMsg("on")},"led");
+  ac.updateWindow(id,a,Window::current(midnightUTC+60),21);
+  require(a.scheduleRetry && s.q.size()==1,"closing not deferred");
+  ac.reload(settings("Night",two),midnightUTC+60);
+  bool rejected = false;
+  try { ac.reload(settings("Replacement",one),midnightUTC+60); }
+  catch (const runtime_error &) { rejected = true; }
+  require(rejected && s.q.size()==1,"busy edit accepted");
+  ac.control(id,closing,midnightUTC+60);
+  require(decisions(closing)==vector<unsigned>{37,37},"busy AP admitted after close");
+  acknowledge(ac,ap);
+  // The next operation runs before another timer tick.
+  if (modern) ac.reload(settings("Replacement",one),midnightUTC+60);
+  else assign("night",midnightUTC+60);
+  bool closed = !s.q.empty() && step(s.q.front())=="-"+stale &&
+                s.q.size()==(modern ? 2u : 1u);
+  cout << a.driver << " midnight: replay=" << replaySafe << " edits=" << editsSafe
+       << " closing=" << closed << endl;
+  require(replaySafe && editsSafe && closed,"midnight policy regression");
+  steps("-");
+  finish(ac,ap);
+  require(!a.scheduleRetry && !ap.count(stale) && ap.at(first)=="Base" &&
+          ap.at(foreign)=="External","wrong slot removed");
+  ac.updateWindow(id,a,Window::current(midnightUTC+60),22);
+  require(s.q.empty(),"duplicate scheduled deletion");
+}
+
 void schedules(const string &path) {
   auto night = network(added, "Night");
   night["schedule"] = "7@22:00-06:00";
@@ -253,6 +370,8 @@ int main(int argc, char **argv) {
       churn::run(path);
       return 0;
     }
+    midnight(path,false);
+    midnight(path,true);
     matrix(path, false);
     matrix(path, true);
     schedules(path);
