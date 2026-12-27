@@ -9,7 +9,7 @@ make -j1
 make test
 ```
 
-The test target runs the LuCI mock, lab collector tests, OpenWrt service checks and three controller simulations. For hardware testing, follow the [testing guide](testing.md). Use an isolated development host with UDP 5246 free on loopback. Device binding may require additional privileges. For a longer retry test set PIPIT_TEST_TIMEOUT=1.
+The test target runs the LuCI mock, lab collector tests, OpenWrt service checks and three IPv4 controller simulations plus IPv6 Probe. For hardware testing, follow the [testing guide](testing.md). Use an isolated development host with UDP 5246 free on both loopback families. Device binding may require additional privileges. For a longer retry test set PIPIT_TEST_TIMEOUT=1.
 
 To run a standalone discovery listener on loopback, create an empty private directory and supply the JSON configuration directly.
 

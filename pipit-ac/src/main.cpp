@@ -251,6 +251,19 @@ void serve(Config cfg, string file, string dir, string path) {
   bindAddr.sin_family = AF_INET;
   bindAddr.sin_port = htons(5246);
   check(::bind(udp, (sockaddr *)&bindAddr, sizeof bindAddr));
+  // Optional unicast transport. Existing AP profiles still advertise IPv4.
+  unique_ptr<FD> udp6;
+  if (cfg.ipv6) {
+    udp6 = make_unique<FD>(socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0));
+    int one = 1;
+    check(setsockopt(*udp6, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof one));
+    check(setsockopt(*udp6, SOL_SOCKET, SO_BINDTODEVICE, cfg.device.c_str(),
+                     cfg.device.size() + 1));
+    sockaddr_in6 local6{};
+    local6.sin6_family = AF_INET6;
+    local6.sin6_port = htons(5246);
+    check(::bind(*udp6, (sockaddr *)&local6, sizeof local6));
+  }
   auto ctx = serverContext(dir);
   Controller ac(cfg, dir + "/native.json", string((char *)&addr, 4));
   Subscribers streams;
@@ -285,8 +298,9 @@ void serve(Config cfg, string file, string dir, string path) {
         ac.tick();
       }
       streams.flush(ac);
-      pollfd fds[] = {{udp, POLLIN, 0}, {listener, POLLIN, 0}};
-      int n = poll(fds, 2, 300);
+      pollfd fds[] = {{udp, POLLIN, 0}, {listener, POLLIN, 0},
+                      {udp6 ? udp6->n : -1, POLLIN, 0}};
+      int n = poll(fds, 3, 300);
       if (n < 0 && errno == EINTR)
         continue;
       check(n);
@@ -307,13 +321,14 @@ void serve(Config cfg, string file, string dir, string path) {
           sendJson(peer, {{"error", publicError(e)}});
         }
       }
-      if (fds[0].revents & POLLIN) {
-        sockaddr_in from{};
+      for (int i : {0, 2}) {
+        if (!(fds[i].revents & POLLIN)) continue;
+        sockaddr_storage from{};
         socklen_t len = sizeof from;
         char b[65536];
-        int size = recvfrom(udp, b, sizeof b, 0, (sockaddr *)&from, &len);
+        int size = recvfrom(fds[i].fd, b, sizeof b, 0, (sockaddr *)&from, &len);
         if (size > 0)
-          ac.packet(udp, ctx.get(), string(b, size), from);
+          ac.packet(fds[i].fd, ctx.get(), string(b, size), from);
       }
     } catch (const exception &e) {
       static long logged = -1;
@@ -324,6 +339,7 @@ void serve(Config cfg, string file, string dir, string path) {
     }
   }
   unlink(path.c_str());
+  ac.history.flush(true);
   ac.save();
 }
 // Exercise this binary's own DTLS implementation without network or state I/O.

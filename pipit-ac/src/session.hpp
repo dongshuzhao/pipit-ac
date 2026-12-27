@@ -7,6 +7,26 @@
 #include <openssl/rsa.h>
 #include <unistd.h>
 namespace fs = std::filesystem;
+socklen_t endpointSize(const sockaddr_storage &s) {
+  return s.ss_family == AF_INET6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
+}
+string endpointIP(const sockaddr_storage &s) {
+  char address[INET6_ADDRSTRLEN];
+  const void *ip = s.ss_family == AF_INET6
+    ? static_cast<const void *>(&reinterpret_cast<const sockaddr_in6 &>(s).sin6_addr)
+    : static_cast<const void *>(&reinterpret_cast<const sockaddr_in &>(s).sin_addr);
+  require(inet_ntop(s.ss_family, ip, address, sizeof address));
+  return address;
+}
+bool sameEndpoint(const sockaddr_storage &a, const sockaddr_storage &b) {
+  if (a.ss_family != b.ss_family || endpointIP(a) != endpointIP(b)) return false;
+  if (a.ss_family == AF_INET)
+    return reinterpret_cast<const sockaddr_in &>(a).sin_port ==
+           reinterpret_cast<const sockaddr_in &>(b).sin_port;
+  const auto &x = reinterpret_cast<const sockaddr_in6 &>(a);
+  const auto &y = reinterpret_cast<const sockaddr_in6 &>(b);
+  return x.sin6_port == y.sin6_port && x.sin6_scope_id == y.sin6_scope_id;
+}
 long nowSec() {
   return chrono::duration_cast<chrono::seconds>(
              chrono::steady_clock::now().time_since_epoch())
@@ -82,7 +102,7 @@ struct Session {
   Handshake handshake;
   unique_ptr<SSL, decltype(&SSL_free)> ssl;
   unsigned char cookie[16];
-  sockaddr_in remote;
+  sockaddr_storage remote;
   int fd;
   long last = nowSec(), sent = 0;
   int retries = 0, fragment = 0;
@@ -114,7 +134,7 @@ struct Session {
   }
   J observedRadios = J::array();
   J slots = J::object();
-  Session(SSL_CTX *c, int fd, sockaddr_in addr)
+  Session(SSL_CTX *c, int fd, sockaddr_storage addr)
       : ssl(SSL_new(c), SSL_free), remote(addr), fd(fd) {
     require(ssl && RAND_bytes(cookie, 16) == 1, "DTLS setup failed");
     handshake.attach(ssl.get());
@@ -138,7 +158,7 @@ struct Session {
       require(p + n <= data.size());
       string packet = word(0x01000000) + data.substr(p, n);
       if (sendto(fd, packet.data(), packet.size(), 0, (sockaddr *)&remote,
-                 sizeof remote) < 0 && !ready()) {
+                 endpointSize(remote)) < 0 && !ready()) {
         handshake.finish("transport");
         throw runtime_error("DTLS datagram send failed");
       }

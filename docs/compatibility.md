@@ -13,8 +13,8 @@ Each row records one TP-Link hardware revision and firmware image. Build and rel
 | --- | --- | --- | --- | --- | --- |
 | TL-AP306I-PoE | V3.0 | 1.0.6 Build 20200813 Rel.54798 | [Probe and Legacy](#simulation-results) | Untested | Verify DTLS, then one 2.4 GHz WPA2 WLAN using element 9 |
 | TL-XAP3000GI-PoE | V1.0 | 1.0.13 Build 20211209 Rel.59759 | [Modern](#simulation-results) | Untested | Check elements 99 and 118, then verify both bands with clients |
-| TL-XAP3000GI-PoE 易展版 | V2.0 | 1.0.3 Build 20230209 Rel.37843 | Shared Modern codec only | Untested | Verify standalone join and configuration on this edition separately |
-| TL-XAP1807GC-PoE/DC | V1.0 | 1.0.7 Build 20211202 Rel.60892 | No model fixture | Untested | Start in Probe and determine which configuration path the AP accepts |
+| TL-XAP3000GI-PoE 易展版 | V2.0 | 1.0.3 Build 20230209 Rel.37843 | Synthetic discovery and shared Modern codec | Untested | Verify standalone join and configuration on this edition separately |
+| TL-XAP1807GC-PoE/DC | V1.0 | 1.0.7 Build 20211202 Rel.60892 | Synthetic discovery only | Untested | Start in Probe and determine which configuration path the AP accepts |
 | TL-7AP5100HI-PoE 易展版 | V1.0 | 1.0.17 Build 20250305 Rel.13495 | Synthetic capability report and shared codecs | Untested | Probe first. Verify DTLS and radio reports before testing a single link |
 
 ### Passive transport observations
@@ -64,13 +64,15 @@ The examined 7AP uses an Airoha EN7563 target, 32-bit ARM, musl and a 5.4.55 ker
 
 ## Simulation results
 
-[The test harness](../tests/native.js) sends synthetic discovery data and exchanges real DTLS 1.2 packets over loopback. Discovery supplies a model string without a hardware or firmware revision. The peer returns scripted results and does not emulate a radio.
+[The test harness](../tests/native.js) sends synthetic discovery data and exchanges real DTLS 1.2 packets over loopback. The discovery fixtures use synthetic board identities and firmware descriptors. The peer returns scripted results and does not emulate a radio.
 
 | Mode | Discovery model string | Result | Scope |
 | --- | --- | --- | --- |
 | Probe | TL-AP306I-PoE | Passed | Passive discovery guard, active handshake, no provisioning queue and blocked device commands |
 | Legacy | TL-AP306I-PoE | Passed | Type 9 PSK settings, slot assignment, station events and failure recovery |
 | Modern | TL-XAP3000GI-PoE | Passed | Type 99 PSK and mixed-mode encoding, compressed wireless configuration, station events and failure recovery |
+
+Additional discovery fixtures check model labels, revisions, model IDs and per-band capacity for XAP1807 V1 and XAP3000GI V2. They use generated capability records. The XAP1807 fixture reports eight slots, while the Modern driver still limits configuration to seven. Probe and Modern also passed unicast IPv6 loopback with the existing IPv4 advertisement.
 
 The Modern simulation decodes mode, width and relative power from type 118 and exercises recovery after a partially acknowledged update. Both managed modes simulate declining single-link associations. These are protocol checks only.
 

@@ -44,7 +44,7 @@ The table groups all direct ELF dependencies by library basename, omitting ABI s
 | Owner | Current contract |
 | --- | --- |
 | Controller logic | Validate sections, merge profiles, encode WLANs, handle DTLS sessions and retries, interpret AP reports and track station ownership. Keep UCI keys and ubus calls out of message handlers. |
-| Linux host | Bind the selected IPv4 device on UDP 5246, run the poll loop, handle signals and expose a restricted Unix socket at `/var/run/pipit/control`. The current implementation still contains Linux-specific code. |
+| Linux host | Bind UDP 5246 on the selected device using IPv4 and optionally IPv6 unicast, run the poll loop, handle signals and expose a restricted Unix socket at `/var/run/pipit/control`. The current implementation still contains Linux-specific code. |
 | OpenWrt configuration | LuCI edits `/etc/config/pipit`. The [init script](../pipit-ac/files/init) reads service settings. The daemon's [adapter](../pipit-ac/src/main.cpp) reads sections with `ubus call uci get` on start and reload. Standalone JSON feeds the same validator. |
 | OpenWrt supervision | rc.common and procd start the enabled instance, supervise it, collect stdout and stderr and trigger reload on package changes. A validated reload signals the daemon. No systemd unit or second supervisor. |
 | Management | LuCI → ubus → rpcd executable → Unix socket → controller. The CLI uses the same socket. Monitoring permits status and associations. Actions and UCI access have separate [ACLs](../luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json). |

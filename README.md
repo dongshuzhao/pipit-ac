@@ -19,9 +19,23 @@ Pipit is a small, self-hosted Wi-Fi access point controller for Linux and OpenWr
 
 Pipit leaves DHCP, routing and firewall policy to the host. The [roadmap](PLAN.md#planned-ap-features) includes mesh pairing, active roaming optimization, manual firmware installation and IPTV switching. These controls are still planned. The [lab tools](docs/testing.md#offline-ap-feature-checks) can already inspect reports, replay client movement, compare local images and summarize multicast captures.
 
+## LuCI screenshots
+
+The Overview shows how APs and wireless networks are assigned. Select a device in **Access points → Details** to compare requested settings, acknowledgements and recent traffic. These screenshots use the LuCI app with simulated data.
+
+![Three APs, per-band channel and client counts, and wireless traffic](screenshots/overview.png)
+
+| Access points | Wireless networks |
+| --- | --- |
+| [![AP inventory with models and addresses](screenshots/access-points.png)](screenshots/access-points.png) | [![Network profiles, security and assignments](screenshots/wireless-networks.png)](screenshots/wireless-networks.png) |
+
+[Wireless editor](screenshots/edit-wireless.png) · [Radio override](screenshots/radio-override.png) · [AP management](screenshots/ap-management.png)
+
+[AP details and traffic history](screenshots/ap-details.png) · [Channel planner](screenshots/channel-planner.png) · [Clients](screenshots/clients.png)
+
 ## Start with a simulation
 
-On Linux, install a C++17 compiler, Make, OpenSSL 3 with DTLS, liblzma development headers, Node.js, the OpenSSL CLI and xz. The test runner needs access to UDP loopback port 5246.
+On Linux, install a C++17 compiler, Make, OpenSSL 3 with DTLS, liblzma development headers, Node.js, the OpenSSL CLI and xz. The test runner needs access to IPv4 and IPv6 loopback on UDP port 5246.
 
 ```sh
 make -j1

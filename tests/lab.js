@@ -16,6 +16,8 @@ const state = {
     scheduled_off:['radio1_wlan1',secret], schedule_deferred:true,
     recovery:{set:[secret],delete:['radio2_wlan1'],ready:false},
     declined_requests: 2, provision_failure: {step:'wireless',slot:secret,completed:2,skipped:1,code:3},
+    rate_history:[[123,3,5]],reconciliation:[{slot:'radio1_wlan1',action:'set',result:'confirmed',desired:true,reported_clients:0},
+      {slot:secret,action:secret,result:secret,reported_clients:secret}],
     radios:[{radio:1,configured_power:"6",channel_match:false,channel:secret},{radio:2,channel_match:secret}],
     apply_slots: { radio1_wlan1: { ssid: secret, op: 'set', code: 0, state: 'confirmed' },
       radio2_wlan3: { ssid: secret, op: 'set', code: 0, state: 'confirmed' } },
@@ -72,6 +74,9 @@ try {
   assert.equal(snapshot.allowlist_active,true);
   assert.equal(snapshot.temporary_blocks,1);
   const snapshotDevice = snapshot.devices[0];
+  assert.equal(snapshotDevice.rate_samples,1);
+  assert.equal(snapshotDevice.reconciliation[0].reported_clients,0);
+  assert.equal(snapshotDevice.reconciliation[1].action,null);
   assert.deepEqual(snapshotDevice.power_levels,[6,null]);
   assert.equal(snapshotDevice.stations[0].signal_age,7);
   assert.deepEqual(snapshotDevice.channel_checks,[{radio:1,match:false}]);
@@ -107,6 +112,13 @@ try {
   const partial=reconcile({...fixture,observed:[],complete:false,completed:0});
   assert.deepEqual(partial.plan.unknown,managed);
   assert.deepEqual(partial.plan.steps,[]);
+  const stale=reconcile({...fixture,completed:2,readback:{complete:true,observed:fixture.observed}});
+  assert.deepEqual(stale.afterInterruption.steps,[]);
+  assert.deepEqual(stale.retry,stale.plan);
+  const missing=reconcile({...fixture,readback:{complete:false,observed:[]}});
+  assert.deepEqual(missing.retry.steps,[]);
+  assert.deepEqual(missing.retry.unknown,managed);
+  assert.throws(()=>reconcile({...fixture,readback:{observed:[]}}));
   assert.throws(()=>reconcile({...fixture,completed:3}));
   assert.throws(()=>reconcile({...fixture,desired:[network,network]}));
   const from='02:00:00:00:00:11',to='02:00:00:00:00:22';
@@ -114,6 +126,17 @@ try {
     online:true,mapped:true,load:50};
   const candidate={...current,ap:to,rssi:-60,admitted:true};
   const trial={current,candidates:[candidate],dwellSeconds:60};
+  const {balance}=require('../tools/lab-plans');
+  const fleet={radios:[{ap:from,clients:10,limit:10,load:90},{ap:to,clients:5,limit:10,load:35}],
+    clients:[1,2,3].map(i=>({...trial,client:'02:00:00:00:00:0'+i,sinceAction:121,singleLink:true}))};
+  assert.deepEqual(JSON.parse(run(['balance-plan'],JSON.stringify(fleet)).stdout),{
+    before:100,after:80,moves:[{client:1,candidate:1},{client:2,candidate:1}]});
+  assert.equal(balance({...fleet,budget:1}).moves.length,1);
+  for (const change of [{singleLink:false},{sinceAction:30},{candidates:[{...candidate,vlan:1}]},
+      {candidates:[{...candidate,age:17}]},{current:{...current,mapped:false}}])
+    assert.equal(balance({...fleet,clients:[{...fleet.clients[0],...change}]}).moves.length,0);
+  assert.throws(()=>balance({...fleet,clients:[fleet.clients[0],fleet.clients[0]]}));
+  assert.throws(()=>balance({...fleet,radios:[fleet.radios[0],fleet.radios[0]]}));
   const decision=JSON.parse(run(['roam-plan'],JSON.stringify(trial)).stdout);
   assert.deepEqual(decision,{decision:'consider',candidate:1,gain:170});
   assert.equal(roam({...trial,dwellSeconds:59}).decision,'hold');
@@ -251,6 +274,12 @@ try {
   assert.deepEqual(staged[1].aps,[to]);
   assert.deepEqual(staged[1].deny_mac,[from]);
   assert.equal(staged[2].ap,to);
+  const rollback=JSON.parse(fs.readFileSync(output+'/rollback/config.json'));
+  assert.equal(rollback[0].discovery_only,'1');
+  assert.equal(rollback[1].aps,from);
+  assert.deepEqual(JSON.parse(fs.readFileSync(output+'/rollback/native.json')),moveAP.state);
+  assert.equal(fs.statSync(output+'/rollback/native.json').mode&0o077,0);
+  assert.throws(()=>replacement({...moveAP,status:{devices:[source,target,{identity:'other',base_mac:to}]}}));
   const migrated=JSON.parse(fs.readFileSync(output+'/native.json')).devices;
   assert(!migrated[from]);
   assert.equal(migrated[to].driver,'probe');

@@ -78,6 +78,7 @@ jobs:
           for mode in probe legacy modern; do
             PIPIT_TEST_DRIVER=$mode node tests/native.js "$RUNNER_TEMP/pipit-ac-static"
           done
+          PIPIT_TEST_IPV6=1 PIPIT_TEST_DRIVER=probe node tests/native.js "$RUNNER_TEMP/pipit-ac-static"
       - if: >-
           github.event_name == 'workflow_dispatch' ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||

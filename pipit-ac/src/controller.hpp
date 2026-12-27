@@ -2,7 +2,7 @@
 #pragma once
 #include "capabilities.hpp"
 #include "events.hpp"
-#include "session.hpp"
+#include "history.hpp"
 #include <functional>
 struct ManagedConfig {
   set<string> slots;
@@ -60,6 +60,7 @@ struct Client {
 struct Controller {
   Config cfg;
   string state, ip;
+  RateHistory history;
   map<string, AP> aps;
   map<string, Client> clients;
   map<string, string> aliases;
@@ -94,7 +95,8 @@ struct Controller {
   string instance;
   J configReload;
   Controller(Config config, string path, string address)
-      : cfg(move(config)), state(path), ip(address) {
+      : cfg(move(config)), state(path), ip(address),
+        history(path + ".history", cfg.persistHistory) {
     unsigned char nonce[8];
     require(RAND_bytes(nonce, sizeof nonce) == 1, "No session identifier");
     for (auto b : nonce)
@@ -192,11 +194,22 @@ struct Controller {
       if (matches > 1)
         warnings.push_back({{"code", "ambiguous_band"}, {"band_ghz", band},
                             {"source", report.at("source")}});
+      if (!matches && any_of(nets.begin(), nets.end(), [&](const auto &net) {
+            return net.first[5] == '0' + radio;
+          }))
+        warnings.push_back({{"code","band_not_reported"}, {"band_ghz",band},
+                            {"source",report.at("source")}});
       if (matches != 1)
         continue;
       J common = {{"band_ghz", band}, {"source", report.at("source")}};
       if (!legacy) {
-        auto mode = val(cfg.settings(val(a.info, "identity"), radio), "mode");
+        auto settings = cfg.settings(val(a.info, "identity"), radio);
+        auto mode = val(settings, "mode");
+        unsigned limit = number(val(settings, "radio_max_sta"), 1, 128);
+        if (limit > match->at("max_stations").get<unsigned>())
+          warnings.push_back({{"code","radio_limit"}, {"band_ghz",band},
+                              {"requested",limit}, {"reported",match->at("max_stations")},
+                              {"source",report.at("source")}});
         auto feature = mode == "8" ? "ac" : "ax";
         if ((mode == "8" || mode == "9" || mode == "10") &&
             match->contains(feature) && !match->at(feature).get<bool>()) {
@@ -271,12 +284,18 @@ struct Controller {
     auto now = Clock::now();
     for (auto &[addr, until] : blocks)
       temporary.push_back({{"mac", addr}, {"seconds", chrono::ceil<chrono::seconds>(until-now).count()}});
+    map<string,J> rates;
+    history.prune(time(nullptr));
+    for (const auto &point : history.samples)
+      rates[point.id].push_back({point.at, point.up, point.down});
     J devices = J::array(), sessions = J::array();
     vector<string> names;
     for (auto &[k, _] : cfg.groups)
       names.push_back(k);
     for (auto &[id, a] : aps) {
       J d = a.info;
+      if (a.adopted && rates.count(id))
+        d["rate_history"] = move(rates.at(id));
       d["invalid_capabilities"] = a.invalidReports;
       const auto &report = capabilities(a);
       if (!report.is_null())
@@ -402,6 +421,28 @@ struct Controller {
           row["channel_match"] = to_string(measured) == opts.at("channel");
         }
       }
+      // Only managed slots are eligible for recovery. A fresh report can
+      // corroborate activity but silence never establishes deletion.
+      if (a.adopted && a.driver != "probe") {
+        d["warnings"] = capabilityWarnings(a, nets, a.driver == "legacy");
+        set<string> keys = a.managed.slots;
+        for (const auto &entry : nets) keys.insert(entry.first);
+        for (const auto &entry : d.at("apply_slots").items()) keys.insert(entry.key());
+        d["reconciliation"] = J::array();
+        for (const auto &key : keys) {
+          J row = {{"slot",key}, {"desired",nets.count(key) != 0}};
+          if (d.at("apply_slots").contains(key)) {
+            const auto &step = d.at("apply_slots").at(key);
+            row["action"] = step.at("op");
+            row["result"] = step.at("state");
+          }
+          if (d.contains("statistics"))
+            for (const auto &w : d.at("statistics").at("wlans"))
+              if (w.at("radio") == key[5]-'0' && w.at("wlan") == key[11]-'0')
+                row["reported_clients"] = w.at("clients");
+          d["reconciliation"].push_back(move(row));
+        }
+      }
       for (auto &[key, net] : nets)
         d["networks"].push_back({{"slot", key},
                                  {"ssid", net.at("ssid")},
@@ -459,6 +500,9 @@ struct Controller {
     return {{"devices", devices},
             {"temporary_blocks", temporary},
             {"allowlist_active", !cfg.allow.empty()},
+            {"ipv6", cfg.ipv6},
+            {"history_persistent", cfg.persistHistory},
+            {"history_error", history.error},
             {"discovery_only", cfg.discoveryOnly},
             {"config_reload", configReload},
             {"instance", instance},
@@ -513,6 +557,7 @@ struct Controller {
   }
 
   void reload(Config next) {
+    require(cfg.ipv6 == next.ipv6, "Restart to change IPv6 transport");
     require(cfg.device == next.device, "Restart to change device");
     map<string, Queue> work;
     map<string, ManagedConfig> managed;
@@ -570,6 +615,11 @@ struct Controller {
     if (cfg.deny != next.deny || cfg.allow != next.allow ||
         !cfg.rules.empty() || !next.rules.empty())
       clearReplies();
+    if (history.persistent != next.persistHistory) {
+      history.persistent = next.persistHistory;
+      history.dirty = true;
+      history.error = !history.persistent && unlink(history.path.c_str()) && errno != ENOENT;
+    }
     cfg = move(next);
     if (cfg.discoveryOnly)
       for (auto &[id, a] : aps) {
@@ -729,6 +779,7 @@ struct Controller {
         a.session.reset();
         a.lastFailure = nullptr;
         a.attempts = a.failures = a.timeouts = 0;
+        history.forget(id);
         a.adopted = false;
         a.driver = "probe";
         a.profiles = {"default"};
@@ -972,6 +1023,7 @@ struct Controller {
         !(s.operation == "provision" && s.result == "pending")) {
       s.statistics = move(batch.statistics);
       s.statisticsAt = nowSec();
+      history.record(id, s.statistics.at("radios"));
     }
     for (int p : batch.elements)
       if (s.elements.size() < 128 || s.elements.count(p))
@@ -1011,8 +1063,8 @@ struct Controller {
       apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
     }
   }
-  void packet(int fd, SSL_CTX *ctx, string m, sockaddr_in remote) {
-    string addr = inet_ntoa(remote.sin_addr);
+  void packet(int fd, SSL_CTX *ctx, string m, sockaddr_storage remote) {
+    string addr = endpointIP(remote);
     if (m.size() >= 21 && m[0] == 0 && m[11] == 1) {
       auto d = parseAP(m);
       string id = d["identity"];
@@ -1032,7 +1084,7 @@ struct Controller {
         return;
       string resp = discovery(u(m, 12), ip);
       sendto(fd, resp.data(), resp.size(), 0, (sockaddr *)&remote,
-             sizeof remote);
+             endpointSize(remote));
       responses++;
       return;
     }
@@ -1050,7 +1102,7 @@ struct Controller {
         bool hello =
             m.size() > 17 && m[4] == 22 && m[17] == 1 && num(m, 7) == 0;
         if (hello &&
-            (!a.session || a.session->remote.sin_port != remote.sin_port ||
+            (!a.session || !sameEndpoint(a.session->remote, remote) ||
              a.online())) {
           validateDriver(a.driver, val(a.info, "model"),
                          cfg.merge(a.profiles, id));
@@ -1060,7 +1112,7 @@ struct Controller {
           a.session = make_unique<Session>(ctx, fd, remote);
           ++a.attempts;
         }
-        if (!a.session || a.session->remote.sin_port != remote.sin_port)
+        if (!a.session || !sameEndpoint(a.session->remote, remote))
           return;
         try {
           for (auto &data : a.session->receive(m.substr(4)))
@@ -1136,6 +1188,7 @@ struct Controller {
   }
   void tick() {
     auto wall = time(nullptr);
+    history.flush();
     scheduled(wall);
     int minute = Window::current(wall);
     long now = nowSec();

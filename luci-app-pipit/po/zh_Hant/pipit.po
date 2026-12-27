@@ -396,8 +396,8 @@ msgstr "首次在此 AP 出現"
 msgid "Weak signal"
 msgstr "弱訊號"
 
-msgid "Name, MAC, AP or SSID"
-msgstr "名稱、MAC、AP 或 SSID"
+msgid "Name, MAC, IP, AP or SSID"
+msgstr "名稱、MAC、IP、AP 或 SSID"
 
 msgid "No clients reported yet"
 msgstr "尚未回報用戶端"
@@ -580,11 +580,8 @@ msgstr "請至少選擇一項要覆蓋的設定。"
 msgid "Edit existing override"
 msgstr "編輯現有規則"
 
-msgid "Cancel"
+msgid "Dismiss"
 msgstr "取消"
-
-msgid "Keep changes"
-msgstr "保留更改"
 
 msgid "Network name (SSID)"
 msgstr "網路名稱 (SSID)"
@@ -595,8 +592,11 @@ msgstr "查詢網路"
 msgid "Unavailable"
 msgstr "不可用"
 
-msgid "Name, MAC or model"
-msgstr "名稱、MAC 或型號"
+msgid "Select AP"
+msgstr "選擇 AP"
+
+msgid "Select an AP or enter its MAC or unique IP address and press Enter. Assignments use the MAC address."
+msgstr "選擇 AP，或輸入其 MAC 位址或唯一符合的 IP 位址後按 Enter 鍵。指派設定會依 MAC 位址儲存。"
 
 msgid "Search access points"
 msgstr "搜尋存取點"
@@ -675,6 +675,9 @@ msgstr "SSID 用戶端上限"
 
 msgid "0 · Device default. Legacy supports up to 16 clients."
 msgstr "0 · 裝置預設值。舊版 AP 最多支援 16 個用戶端。"
+
+msgid "Stop broadcasting the network name (SSID). To connect, enter the exact name manually."
+msgstr "停止廣播網路名稱（SSID）。連線時需手動輸入正確的網路名稱。"
 
 msgid "Hidden"
 msgstr "隱藏"
@@ -1012,14 +1015,17 @@ msgstr "裝置資訊"
 msgid "Save"
 msgstr "儲存"
 
-msgid "Advanced network settings"
-msgstr "進階網路設定"
+msgid "No hardware details reported by this AP."
+msgstr "此 AP 未回報硬體資訊。"
 
-msgid "Advanced security"
-msgstr "進階安全性設定"
+msgid "General settings"
+msgstr "一般設定"
 
-msgid "Advanced radio settings"
-msgstr "進階無線電設定"
+msgid "Advanced settings"
+msgstr "進階設定"
+
+msgid "Traffic"
+msgstr "流量"
 
 msgid "Weak signal controls"
 msgstr "弱訊號控制"
@@ -1357,11 +1363,11 @@ msgstr "每週開放時段（UTC）"
 msgid "Availability and admission"
 msgstr "開放時段與存取規則"
 
-msgid "Comma-separated MAC addresses. Leave empty for no additional restriction. Controller rules still apply."
-msgstr "以半形逗號分隔 MAC 位址。留空表示不額外限制。控制器規則仍然生效。"
+msgid "Choose clients or enter MAC addresses. Leave empty for no additional restriction. Controller rules still apply."
+msgstr "選擇用戶端或輸入 MAC 位址。留空表示不額外限制。控制器規則仍然生效。"
 
-msgid "Comma-separated MAC addresses. Declines take priority. Existing connections stay active."
-msgstr "以半形逗號分隔 MAC 位址。拒絕規則優先，現有連線不受影響。"
+msgid "Choose clients or enter MAC addresses. Declines take priority. Existing connections stay active."
+msgstr "選擇用戶端或輸入 MAC 位址。拒絕規則優先，現有連線不受影響。"
 
 msgid "Move assignments"
 msgstr "移轉指派規則"
@@ -1401,3 +1407,72 @@ msgstr "試調發射功率"
 
 msgid "On busy shared channels, try one level less on one AP with strong client signals. Check coverage before keeping the change. A dash means no trial is suggested."
 msgstr "在繁忙的共用頻道上，可選擇一台用戶端訊號都較強的存取點，將發射功率降低一級。請確認涵蓋範圍後再決定是否保留。橫線表示暫無調整建議。"
+
+msgid "Listen on IPv6"
+msgstr "監聽 IPv6"
+
+msgid "Also accept IPv6 unicast on the selected device. IPv4 is still required. Changing this restarts the controller."
+msgstr "同時在所選裝置上接收 IPv6 單播。仍需 IPv4。變更此項會重新啟動控制器。"
+
+msgid "Save AP traffic history"
+msgstr "儲存存取點流量歷程"
+
+msgid "Keep one hour of AP rates across restarts. Writes to storage hourly, on shutdown and when forgetting an AP. Leave off for RAM only."
+msgstr "重新啟動後保留一小時的存取點速率紀錄。每小時、關機或忘記存取點時寫入儲存裝置。關閉時僅使用記憶體。"
+
+msgid "Check AP history storage"
+msgstr "請檢查存取點歷程儲存狀態"
+
+msgid "Configured radio capacity exceeds the reported limit"
+msgstr "設定的無線電用戶端上限超過回報值"
+
+msgid "The AP did not report this band. Check the network assignment."
+msgstr "存取點未回報此頻段。請檢查網路指派。"
+
+msgid "Configuration warnings"
+msgstr "設定警告"
+
+msgid "Acknowledged"
+msgstr "已確認"
+
+msgid "Failed"
+msgstr "失敗"
+
+msgid "WLAN status"
+msgstr "無線網路狀態"
+
+msgid "Matching radio and WLAN IDs only. A client count cannot confirm the SSID or security settings."
+msgstr "僅依無線電與無線網路編號比對。用戶端數量無法確認 SSID 或安全性設定。"
+
+msgid "Desired"
+msgstr "預期狀態"
+
+msgid "Last action"
+msgstr "上次操作"
+
+msgid "Reported clients"
+msgstr "回報用戶端數"
+
+msgid "Present"
+msgstr "應存在"
+
+msgid "Absent"
+msgstr "應移除"
+
+msgid "AP traffic history"
+msgstr "存取點流量歷程"
+
+msgid "Last report per minute for up to one hour. Rates sum the reporting radios. Missing minutes have no sample."
+msgstr "保留最近一小時內每分鐘最後一次回報。速率為回報無線電的合計值。未回報的分鐘無資料。"
+
+msgid "Clients / limit"
+msgstr "用戶端數 / 上限"
+
+msgid "Check the reported band assignment."
+msgstr "請檢查回報的頻段指派。"
+
+msgid "At least 75% of the configured client limit"
+msgstr "用戶端數已達設定上限的 75% 或以上"
+
+msgid "Check nearby AP coverage and channel load before moving clients."
+msgstr "移轉用戶端前，請檢查附近存取點的涵蓋範圍與頻道負載。"

@@ -71,6 +71,19 @@ function observation(ap, radio) {
 	return matching.length===1 && matching[0].radio===radio ? matching[0] : null;
 }
 
+// Capability advice is based on a unique join band. Discovery-only
+// claims must not silently change a draft or hide a valid assignment.
+function serviceWarnings(ap, w, band) {
+	if (!ap.connected || ap.capabilities?.source!=='join') return [];
+	const reports = ap.capabilities.radios.filter(r=>r.band_ghz===(band==='1'?'2.4':'5'));
+	if (reports.length!==1) return [_('Check the reported band assignment.')];
+	const r = reports[0], warnings = [];
+	if (w.auth==='sae-mixed' && r.wpa3===false) warnings.push(_('The radio reports no WPA3 support'));
+	if ((Number(w.max_sta)||(legacy(ap)?16:100))>r.max_stations)
+		warnings.push(_('Client limit exceeds the reported radio limit'));
+	return warnings;
+}
+
 function planRows(devices) {
 	const radios = [], excluded = [];
 	for (const a of devices.slice().sort((a,b) => a.identity.localeCompare(b.identity))) {
@@ -90,7 +103,7 @@ function planRows(devices) {
 				stations.every(s=>s.evidence==='join' && Number.isFinite(s.signal_age) &&
 					s.signal_age>=0 && s.signal_age<30 && Number.isFinite(s.rssi) && s.rssi>=-55 && s.rssi<0);
 			const observed = observation(a,r.radio);
-			radios.push({id:a.identity, name:name(a), index:r.radio-1, clients, channel:r.channel, strong, power:Number(r.configured_power)||null,
+			radios.push({id:a.identity, name:name(a), index:r.radio-1, clients, limit:Number(r.limit)||null, channel:r.channel, strong, power:Number(r.configured_power)||null,
 				measured:observed?.channel ?? null, load:observed?.load_pct ?? null});
 		}
 	}
@@ -147,4 +160,4 @@ function suggest(radios, pools) {
 	return result;
 }
 
-return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, networkSlots, planRows, powerPlan, suggest});
+return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, networkSlots, serviceWarnings, planRows, powerPlan, suggest});

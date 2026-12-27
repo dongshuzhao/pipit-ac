@@ -105,7 +105,10 @@ const form = { Map: class {
 	async save(cb){ cb(); saves++; await this.reset(); }
 }};
 let modal, call, admin = true, statusOverride;
+const dialogPanes = ()=>[...modal.walk()].filter(n=>n.role==='tabpanel');
+const dialogTabs = ()=>[...modal.walk()].filter(n=>n.role==='tab');
 let routerCalls = 0;
+let checkboxId = 0;
 const nativeUI = {
 	tabs:{initTabGroup(panes) {
 		const group=panes[0].parentNode, root=group.parentNode;
@@ -118,7 +121,7 @@ const nativeUI = {
 			panes[i]['cbi-tab-active']?.();
 		}
 		root.children.unshift(E('ul',{class:'cbi-tabmenu'},items));
-		selectTab(0);
+		selectTab(Math.max(0,panes.findIndex(p=>p['data-tab-active']==='true')));
 	}},
 	Textfield:class {
 		constructor(value,options){this.value=value;this.options=options;}
@@ -127,7 +130,15 @@ const nativeUI = {
 	},
 	Checkbox:class {
 		constructor(value){this.value=value;}
-		render(){return E('div',{class:'cbi-checkbox'},[E('input',{type:'checkbox',checked:this.value==='1'})]);}
+		render(){
+			const id = 'cb'+(++checkboxId);
+			return E('div',{class:'cbi-checkbox'},[E('input',{id,type:'checkbox',checked:this.value==='1'}),E('label',{for:id})]);
+		}
+	},
+	DynamicList:class {
+		constructor(values,choices){this.values=values;this.choices=choices;}
+		render(){return E('div',{class:'cbi-dynlist',list:this},[E('input',{type:'text'})]);}
+		getValue(){return this.values;}
 	},
 	Select:class {
 		constructor(value,choices,options){Object.assign(this,{value,choices,options});}
@@ -287,13 +298,25 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	delete data.devices[0].capabilities;
 	assert(![...monitor.walk()].some(n => n['data-tab']==='controller'));
 	admin = true;
+	const stations = data.devices[0].stations;
+	const multicast = Array(6).fill('01').join(':');
+	const candidates = [
+		{mac:'02:00:00:00:00:AB',name:'Laptop',ip:'192.0.2.11'},
+		{mac:'02:00:00:00:00:ab',evidence:'left'},
+		{mac:multicast}, {mac:Array(6).fill('00').join(':')}, {}
+	];
+	data.devices[0].stations=candidates;
 	const tree = await view.render();
+	for (const key of ['allow_mac','deny_mac'])
+		assert.deepEqual(optionsByName[key].keylist,['02:00:00:00:00:ab']);
+	data.devices[0].stations=stations;
 	const panel = key => [...tree.walk()].find(n => n.id === 'pipit-panel-'+key);
 	const tab = key => [...tree.walk()].find(n => n.id === 'pipit-tab-'+key);
 	assert.equal(tab('overview')['aria-selected'],'true');
 	assert.equal(panel('controller').hidden,true);
 	assert.equal(panel('overview').firstChild.class,'cbi-section pipit-overview');
 	assert(!panel('controller').textContent.includes('Configured ·'));
+	assert.deepEqual(optionsByName.interface.keylist,['eth0','br-lan','br-guest']);
 	const bindingRow=key=>[...panel('controller').walk()].find(el=>el['data-name']===key);
 	const boundDevice=()=>bindingRow('_resolved_device').firstChild.firstChild;
 	assert(!bindingRow('interface').hidden && bindingRow('_resolved_device').hidden);
@@ -344,8 +367,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(radioTables()[0],[['Radio limits','2.4 GHz'],['Max SSIDs','2'],['Max clients','8'],
 		['TX range','3–20'],['TX / RX streams','—']]);
 	assert(!modal.textContent.includes('Mesh button'));
-	assert.deepEqual(modal.querySelectorAll('details').map(n=>[n.firstChild.textContent,n.open]),
-		[['Reported capabilities',true],['Hardware reference',false]]);
+	assert(modal.textContent.includes('Reported capabilities'));
+	assert(modal.textContent.includes('Hardware reference'));
 	const sample={age:0,radios:[{radio:1,channel:11,load_pct:30,retry_pct:0,loss_pct:2,up_kbps:32,down_kbps:64}],
 		wlans:[{radio:1,wlan:3,clients:256,up_kbps:42,down_kbps:80}],associated:1,failed:0,auth_failed:0,dhcp_failed:0};
 	const originalConnected=currentAP.connected;
@@ -354,6 +377,9 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const originalRadios=currentAP.radios, priorConfigured=currentAP.configured;
 	currentAP.radios=[{radio:1,channel:'6',reported_channel:11,channel_match:false}];
 	currentAP.configured=true;
+	currentAP.reconciliation=[{slot:'radio1_wlan1',desired:true,action:'set',result:'confirmed',reported_clients:0}];
+	currentAP.rate_history=[[1705000111,125,444],[1705000171,256,900]];
+	currentAP.warnings=[{code:'radio_limit',source:'join',band_ghz:'2.4',reported:8,requested:32}];
 	currentAP.declined_requests=2;
 	currentAP.scheduled_off=['radio1_wlan2'];
 	currentAP.recovery={ready:false,set:['radio1_wlan1'],delete:['radio1_wlan2']};
@@ -363,12 +389,21 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 		{radio:2,wlan:3,peer:'02:00:00:00:00:ef',rssi:-63}]}];
 	await polls.at(-1).fn();
 	tree.button('Details').click();
+	assert.deepEqual(dialogTabs().map(t=>t.textContent),['Overview','Diagnostics','Traffic','Multi-link requests']);
+	dialogTabs()[2].click();
+	assert(!dialogPanes()[2].hidden && dialogPanes()[2].textContent.includes('AP traffic history'));
 	assert(modal.textContent.includes('Provisioning stopped') && modal.textContent.includes('Wireless settings'));
 	assert(modal.textContent.includes('Association requests declined this session · 2'));
 	assert(modal.textContent.includes('Reported channel') && modal.textContent.includes('Different'));
 	currentAP.radios=originalRadios;
 	currentAP.configured=priorConfigured;
 	assert(modal.textContent.includes('Recovery preview') && modal.textContent.includes('Outside schedule'));
+	assert(modal.textContent.includes('WLAN status') && modal.textContent.includes('Acknowledged'));
+	assert(modal.textContent.includes('AP traffic history') && modal.textContent.includes('444'));
+	assert(modal.textContent.includes('32 / 8'));
+	delete currentAP.reconciliation;
+	delete currentAP.rate_history;
+	delete currentAP.warnings;
 	delete currentAP.scheduled_off;
 	delete currentAP.recovery;
 	delete currentAP.provision_failure;
@@ -385,8 +420,9 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	delete currentAP.capabilities;
 	tree.button('Details').click();
 	await new Promise(resolve=>setImmediate(resolve));
-	assert.deepEqual(modal.querySelectorAll('details').map(n=>[n.firstChild.textContent,n.open]),
-		[['Hardware reference',true]]);
+	assert(!dialogTabs().some(t=>['Traffic','Multi-link requests'].includes(t.textContent)));
+	assert(!modal.textContent.includes('Reported capabilities'));
+	assert(modal.textContent.includes('Hardware reference'));
 	currentAP.capabilities = reported;
 	currentAP.capabilities.radios[0].ax = false;
 	tree.button('Details').click();
@@ -477,7 +513,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(modal.textContent.includes('Alert from AP'));
 	assert(modal.textContent.includes('320 ms'));
 	tree.button('Manage').click();
-	assert(modal.querySelectorAll('details').some(g=>g.open && g.textContent.includes('DTLS handshake')));
+	assert(dialogPanes().some(g=>!g.hidden && g.textContent.includes('DTLS handshake')));
 	diagnosticAP.connected = priorConnection;
 	diagnosticAP.dtls.attempts++;
 	diagnosticAP.dtls.current = {state:'established',stage:'finished',client_version:'DTLSv1.2',elapsed_ms:24,retransmits:0};
@@ -493,16 +529,18 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	data.devices[0].observed_radios=[{radio:2,state:2,cause:3}];
 	tree.button('Manage').click();
 	assert(modal.button('Reapply configuration'));
-	const groups = modal.querySelectorAll('details');
-	assert.deepEqual(groups.map(g=>g.firstChild.textContent.split(' (')[0]),
-		['Assigned wireless networks','Diagnostics','Maintenance']);
-	assert(groups.every(g=>!g.open));
-	assert(groups[1].textContent.includes('Reported firmware'));
-	assert(groups[1].textContent.includes('Handshake completed'));
-	assert(groups[1].textContent.includes('Last failed attempt #1'));
+	const groups = dialogPanes();
+	assert.deepEqual(groups.map(g=>g['data-tab-title'].split(' (')[0]),
+		['General settings','Assigned wireless networks','Diagnostics','Maintenance']);
+	assert.deepEqual(groups.map(g=>g.hidden),[false,true,true,true]);
+	dialogTabs()[2].click();
+	assert(!groups[2].hidden);
+	assert(groups[2].textContent.includes('Reported firmware'));
+	assert(groups[2].textContent.includes('Handshake completed'));
+	assert(groups[2].textContent.includes('Last failed attempt #1'));
 	assert(!panel('aps').textContent.includes('DTLS handshake failed'));
 	delete diagnosticAP.dtls;
-	assert(groups[2].button('Factory reset'));
+	assert(groups[3].button('Factory reset'));
 	assert(modal.button('Radio overrides'));
 	assert(JSON.stringify(modal).includes('AP-reported radio state'));
 	assert(JSON.stringify(modal).includes('Administrative setting'));
@@ -515,7 +553,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(modal.button('Factory reset').disabled);
 	identity.value='AP1'; identity.oninput();
 	assert(!modal.button('Factory reset').disabled);
-	modal.button('Cancel').click();
+	modal.button('Dismiss').click();
 	assert.equal(call[0], 'led');
 	assert.equal(modal.button('Check vendor firmware'), undefined);
 	assert(JSON.stringify(modal).includes('Reported firmware'));
@@ -533,6 +571,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	}
 	const live = polls.at(-1);
 	const finder = [...panel('aps').walk()].find(e=>e.type==='search');
+	finder.focus();
+	assert([...panel('aps').walk()].find(n=>n.id===finder.list).children.some(o=>o.value==='AP1'));
 	finder.value='missing'; finder.oninput();
 	assert.equal(tree.button('Manage'),undefined);
 	finder.value='ap1'; finder.oninput();
@@ -566,6 +606,13 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	calc.click();
 	assert(panel('plan').textContent.includes('Preview only'));
 	assert(panel('plan').textContent.includes('TX level trial'));
+	assert(!panel('plan').textContent.includes('At least 75%'));
+	const originalStations=data.devices[0].stations;
+	data.devices[0].stations=Array.from({length:12},()=>({slot:'radio1_wlan1',mapped:true,evidence:'join'}));
+	await live.fn();
+	calc.click();
+	assert(panel('plan').textContent.includes('At least 75%'));
+	data.devices[0].stations=originalStations;
 	data.devices[0].stations.push({slot:'radio1_wlan1'});
 	await live.fn();
 	assert(!panel('plan').textContent.includes('Preview only'));
@@ -576,7 +623,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const reportClient = (age,rate,extra={})=>({slot:'radio1_wlan1',ssid:'Lab',metrics_age:age,
 		metrics:{up_kbps:rate,down_kbps:rate*2},...extra});
 	statusOverride={events:[],devices:[
-		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',configured:true,stations:[reportClient(0,30,{mac:'02:00:00:00:00:ac',mapped:true,evidence:'join',
+		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',configured:true,stations:[reportClient(0,30,{ipv6:'2001:db8::ac',mac:'02:00:00:00:00:ac',mapped:true,evidence:'join',
 			movement:{ap:data.devices[0].identity,slot:'radio2_wlan1',count:1,age:2},alternative_slot:'radio2_wlan1'}),reportClient(119,50),reportClient(120,99),
 			reportClient(null,77),reportClient(5,55,{evidence:'left'}),{slot:'radio1_wlan1'}]},
 		{...data.devices[0],name:'Office',source_ip:'192.0.2.12',connected:false,stations:[reportClient(1,77)]},
@@ -590,6 +637,14 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(rates,[['Lobby','Online','5','2 / 5','80','160'],['Office','Offline','–','–','–','–'],
 		['Study','Online','1','1 / 1','0','0']]);
 	tab('clients').click();
+	const clientQuery = [...panel('clients').walk()].find(el=>el.type==='search');
+	clientQuery.value='2001:db8::ac';
+	clientQuery.focus();
+	assert([...panel('clients').walk()].find(n=>n.id===clientQuery.list).children.some(o=>o.value===clientQuery.value));
+	clientQuery.oninput();
+	assert(panel('clients').button('30 / 60'));
+	clientQuery.value='';
+	clientQuery.oninput();
 	panel('clients').button('30 / 60').click();
 	assert.equal(modal.querySelectorAll('meter').length,2);
 	modal.button('Close').click();
@@ -712,7 +767,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 		assert(table.querySelector('td').class.includes('pipit-index'));
 	}
 	const get = name=>[...modal.walk()].find(n=>n['aria-label']===name);
-	const keep=()=>modal.button('Keep changes').click();
+	const keep=()=>modal.button('Save').click();
 	const add=ssid=>{
 		tree.button('Add wireless network').click();
 		get('Network name (SSID)').value=ssid;
@@ -726,11 +781,16 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 		assert.equal(actions.parentNode.children.at(-1),actions);
 		assert.equal(actions.parentNode.class,'cbi-section pipit-editor');
 	}
+	tab('wireless').click();
 	add('canceled');
-	const sections = ()=>modal.querySelectorAll('details').map(n=>[n.firstChild.textContent,n.open]);
+	const sections = ()=>dialogPanes().map(n=>[n['data-tab-title'],!n.hidden]);
+	assert(!dialogPanes()[0].hidden);
+	dialogTabs()[0].keydown({key:'End',preventDefault(){}});
+	assert(!dialogPanes()[3].hidden);
+	assert.equal(panel('wireless').hidden,false);
 	get('Group key interval (seconds)').value='9';
 	keep();
-	assert.deepEqual(sections(),[['Advanced network settings',false],['Advanced security',true],['Availability and admission',false]]);
+	assert.deepEqual(sections(),[['General settings',false],['Security',true],['Advanced settings',false],['Availability and admission',false]]);
 	assert(get('Group key interval (seconds)').focused);
 	get('Group key interval (seconds)').value='86400';
 	modal.onchange();
@@ -740,31 +800,46 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(!modal.textContent.includes('radio1_wlan1'));
 	const ssidInput=get('Network name (SSID)');
 	assert([...modal.walk()].some(n=>n.tag==='label' && n.for===ssidInput.id));
+	assert.equal(get('Allow only these clients').list.choices,null);
+	assert(modal.textContent.includes('Stop broadcasting the network name'));
 	const password=get('Passphrase');
 	password.type='text'; // Visible passwords must also be erased on cancellation.
 	assert([...modal.walk()].find(n=>n.role==='status').hidden);
-	modal.button('Cancel').click();
+	modal.button('Dismiss').click();
 	assert.equal(password.value,'');
 	const bandChoice = value=>[...modal.walk()].find(n=>n.name==='pipit-band' && n.value===value);
+	data.devices[0].stations=candidates;
 	add('one');
+	data.devices[0].stations=stations;
+	for (const label of ['Allow only these clients','Decline new associations'])
+		assert.deepEqual(get(label).list.choices,{'02:00:00:00:00:ab':'02:00:00:00:00:ab · Laptop · 192.0.2.11'});
 	get('Weekly schedule (UTC)').checked=true;
 	modal.onchange();
 	const days=get('Start days').querySelectorAll('input');
-	days.forEach((d,i)=>d.checked=i===0 || i===6);
+	assert.equal(days.length,7);
+	const dayNames = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+	days.forEach((input,i)=>{
+		const group = input.parentNode.parentNode;
+		assert.equal(group.tag,'div');
+		assert(group.children.some(el=>el.tag==='label' && el.for===input.id && el.textContent===dayNames[i]));
+		input.checked=i===0 || i===6;
+	});
 	get('Start (UTC)').value=get('End (UTC)').value='12:00';
 	keep();
 	assert(modal.textContent.includes('two different UTC times'));
 	get('Start (UTC)').value='22:30';
 	get('End (UTC)').value='04:00';
-	get('Allow only these clients').value='invalid';
+	get('Allow only these clients').list.values=['invalid'];
 	keep();
 	assert(modal.textContent.includes('distinct unicast'));
-	get('Allow only these clients').value='02:00:00:00:00:AB';
+	get('Allow only these clients').list.values=['02:00:00:00:00:AB'];
+	get('Decline new associations').list.values=['02:00:00:00:00:BC, 02:00:00:00:00:CD'];
 	bandChoice('both').change();
 	assert(modal.textContent.includes('One SSID and passphrase'));
 	keep();
 	assert.equal(view.editor.lists.rows().wlan[0].slot_5g,'radio2_wlan1');
 	assert.deepEqual(view.editor.lists.rows().wlan[0].allow_mac,['02:00:00:00:00:ab']);
+	assert.deepEqual(view.editor.lists.rows().wlan[0].deny_mac,['02:00:00:00:00:bc','02:00:00:00:00:cd']);
 	assert.equal(view.editor.lists.rows().wlan[0].schedule,'17@22:30-04:00');
 	assert(panel('wireless').textContent.includes('2.4 GHz / 5 GHz'));
 	assert(!networkSearch.hidden);
@@ -791,7 +866,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(modal.textContent.includes('Choose at least one setting'));
 	get('Removal threshold (dBm)').value='-96';
 	keep();
-	assert.deepEqual(sections(),[['Advanced radio settings',false],['Weak signal controls',true]]);
+	assert.deepEqual(sections(),[['General settings',false],['Advanced settings',false],['Weak signal controls',true]]);
 	assert(get('Removal threshold (dBm)').focused);
 	get('Removal threshold (dBm)').value='';
 	modal.onchange();
@@ -820,7 +895,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	get('Band').value='1';
 	keep();
 	assert(modal.button('Edit existing override'));
-	modal.button('Cancel').click();
+	modal.button('Dismiss').click();
 	tab('wireless').click();
 	invalid='grace';
 	await view.handleSaveApply(null,'0');
@@ -877,6 +952,16 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	// Refresh a modal in place. Never broaden an empty or missing selection.
 	statusOverride={error:'unavailable'};
 	await live.fn();
+	add('manual');
+	get('Applies to').value='some';
+	modal.onchange();
+	const typed=get('Search access points');
+	typed.value=multicast; typed.oninput();
+	assert(modal.button('Select AP').disabled);
+	typed.value='02:00:00:00:00:AB'; typed.oninput();
+	typed.onkeydown({key:'Enter',preventDefault(){}});
+	assert([...modal.walk()].some(el=>el.name==='pipit-target' && el.checked && el.value==='02:00:00:00:00:ab'));
+	modal.button('Dismiss').click();
 	add('selected');
 	get('Applies to').value='some';
 	modal.onchange();
@@ -897,7 +982,16 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	await checkIcons(panel('overview'));
 	await checkIcons(modal);
 	assert(modal.textContent.includes('AP 0'));
-	const query=[...modal.walk()].find(n=>n.placeholder==='Name, MAC or model');
+	const query=[...modal.walk()].find(n=>n.placeholder==='Name, MAC, IP or model');
+	devices[0].source_ip=devices[1].source_ip='192.0.2.11';
+	await live.fn();
+	query.value='192.0.2.11'; query.oninput();
+	assert(modal.button('Select AP').disabled);
+	devices[1].source_ip='192.0.2.12';
+	await live.fn();
+	assert(!modal.button('Select AP').disabled);
+	modal.button('Select AP').click();
+	assert(pick().checked && pick().parentNode.textContent.includes('192.0.2.11'));
 	query.value=id; query.oninput();
 	assert(!pick().parentNode.hidden);
 	query.value='';query.oninput();
@@ -924,6 +1018,10 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	await keep();
 	assert.deepEqual(config.cfg4.aps,[id]);
 	assert.deepEqual(view.editor.lists.rows().wlan[2].aps,[id2]);
+	pair[1].session=42;
+	await live.fn();
+	assert(!await view.handleSave());
+	delete pair[1].session;
 	pair[0].connected=true;
 	assert(!await view.handleSave());
 	assert.deepEqual(config.cfg4.aps,[id]);
@@ -932,7 +1030,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	await live.fn();
 	// Delete slot one and save. Slot three remains pinned even after adoption.
 	panel('wireless').button('Remove').click();
-	modal.button('Cancel').click();
+	modal.button('Dismiss').click();
 	assert.equal(view.editor.lists.rows().wlan.length,3);
 	panel('wireless').button('Remove').click();
 	await modal.button('Remove').click();
@@ -1004,6 +1102,11 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const measuredAP={...devices[0],configured:true,stations:[{slot:'radio1_wlan1',evidence:'left'}],
 		capabilities:{source:'join',radios:[{band_ghz:'2.4'}]},
 		statistics:{age:1,radios:[{radio:1,channel:6,load_pct:0}]}};
+	const limited={...measuredAP,capabilities:{source:'join',radios:[{band_ghz:'2.4',max_stations:10,wpa3:false}]}};
+	assert.equal(policy.serviceWarnings(limited,{auth:'sae-mixed'},'1').length,2);
+	assert.equal(policy.serviceWarnings(limited,{max_sta:'10'},'1').length,0);
+	assert.equal(policy.serviceWarnings({...limited,connected:false},{},'1').length,0);
+	assert.equal(policy.serviceWarnings(limited,{},'2').length,1);
 	const measure=()=>policy.planRows([measuredAP]).radios[0];
 	assert.equal(measure().measured,6);
 	assert.equal(measure().load,0);
@@ -1057,8 +1160,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(!eventPanel.button('Previous').disabled);
 	assert(eventPanel.button('Next').disabled);
 	restricted.button('Download events').click();
-	assert(modal.button('Cancel').hasAttribute('data-modal-cancel'));
-	modal.button('Cancel').click();
+	assert(modal.button('Dismiss').hasAttribute('data-modal-cancel'));
+	modal.button('Dismiss').click();
 	restricted.button('Block temporarily').click();
 	statusOverride.temporary_blocks=[{mac:id,seconds:300}];
 	await modal.button('Block temporarily').click();

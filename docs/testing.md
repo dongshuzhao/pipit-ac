@@ -120,7 +120,7 @@ The offline reader accepts Ethernet classic pcap up to 64 MiB. Convert pcapng lo
 
 On the controller run `pipit-ac --check-dtls` before starting the service. This standalone test creates an in-memory identity and performs a DTLS 1.2 handshake with a local client that trusts that temporary certificate. It opens no sockets, changes no configuration and does not inspect saved controller keys. Exit 0 and `state: established` confirm that this executable can complete the test. A nonzero exit means the local check failed. Record the reported category or setup error. Check package and library compatibility before attempting adoption.
 
-In LuCI open **Access points → Details** for a read-only snapshot or **Manage → Diagnostics** for the same information. Reopen the dialog for a fresh snapshot. For a timeline use the watcher above. Inspect the current attempt separately from the numbered last failure. For example, three attempts, two failures and an established current session indicate recovery. The next step is to confirm CAPWAP phase `run` and Probe result `observing`.
+In LuCI open **Access points → Details → Diagnostics** for a read-only snapshot or **Manage → Diagnostics** for the same information. Reopen the dialog for a fresh snapshot. For a timeline use the watcher above. Inspect the current attempt separately from the numbered last failure. For example, three attempts, two failures and an established current session indicate recovery. The next step is to confirm CAPWAP phase `run` and Probe result `observing`.
 
 | Observation | Next check |
 | --- | --- |
@@ -293,12 +293,41 @@ The simulation requires mapped, online observations younger than 15 seconds, a 6
 {"desired":[{"slot":"radio1_wlan1","ssid":"Lab","vlan":0,"security":1}],"observed":[{"slot":"radio1_wlan1","ssid":"Old","vlan":0,"security":1}],"managed":["radio1_wlan1"],"complete":true,"completed":1}
 ```
 
+For a second, independent observation after restart, supply `readback` with its own `complete` and `observed` fields. The returned `retry` plan uses this observation even if every simulated command was acknowledged. Incomplete readback leaves missing slots unknown. No operation is sent.
+
 ### AP replacement
 
 `replace-plan` expects an object containing `from` and `to` (lowercase AP identities), `config` (standalone section array), `state` (private version 2 native.json) and `status` (private controller snapshot). Use a consistent snapshot with the adopted source offline and a distinct, pending destination of the same model and revision. Existing destination assignments or conflicting product IDs block the plan.
 
-The default is a count-only preview. An explicit `replace-plan NEW_DIR` creates a new private directory containing config.json and native.json. The output contains secrets. Keep it outside the checkout. Compare both files before use and discard incomplete output after any error. No key files are copied. Controller discovery-only mode is enabled, the new AP starts in Probe, and old managed slots, addresses and live session data are excluded. Never overwrite a live state directory with these rehearsal files.
+The default is a count-only preview. An explicit `replace-plan NEW_DIR` creates a new private directory containing config.json and native.json. A private `rollback/` subdirectory holds the original state and a discovery-only copy of the original configuration. The output contains secrets. Keep it outside the checkout. Compare both files before use and discard incomplete output after any error. No key files are copied. Controller discovery-only mode is enabled, the new AP starts in Probe, and old managed slots, addresses and live session data are excluded. Never overwrite a live state directory with these rehearsal files.
 
 ### Regression and hardware checks
 
 Run `PIPIT_TEST_WINDOW=1 make -j1 test` to include a real UTC minute transition in both managed simulations. Allow up to 66 extra seconds per managed driver. The test does not change the system clock. Use E25–E30 in the [checklist](checklist.md) for physical evidence. Observe client connectivity separately from controller replies and preserve the initial configuration.
+
+## P6 offline checks
+
+Run `make -j1 test` with both loopback families available. The additional Probe pass uses UDP6 between the simulated AP and the controller. To exercise the managed driver over the same path use `PIPIT_TEST_IPV6=1 PIPIT_TEST_DRIVER=modern node tests/native.js build/pipit-ac`. These tests still require a local IPv4 address for the controller advertisement. The client proxy used to drive OpenSSL remains on local IPv4.
+
+The managed fixtures separate WLAN intent, the most recent provisioning attempt and fresh type 84 reports. They check interrupted updates, absent reports, a zero client count, history retention, private file permissions and recovery after malformed storage. The Modern test also restores 1,024 samples across 32 simulated APs and checks rejection of an oversized checkpoint. Modern discovery tests include synthetic XAP1807 V1 and XAP3000GI 易展版 V2 model IDs and capacity fields. A synthetic report cannot establish driver compatibility.
+
+### Multi-AP balancing
+
+Run `node tools/lab.js balance-plan < trial.json`. Use one service and one participating radio per AP. The `radios` array contains AP address, current client count, capacity and load percentage. Each client extends the roaming fixture with a distinct synthetic client address, single-link confirmation and seconds since the last action. Candidate RSSI must come from separate evidence. No real AP is contacted.
+
+```json
+{
+  "budget": 1,
+  "radios": [
+    {"ap":"02:00:00:00:00:01","clients":9,"limit":10,"load":82},
+    {"ap":"02:00:00:00:00:02","clients":3,"limit":10,"load":25}
+  ],
+  "clients": [{
+    "client":"02:00:00:00:00:03","singleLink":true,"sinceAction":180,"dwellSeconds":90,
+    "current":{"ap":"02:00:00:00:00:01","ssid":"Lab","vlan":0,"security":"psk","age":2,"online":true,"mapped":true,"rssi":-60},
+    "candidates":[{"ap":"02:00:00:00:00:02","ssid":"Lab","vlan":0,"security":"psk","age":3,"online":true,"mapped":true,"admitted":true,"rssi":-62}]
+  }]
+}
+```
+
+Expect peak slot occupancy to fall from 90% to 80% with client 1 moving to candidate 1. Indices are one-based. Change the candidate VLAN or make the report 15 seconds old and expect no moves. The planner recomputes occupancy after each reservation and caps the batch at `budget` (default 3). It requires at least 75% occupancy at the source, a 20 percentage point gap, destination load below 80%, at most 80% occupancy after the move, a signal of at least −67 dBm and at most 3 dB loss. It also checks service compatibility, dwell and cooldown. These are simulation assumptions. Compare the decisions with E22 and E40 before drawing conclusions about a network.

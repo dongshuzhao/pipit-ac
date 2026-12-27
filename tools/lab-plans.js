@@ -54,6 +54,60 @@ function iptv({ports,uplink,management,protectedPorts=[],receivers}) {
     unused:ports-used.size};
 }
 
+// One snapshot, one service across APs. Reserve capacity after each
+// tentative move. Never estimate a neighbor signal from a local RSSI.
+function balance({radios,clients,budget=3}) {
+  check(Array.isArray(radios) && integer(radios.length,2,128) &&
+    Array.isArray(clients) && clients.length<=1024 && integer(budget,1,32));
+  const inventory=new Map(), seen=new Set(), counts=new Map();
+  for (const r of radios) {
+    check(mac(r.ap) && !inventory.has(r.ap) && integer(r.limit,1,4096) &&
+      integer(r.clients,0,r.limit) && integer(r.load,0,100));
+    inventory.set(r.ap,{...r});
+  }
+  const pressure=r=>Math.ceil(100*r.clients/r.limit);
+  const peak=()=>Math.max(...[...inventory.values()].map(pressure));
+  const before=peak(), options=[];
+  for (const [i,c] of clients.entries()) {
+    const src=inventory.get(c.current.ap);
+    check(src && mac(c.client) && !seen.has(c.client) && integer(c.sinceAction,0,1e9) &&
+      integer(c.dwellSeconds,0,1e9) && Array.isArray(c.candidates) && c.candidates.length<=128);
+    seen.add(c.client);
+    counts.set(src.ap,(counts.get(src.ap)||0)+1);
+    check(counts.get(src.ap)<=src.clients);
+    if (c.singleLink!==true || c.sinceAction<120 || c.dwellSeconds<60 || c.current.online!==true ||
+        c.current.mapped!==true || !integer(c.current.age,0,14) || !integer(c.current.rssi,-110,-1) ||
+        !integer(c.current.vlan,0,4094) || !['ssid','security'].every(k=>
+          typeof c.current[k]==='string' && c.current[k].length)) continue;
+    for (const [j,r] of c.candidates.entries()) {
+      const dst=inventory.get(r.ap);
+      if (!dst || src===dst || dst.load>=80 || !integer(r.rssi,-67,-1) || r.rssi<c.current.rssi-3 ||
+          r.online!==true || r.mapped!==true || r.admitted!==true || !integer(r.age,0,14) ||
+          ['ssid','security','vlan'].some(k=>r[k]!==c.current[k])) continue;
+      options.push({src,dst,i,j,rssi:r.rssi});
+    }
+  }
+  const used=new Set(), moves=[];
+  while (moves.length<budget) {
+    let best=null,score=0;
+    for (const o of options) {
+      const {src,dst,i,rssi}=o;
+      if (used.has(i) || pressure(src)<75 || dst.clients>=dst.limit) continue;
+      const gap=pressure(src)-pressure(dst);
+      const after=Math.ceil(100*(dst.clients+1)/dst.limit);
+      if (gap<20 || after>=pressure(src) || after>80) continue;
+      const gain=gap*100+rssi-dst.load;
+      if (gain>score) { best=o; score=gain; }
+    }
+    if (!best) break;
+    best.src.clients--;
+    best.dst.clients++;
+    used.add(best.i);
+    moves.push({client:best.i+1,candidate:best.j+1});
+  }
+  return {before,after:peak(),moves};
+}
+
 function replacement({from,to,config,state,status},destination) {
   check(mac(from) && mac(to) && from!==to && Array.isArray(config) && state.version===2);
   const devices=state.devices, old=devices[from];
@@ -68,6 +122,11 @@ function replacement({from,to,config,state,status},destination) {
     target.base_mac===to && target.connected===false && target.model && target.hardware);
   for (const key of ['model','hardware'])
     check(typeof target[key]==='string' && old.info[key]===source[key] && source[key]===target[key]);
+  // Prevent a second identity claiming either physical device.
+  for (const row of status.devices)
+    if (row!==source && row!==target) check(![from,to].includes(row.base_mac));
+  check(!source.base_mac || source.base_mac===from);
+  check(!state.devices[to] && !Object.values(devices).some(row=>row.info.base_mac===to));
   const src=source.capabilities, dst=target.capabilities;
   if (src?.model_id!=null && dst?.model_id!=null) check(src.model_id===dst.model_id);
   for (const caps of [src,dst]) if (caps?.hardware) check(caps.hardware===target.hardware);
@@ -84,7 +143,7 @@ function replacement({from,to,config,state,status},destination) {
     } else if (type==='wlan') {
       if (row.aps==null) continue;
       const ids=(Array.isArray(row.aps)?row.aps:[row.aps]).map(s=>s.toLowerCase());
-      check(!ids.includes(to));
+      check(ids.every(mac) && new Set(ids).size===ids.length && !ids.includes(to));
       if (ids.includes(from)) {
         row.aps=ids.map(id=>id===from?to:id);
         networks++;
@@ -99,8 +158,13 @@ function replacement({from,to,config,state,status},destination) {
     managed_slots:[],managed_wireless:false
   };
   if (destination) {
+    const original=structuredClone(config);
+    for (const row of original)
+      if ((row['.type']??row.type)==='controller') row.discovery_only='1';
     fs.mkdirSync(destination,{mode:0o700});
-    for (const [name,data] of [['config.json',rows],['native.json',staged]])
+    fs.mkdirSync(path.join(destination,'rollback'),{mode:0o700});
+    for (const [name,data] of [['rollback/config.json',original],['rollback/native.json',state],
+      ['config.json',rows],['native.json',staged]])
       fs.writeFileSync(path.join(destination,name),JSON.stringify(data)+'\n',{mode:0o600,flag:'wx'});
   }
   return {networks,radios,profiles:old.profiles.length,exported:!!destination};
@@ -108,7 +172,7 @@ function replacement({from,to,config,state,status},destination) {
 
 // A hypothetical complete readback is supplied by the operator. Never
 // treat the controller's own desired network list as AP self-reporting.
-function reconcile({desired,observed,managed,complete=false,completed=0}) {
+function reconcile({desired,observed,managed,complete=false,completed=0,readback}) {
   const valid=s=>typeof s==='string' && /^radio[12]_wlan[1-7]$/.test(s);
   function index(rows) {
     check(Array.isArray(rows) && rows.length<=14);
@@ -150,7 +214,18 @@ function reconcile({desired,observed,managed,complete=false,completed=0}) {
     if (op==='delete') seen.delete(slot);
     else { owned.add(slot); seen.set(slot,want.get(slot)); }
   }
-  return {plan,afterInterruption:diff()};
+  const result={plan,afterInterruption:diff()};
+  // Independent post-restart observations supersede simulated ACKs.
+  // Never transfer ownership from a report alone.
+  if (readback!==undefined) {
+    check(typeof readback.complete==='boolean');
+    const rows=index(readback.observed);
+    seen.clear();
+    for (const [key,row] of rows) seen.set(key,row);
+    complete=readback.complete;
+    result.retry=diff();
+  }
+  return result;
 }
 
-module.exports={roam,iptv,replacement,reconcile};
+module.exports={balance,roam,iptv,replacement,reconcile};

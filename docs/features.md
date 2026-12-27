@@ -21,15 +21,16 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | Configuration preview, reload and reapply | Implemented | Preview omits keys. A failed command stops the queue. Details identifies the failed step, result, acknowledged command count and skipped commands. A full retry clears the previous failure record. Reload retries a failed or timed-out apply in full. LuCI separates provisioning status from the last AP action. |
 | WLAN removal recovery | Implemented | Remembers slots from provisioning queues across restarts. A full apply retries remembered slots absent from the desired configuration. Modern APs with remembered private configuration receive inherited radio defaults after the last override is removed. Physical AP behavior remains unverified. |
 | Radio operational-state readback | Partial | Current DTLS session reports enabled or disabled radio state and cause when supplied. Type 84 supplies measured channels, load and WLAN statistics when available. Status and LuCI compare fresh Modern channel measurements with configuration when the join identifies the radio unambiguously. SSID settings and applied configuration still require independent verification. |
-| Configuration reconciliation | Partial | Failed provisioning has a slot recovery preview. [Offline simulation](testing.md#configuration-recovery) compares independent observations and retries after interruption. No automatic readback or rollback. |
+| Configuration reconciliation | Partial | Failed provisioning has a slot recovery preview. [Offline simulation](testing.md#configuration-recovery) compares independent observations and retries after interruption. LuCI separates desired slots, command results and matching type 84 client counts. A second independent offline readback can revise the retry plan. No automatic full readback or rollback. |
 | AP search, filters, aliases and profiles | Implemented | Names are local. The default profile always applies. |
-| Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Preview warns about SSID limits, client limits and explicitly unsupported WPA3. Driver choice and limits remain manual. |
+| Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Status, preview and LuCI warn about SSID and radio limits, unreported bands and unsupported WPA3. Driver choice and limits remain manual. |
 | LED state and default | Encoded | Read LED reports, send on/off commands and set a preference for the next join. |
 | Reboot and factory reset | Encoded | A sent command does not confirm a restart or reset. Weekly reboot uses UTC and skips busy, offline and Probe APs. |
 | Firmware management | Partial | Local version inventory and an [offline image comparison](testing.md#offline-ap-feature-checks). Synthetic transfers cover retries and rejoin. No image upload or installation. [Manual updates](openwrt.md#manual-ap-firmware-updates) use an external tool. |
-| AP replacement | Partial | [LuCI draft transfer](openwrt.md#recovery-and-replacement) for explicit assignments and radio overrides. Standalone replacement export for rehearsal. |
+| AP replacement | Partial | [LuCI draft transfer](openwrt.md#recovery-and-replacement) for explicit assignments and radio overrides. The draft checks for changing sessions and capabilities. Standalone export includes a private rollback copy. |
 | AP management addressing and credential changes | Missing | No AP management credential or address writes. |
-| Controller failover and IPv6 management transport | Missing | One configured Linux network device. |
+| IPv6 management transport | Partial | Optional unicast UDP6 on the same device. Controller advertisements still require IPv4. [Setup](openwrt.md#ipv6-unicast). |
+| Controller failover | Missing | One active controller. |
 
 ## WLANs and radios
 
@@ -70,7 +71,7 @@ See [controller specifications](specifications.md) for driver limits and [firmwa
 | Weak signal monitoring | Implemented | Separate warning thresholds per band and recent events. |
 | Weak-client admission and removal thresholds | Encoded | Modern AP settings. No coordinated steering. |
 | Movement and band suggestions | Partial | Clients displays previous AP, band, slot and move count. A 5 GHz suggestion uses recent evidence and matching assignments. Offline replay counts AP changes and rapid returns on the same SSID and VLAN. An [offline scorer](testing.md#roaming) considers signal, load and dwell time. Offline trials follow an intent through acknowledgement and movement. No steering command is sent. |
-| 802.11k/v/r and load balancing | Missing | No coordinated AP selection or client handoff. |
+| 802.11k/v/r and load balancing | Missing | An [offline balancing planner](testing.md#multi-ap-balancing) reserves destination capacity. No live coordination or handoff. |
 | Channel planning | Partial | Local suggestions balance client counts and use recent load to resolve ties when all selected channels have reports. LuCI shows recent measured channel and load alongside the plan where the radio mapping is clear. The [power preview](openwrt.md#tx-power-trials) suggests a one-level trial. No spectrum scan, automatic application or schedule. |
 | Mesh pairing, backhaul and physical topology | Missing | The lab tool simulates consent and parent changes and counts online joined APs reporting mesh by band. It cannot infer links or pairing. |
 | AP Ethernet ports, trunk configuration, PoE and IPTV bridging | Missing | A trunk flag is only a capability. Offline tools round-trip a subtype 80 body against an explicit hypothetical port map and count multicast packets by tag depth. |
@@ -86,7 +87,7 @@ See [controller specifications](specifications.md) for driver limits and [firmwa
 | OpenWrt and ImmortalWrt packages | Implemented | Standard and bundled APK variants. The bundled controller embeds libstdc++ and liblzma. See [build options](build.md#openwrt-runtime-variants). |
 | UCI, procd, ubus, rpcd and upgrade backup integration | Implemented | [Router validation](compatibility.md#host-and-interface-validation) remains pending for installation, service lifecycle and permissions. |
 | LuCI management and monitoring | Implemented | Mock tests cover rendering and actions. Includes separate monitoring permissions, a logical controller → AP → client map, an AP-by-network assignment matrix and per-AP sums of recent client rates. Coverage counts reports under 120 seconds old. These rates exclude wired traffic and clients without fresh reports. |
-| State and history | Partial | Controller identity, adoptions, assignments and aliases persist. Client observations and the last 40 events stay in memory. LuCI can export events. |
+| State and history | Partial | Controller identity, adoptions, assignments and aliases persist. Client observations and the last 40 events stay in memory. LuCI can export events. [AP rate history](openwrt.md#ap-traffic-history) supports optional hourly persistence. |
 | Build and distribution | Implemented | CI builds source, Linux binaries and APKs. [Publishing](releases.md) is a separate tag workflow. |
 
 ## Maintaining this matrix

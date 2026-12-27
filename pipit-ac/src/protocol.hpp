@@ -273,7 +273,7 @@ struct Config {
   map<pair<string, int>, J> overrides;
   int rebootDay = -1, rebootSecond = 0;
   int warn[2] = {-65, -70};
-  bool monitor = false, discoveryOnly = false;
+  bool monitor = false, discoveryOnly = false, ipv6 = false, persistHistory = false;
   J settings(string ap, int r) const {
     auto d =
         radio.at("radio_entry").at(r - 1).at("radio_entry_" + to_string(r));
@@ -294,6 +294,8 @@ struct Config {
         require(device.empty() && val(r, ".name", "main") == "main",
                 "Invalid controller");
         device = val(r, "interface");
+        ipv6 = number(val(r, "ipv6", "0"), 0, 1);
+        persistHistory = number(val(r, "persist_history", "0"), 0, 1);
         discoveryOnly = number(val(r, "discovery_only", "0"), 0, 1);
         deny = admissionList(r, "deny_mac");
         allow = admissionList(r, "allow_mac");

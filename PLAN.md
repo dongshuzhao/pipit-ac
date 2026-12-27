@@ -26,6 +26,15 @@ Prioritize checking element 81 reports against AP hardware, configuration readba
 
 Next, compare event sequences with independent observations in E31–E35. Resolve physical port numbering, steering field meanings and rate units by model. Establish management path protection and recovery before considering live changes.
 
+## P6 offline and host work
+
+- Reconciliation displays slot intent, action outcomes and matching statistics. Use independent observations for [retry planning](docs/testing.md#configuration-recovery). Full device readback and automatic recovery remain open.
+- [AP traffic history](docs/openwrt.md#ap-traffic-history) runs in memory by default with optional checkpoints. Measure flash writes and memory pressure on the router.
+- Capability checks and synthetic XAP1807 V1 and XAP3000GI V2 reports cover capacity and assignment warnings. Verify the underlying mappings on devices.
+- [IPv6 unicast](docs/openwrt.md#ipv6-unicast) works on loopback alongside IPv4. Test actual discovery and session selection before considering IPv6-only operation.
+- Replacement drafts recheck target state and offline exports include a rollback copy. Rehearse on a spare pair.
+- [Multi-AP balancing](docs/testing.md#multi-ap-balancing) runs offline with supplied neighbor evidence. It does not move clients. Confirm the candidate data source before implementing live coordination.
+
 ## Planned AP features
 
 All four features are in scope. The [offline lab tools](docs/testing.md#offline-ap-feature-checks) collect evidence without changing an AP. None of these commands pairs a device, steers a client, installs an image or changes a port. Track device results separately under [E21–E24](docs/checklist.md).
@@ -44,9 +53,9 @@ Start with reversible diagnostics. Keep active commands opt-in per verified driv
 | Area | Offline next step | Hardware boundary |
 | --- | --- | --- |
 | Configuration reconciliation | Exercise partial failures, restart and retry with simulated readback. Distinguish desired, acknowledged and observed values. | Establish which values each device can report and whether restoring them works. |
-| AP lifecycle and transport | Exercise replacement conflict handling. Test IPv6 transport and controller state recovery on virtual networks. | Validate address changes, credential changes, replacement and failover with actual APs. |
+| AP lifecycle and transport | Test concurrent inventory changes, address changes and controller failover on virtual networks. | Validate address changes, credential changes, replacement and failover with actual APs. |
 | WLAN and radio controls | Extend schedule and admission tests to capacity and security profile changes. Extend codecs only with known formats. | Verify radio on/off, rates, open WLANs, SAE-only, OWE, PMF, individual keys, 6 GHz and multi-link provisioning with matching clients. |
-| Client and network policy | Simulate load balancing and disconnect state changes. Keep historical counters bounded. | Verify disconnects, bandwidth limits, enterprise access, portal and accounting independently. |
+| Client and network policy | Test balancing across repeated observation windows and conflicting neighbor evidence. | Verify disconnects, bandwidth limits, enterprise access, portal and accounting independently. |
 | Wired management | Build inventories and previews for port roles, trunks and PoE. | Confirm port and power behavior per model. |
 | Operations | Test optional history storage, retention and traffic aggregation under router memory limits. | Check writes, upgrades, recovery and LuCI permissions on target systems. |
 

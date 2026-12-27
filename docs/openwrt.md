@@ -125,11 +125,11 @@ Model and listing comparisons ignore case and normalize whitespace, PoEDC spelli
 
 The catalog is the Pipit AP handoff v1 snapshot of TP-Link China listings. AP details put reported model, hardware revision, firmware and capabilities first, with published hardware specifications shown separately. A model shared by several editions shows common values unless the AP identifies its edition. Catalog PHY rates are published radio speeds. The Clients tab shows reported link speeds. Pipit uses neither catalog edition labels nor reference specifications to provision an AP or set client limits. The controller also runs without the catalog.
 
-The topology map shows controller relationships. Each AP card shows the IPv4 source address of its latest discovery packet, when available. **Last IP** marks the last known address of an offline AP. Expand an AP to see its networks and clients. Matching SSIDs share one band summary. Each client on a dual-band network shows its own band. Physical switches, mesh parents and uplink paths are unknown.
+The topology map shows controller relationships. Each AP card shows the IPv4 or IPv6 source address of its latest discovery packet, when available. **Last IP** marks the last known address of an offline AP. Expand an AP to see its networks and clients. Matching SSIDs share one band summary. Each client on a dual-band network shows its own band. Physical switches, mesh parents and uplink paths are unknown.
 
 **Wireless traffic by AP** uses the last radio report when the number of distinct radio IDs matches the current join report or, in its absence, the configured radio count. Otherwise it sums recent client reports and shows how many connected clients contributed. These sources are never added together. Both expire after two minutes. A dash indicates missing data.
 
-When available, **Access points → Details → AP statistics** shows a snapshot of the measured channels, load, rates, WLAN client counts and interval counters. Reopen Details for a new snapshot. The IDs come directly from the AP. Compare them with the physical AP before assuming they match the configured slots. **Manage → Preview** shows the merged radio settings for a planned type 118 command, including inherited defaults. A Wi-Fi 7 warning means that MLO is outside this template.
+When available, **Access points → Details → Traffic → AP statistics** shows a snapshot of the measured channels, load, rates, WLAN client counts and interval counters. Reopen Details for a new snapshot. The IDs come directly from the AP. Compare them with the physical AP before assuming they match the configured slots. **Manage → Preview** shows the merged radio settings for a planned type 118 command, including inherited defaults. A Wi-Fi 7 warning means that MLO is outside this template.
 
 **Multi-link requests** appears in Details when the AP reports a Wi-Fi 7 multi-link association attempt. Rows sharing the same device address belong to one request. These rows expire after two minutes and never add clients to Overview or create an association for DHCP.
 
@@ -137,9 +137,13 @@ The matrix uses one row per adopted AP. Matching SSIDs share one heading with se
 
 LuCI opens Overview on the first visit and remembers the active tab on reload. In Controller, choosing a network shows its resolved device in a disabled field. **Use direct device** restores the manual setting. An unavailable network stays selected until you change it. LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. Channel previews expire after 30 seconds without fresh data.
 
-In **Details**, AP-reported capabilities appear first. The Features table compares support by band. A dash means the AP omitted a value. A feature is hidden if no radio reported it. The hardware catalog opens automatically when there is no radio report. In the network editor, **Advanced security** contains the cipher and group key interval. In the radio editor, **Weak signal controls** pairs each setting with its threshold. Validation opens the section containing an invalid field.
+In **Details → Overview**, AP-reported capabilities appear above the hardware catalog reference. The Features table compares support by band. A dash means the AP omitted a value. A feature is hidden if no radio reported it. Diagnostics, Traffic and Multi-link requests appear only when the AP has corresponding data.
 
-Wireless networks, Radio overrides and Controller share a draft. **Keep changes** closes a dialog without writing UCI. **Save** stages all three panels. **Reset** discards unsaved edits in all three panels. **Save & Apply** also applies unrelated changes already pending in LuCI. Review the global changes indicator first. AP management actions such as assigning profiles remain immediate. In the Manage dialog, expand **Assigned wireless networks** to review SSIDs and apply profiles. **Diagnostics** contains hardware and firmware versions, session counters and radio reports. Expand **Maintenance** for configuration and power actions. Reboot, factory reset and forget require the displayed AP identity.
+In the wireless editor, **General settings** covers the SSID, bands, profile and AP selection. **Security** groups authentication, passphrase, cipher and group key interval. **Advanced settings** contains VLAN, client limit, visibility and isolation. **Availability and admission** controls schedules and client access. In the radio editor, **Weak signal controls** pairs each setting with its threshold. Switching tabs preserves edits. Validation selects the tab containing an invalid field and focuses that field.
+
+Search fields suggest existing values as you type. You can type a partial IP or MAC address to filter results. In the wireless and radio editors, choose an AP from the list or enter its MAC address and press Enter, even before adoption. An exact IPv4 address can select an AP when only one adopted AP reports it. Check the MAC before saving. Assignments store the MAC and do not follow IP address changes. Replacement requires a compatible adopted AP. Direct binding suggests device names from OpenWrt and accepts a custom device name.
+
+Wireless networks, Radio overrides and Controller share a draft. **Save** in the wireless, radio or assignment dialog updates this draft. **Dismiss** discards that dialog’s edits. The page footer’s **Save** stages all three panels in UCI. **Reset** discards unsaved edits in all three panels. **Save & Apply** also applies unrelated changes already pending in LuCI. Review the global changes indicator first. AP management actions such as assigning profiles remain immediate. In the Manage dialog, select **Assigned wireless networks** to review SSIDs and apply profiles. **Diagnostics** contains hardware and firmware versions, session counters and radio reports. Select **Maintenance** for configuration and power actions. Reboot, factory reset and forget require the displayed AP identity.
 
 - Choose **Both bands** on a compatible Modern AP to share one SSID, security policy, VLAN and target list across 2.4 and 5 GHz. Switching to one band removes the other assignment on apply. **Add on other band** creates an independent record. Existing records stay separate even if the SSIDs match. Leaving the passphrase blank during an edit preserves the existing key.
 - For a shared network, set `option slot 'radio1_wlan1'` and `option slot_5g 'radio2_wlan3'` in the same WLAN section. The slot numbers can differ. Upgrade the controller and LuCI together before using this option. Exclude Legacy APs from the assignment.
@@ -172,13 +176,17 @@ Omit an option to inherit it. The power level ranges from 1 to 10 and has no fix
 
 Use 160 MHz only on an individual AP on channels 36–64. LuCI checks the live join report before offering this choice. The controller checks it again before applying. If the AP lacks a unique 5 GHz report confirming support after a restart, provisioning stops before sending settings. Select a narrower width and reload.
 
-In **Access points → Details**, channel comparison requires a fresh report, a configured Modern AP and an unambiguous join mapping. A difference is advisory. Missing evidence leaves the comparison absent. After a provisioning failure, inspect the failed step, completed commands and skipped commands. Preview the intended settings in **Manage** before choosing **Reapply configuration**. This retries the full desired configuration and can interrupt service. It cannot restore an earlier configuration automatically.
+In **Access points → Details → Diagnostics**, channel comparison requires a fresh report, a configured Modern AP and an unambiguous join mapping. A difference is advisory. Missing evidence leaves the comparison absent. **Details → WLAN status** compares desired presence, the latest provisioning step for each slot and any matching radio and WLAN IDs in fresh statistics. Zero clients is a measurement. A dash indicates no evidence. Observed numeric IDs never grant ownership. They cannot verify the SSID, VLAN or security settings.
+
+After a provisioning failure, inspect the failed step, completed commands and skipped commands. Preview the intended settings in **Manage** before choosing **Reapply configuration**. This retries the full desired configuration and can interrupt service. It cannot restore an earlier configuration automatically.
 
 ## Experimental client admission
 
 In **Controller → Client admission**, add a client MAC to decline new single-link associations on managed APs. The controller section accepts repeated UCI entries such as `list deny_mac '02:00:00:00:00:ab'`. Standalone JSON accepts a `deny_mac` array. Use at most 256 unique unicast addresses. Remove an entry and apply to stop declining requests. No AP reprovisioning is required for this change.
 
 This rule only operates when the AP asks Pipit for an association decision. It excludes Probe mode, multi-link requests and AP-local decisions. Existing clients stay connected. **Details** counts refusal responses during the current session. Verify enforcement with a separate client before relying on the result. A client using a different MAC will have a different identity.
+
+The controller and wireless network admission lists suggest addresses from Pipit’s **Clients** tab, including retained records. Names and IP addresses help identify devices. Only the MAC address is saved. Use the address the device uses on the target SSID, since private addresses can differ between networks. Choose a client or enter a custom MAC address and press Enter. With no client reports, use the manual input and **+**. Reopen the wireless editor or reload the controller page for fresh suggestions.
 
 **Allow only these clients** uses repeated UCI `list allow_mac` entries or a standalone JSON array. An absent or empty list leaves admission open to unlisted clients. **Adding the first address excludes every other address** from new managed single-link associations. Add all intended clients before applying. Each list accepts up to 256 unique unicast addresses. An explicit decline or temporary block always wins, even for a listed address.
 
@@ -202,11 +210,11 @@ A single-link association must pass the controller rules, temporary blocks and t
 
 ## Recovery and replacement
 
-After a provisioning failure, **Details → Recovery preview** shows desired WLAN slots and remembered slots that a full reapply would remove. Check the full command preview before reapplying. The controller has no complete AP readback or automatic rollback.
+After a provisioning failure, **Details → Diagnostics → Recovery preview** shows desired WLAN slots and remembered slots that a full reapply would remove. Check the full command preview before reapplying. The controller has no complete AP readback or automatic rollback.
 
 To move explicit UCI assignments, open **Access points → Manage → Move assignments** on an offline adopted source. The destination must already be adopted, have a matching model, hardware revision and profile order, use Probe or the same driver, and have no explicit WLAN targets or radio overrides. Conflicting reported product IDs are excluded. A 160 MHz override still needs live support. Check the destination label independently.
 
-Review both Wireless networks and Radio overrides before saving. The draft moves only explicit WLAN targets and per-AP radio rules. Shared assignments, aliases, profiles, driver, country and adoption stay unchanged. Reset discards the unsaved draft. The source remains adopted until separately forgotten. Use [the offline replacement tool](testing.md#offline-policy-plans) for a standalone JSON rehearsal.
+The preview lists affected SSIDs, slot numbers and overrides. A changed session, incompatible report, busy destination or failed provisioning blocks the transfer. Review both Wireless networks and Radio overrides before saving. The draft moves only explicit WLAN targets and per-AP radio rules. Shared assignments, aliases, profiles, driver, country and adoption stay unchanged. Reset discards the unsaved draft. The source remains adopted until separately forgotten. Use [the offline replacement tool](testing.md#offline-policy-plans) for a standalone JSON rehearsal.
 
 ## Client traffic history
 
@@ -214,8 +222,22 @@ Click an available **Up / down (Kbps)** value in Clients. The modal shows recent
 
 ## TX power trials
 
+The planner flags radios at or above 75% of the configured client limit. Occupancy measures client count separately from channel utilization. It does not trigger steering.
+
 In **Channel planner**, calculate a preview and check **TX level trial**. An arrow such as `8 → 7` shows the configured relative level and a proposed test level. The planner never applies it. Check coverage at the edge of the service area before keeping any manual change.
 
 The preview considers Modern APs whose measured, configured and proposed channels all agree. At least two distinct APs must share the channel. It suggests at most one reduction per band and channel, favoring the eligible AP with fewer clients. That AP must have at least 70% reported load and a configured level above 1. Every active station must be mapped. The radio needs at least one joined client and all its clients need signal samples at least −55 dBm and under 30 seconds old at collection. The existing join and measurement checks still apply.
 
 Status exposes the relative level in `radios[].configured_power` and the signal sample age in seconds in `stations[].signal_age`. A missing sample yields null. Uplink RSSI cannot establish downlink coverage, and the configured level does not measure radiated power. A dash means the planner has no trial to suggest.
+
+## IPv6 unicast
+
+Set `option ipv6 '1'` in the controller section or enable **Listen on IPv6** to accept unicast UDP 5246 on the same Linux device. The IPv4 listener stays active. No firewall rule is added. Limit access to an isolated management network. Discovery and join payloads still advertise an IPv4 controller address. IPv6-only operation, multicast discovery and AP address selection have no hardware verification.
+
+Changing this option requires restarting the daemon. OpenWrt tracks it in the procd instance environment to trigger that restart. Standalone users can set `"ipv6":1` in the controller object and restart. If the requested IPv6 listener cannot be created, startup fails. Restore the default value 0 on hosts without IPv6 support.
+
+## AP traffic history
+
+Open **Access points → Details → Traffic → AP traffic history**. Each row sums the rates of the radios included in one type 84 report. Missing radios can make a sum incomplete. The latest report per AP per UTC minute is retained for one hour, with a shared limit of 1,024 entries. The view uses browser-local timestamps. A missing minute is unknown. The controller never integrates these samples into traffic totals.
+
+By default samples stay in RAM. **Save AP traffic history** (`option persist_history '1'`, or `"persist_history":1` in standalone JSON) enables a separate `native.json.history` file in the state directory. It contains AP addresses, timestamps and rates. Protect this file and any system backups containing it. Dirty samples are checkpointed hourly, on graceful shutdown and when forgetting an AP. Abrupt power loss can discard unsaved samples. A read or write error appears in Overview and does not prevent controller startup. Disabling persistence by live reload removes the checkpoint. When disabling while stopped, remove an old checkpoint separately if required. Client-level history remains browser-local.

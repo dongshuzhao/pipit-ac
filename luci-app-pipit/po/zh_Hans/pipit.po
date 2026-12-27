@@ -396,8 +396,8 @@ msgstr "首次在此 AP 出现"
 msgid "Weak signal"
 msgstr "弱信号"
 
-msgid "Name, MAC, AP or SSID"
-msgstr "名称、MAC、AP 或 SSID"
+msgid "Name, MAC, IP, AP or SSID"
+msgstr "名称、MAC、IP、AP 或 SSID"
 
 msgid "No clients reported yet"
 msgstr "尚未上报客户端"
@@ -580,11 +580,8 @@ msgstr "请至少选择一项要覆盖的设置。"
 msgid "Edit existing override"
 msgstr "编辑现有规则"
 
-msgid "Cancel"
+msgid "Dismiss"
 msgstr "取消"
-
-msgid "Keep changes"
-msgstr "保留更改"
 
 msgid "Network name (SSID)"
 msgstr "网络名称 (SSID)"
@@ -595,8 +592,11 @@ msgstr "查找网络"
 msgid "Unavailable"
 msgstr "不可用"
 
-msgid "Name, MAC or model"
-msgstr "名称、MAC 或型号"
+msgid "Select AP"
+msgstr "选择 AP"
+
+msgid "Select an AP or enter its MAC or unique IP address and press Enter. Assignments use the MAC address."
+msgstr "选择 AP，或输入其 MAC 地址或唯一匹配的 IP 地址后按回车键。分配设置按 MAC 地址保存。"
 
 msgid "Search access points"
 msgstr "搜索接入点"
@@ -675,6 +675,9 @@ msgstr "SSID 客户端上限"
 
 msgid "0 · Device default. Legacy supports up to 16 clients."
 msgstr "0 · 设备默认值。旧版 AP 最多支持 16 个客户端。"
+
+msgid "Stop broadcasting the network name (SSID). To connect, enter the exact name manually."
+msgstr "停止广播网络名称（SSID）。连接时需手动输入准确的网络名称。"
 
 msgid "Hidden"
 msgstr "隐藏"
@@ -1012,14 +1015,17 @@ msgstr "设备信息"
 msgid "Save"
 msgstr "保存"
 
-msgid "Advanced network settings"
-msgstr "高级网络设置"
+msgid "No hardware details reported by this AP."
+msgstr "此 AP 未上报硬件信息。"
 
-msgid "Advanced security"
-msgstr "高级安全设置"
+msgid "General settings"
+msgstr "常规设置"
 
-msgid "Advanced radio settings"
-msgstr "高级射频设置"
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "Traffic"
+msgstr "流量"
 
 msgid "Weak signal controls"
 msgstr "弱信号控制"
@@ -1357,11 +1363,11 @@ msgstr "每周开放时段（UTC）"
 msgid "Availability and admission"
 msgstr "开放时段与准入规则"
 
-msgid "Comma-separated MAC addresses. Leave empty for no additional restriction. Controller rules still apply."
-msgstr "用英文逗号分隔 MAC 地址。留空表示不额外限制。控制器规则仍然生效。"
+msgid "Choose clients or enter MAC addresses. Leave empty for no additional restriction. Controller rules still apply."
+msgstr "选择客户端或输入 MAC 地址。留空表示不额外限制。控制器规则仍然生效。"
 
-msgid "Comma-separated MAC addresses. Declines take priority. Existing connections stay active."
-msgstr "用英文逗号分隔 MAC 地址。拒绝规则优先，现有连接不受影响。"
+msgid "Choose clients or enter MAC addresses. Declines take priority. Existing connections stay active."
+msgstr "选择客户端或输入 MAC 地址。拒绝规则优先，现有连接不受影响。"
 
 msgid "Move assignments"
 msgstr "迁移分配规则"
@@ -1401,3 +1407,72 @@ msgstr "试调发射功率"
 
 msgid "On busy shared channels, try one level less on one AP with strong client signals. Check coverage before keeping the change. A dash means no trial is suggested."
 msgstr "在繁忙的共用信道上，可选择一台客户端信号都较强的接入点，将发射功率降低一级。请确认覆盖范围后再决定是否保留。横线表示暂无调整建议。"
+
+msgid "Listen on IPv6"
+msgstr "监听 IPv6"
+
+msgid "Also accept IPv6 unicast on the selected device. IPv4 is still required. Changing this restarts the controller."
+msgstr "同时在所选设备上接收 IPv6 单播。仍需 IPv4。更改此项将重启控制器。"
+
+msgid "Save AP traffic history"
+msgstr "保存接入点流量历史"
+
+msgid "Keep one hour of AP rates across restarts. Writes to storage hourly, on shutdown and when forgetting an AP. Leave off for RAM only."
+msgstr "重启后保留一小时的接入点速率记录。每小时、关机或忘记接入点时写入存储。关闭时仅使用内存。"
+
+msgid "Check AP history storage"
+msgstr "请检查接入点历史记录存储"
+
+msgid "Configured radio capacity exceeds the reported limit"
+msgstr "设置的射频客户端上限超过上报值"
+
+msgid "The AP did not report this band. Check the network assignment."
+msgstr "接入点未上报此频段。请检查网络分配。"
+
+msgid "Configuration warnings"
+msgstr "配置警告"
+
+msgid "Acknowledged"
+msgstr "已确认"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "WLAN status"
+msgstr "无线网络状态"
+
+msgid "Matching radio and WLAN IDs only. A client count cannot confirm the SSID or security settings."
+msgstr "仅按射频和无线网络编号匹配。客户端数量无法确认 SSID 或安全设置。"
+
+msgid "Desired"
+msgstr "期望状态"
+
+msgid "Last action"
+msgstr "上次操作"
+
+msgid "Reported clients"
+msgstr "上报客户端数"
+
+msgid "Present"
+msgstr "应存在"
+
+msgid "Absent"
+msgstr "应移除"
+
+msgid "AP traffic history"
+msgstr "接入点流量历史"
+
+msgid "Last report per minute for up to one hour. Rates sum the reporting radios. Missing minutes have no sample."
+msgstr "保留最近一小时内每分钟的最后一次上报。速率为上报射频的合计值。未上报的分钟无数据。"
+
+msgid "Clients / limit"
+msgstr "客户端数 / 上限"
+
+msgid "Check the reported band assignment."
+msgstr "请检查上报的频段分配。"
+
+msgid "At least 75% of the configured client limit"
+msgstr "客户端数已达到配置上限的 75% 或以上"
+
+msgid "Check nearby AP coverage and channel load before moving clients."
+msgstr "迁移客户端前，请检查附近接入点的覆盖范围和信道负载。"

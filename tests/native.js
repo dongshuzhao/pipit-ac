@@ -3,14 +3,16 @@ const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
 const net = require('node:net');
-const udp = require('node:dgram').createSocket('udp4');
+const ipv6=process.env.PIPIT_TEST_IPV6==='1';
+const host=ipv6?'::1':'127.0.0.1';
+const udp = require('node:dgram').createSocket(ipv6?'udp6':'udp4');
 const {once} = require('node:events');
 const delay = ms => new Promise(r=>setTimeout(r,ms));
 const dir = fs.mkdtempSync('/tmp/pipit-native-');
 const file = dir+'/config.json', sock = dir+'/control';
 const exe=process.argv.slice(2);
 const driver=process.env.PIPIT_TEST_DRIVER||'modern';
-const main={type:'controller',interface:'lo',monitor:1,warn1:-70,grace:0};
+const main={type:'controller',interface:'lo',ipv6:+ipv6,persist_history:driver==='modern'?1:0,monitor:1,warn1:-70,grace:0};
 const wlan={type:'wlan',slot:'radio1_wlan1',profile:'default',ssid:'Lab',key:'secret-for-test'};
 
 const id='02:00:00:00:00:01';
@@ -89,7 +91,7 @@ function discoveryElement(id, value) {
  header.writeUInt16BE(value.length,2);
  return Buffer.concat([header,value]);
 }
-function discover(extra=Buffer.alloc(0)){
+function discover(extra=Buffer.alloc(0),modelName='',revision=0){
  const h=Buffer.from('00104300000000000000000101000000','hex');
  const tlv=discoveryElement;
  // Use the field lengths observed in stock discovery, with synthetic values.
@@ -97,17 +99,17 @@ function discover(extra=Buffer.alloc(0)){
   tlv(1,Buffer.alloc(16)),tlv(4,Buffer.from(id.replaceAll(':',''),'hex'))]);
  const descriptorField=(id,value)=>Buffer.concat([Buffer.alloc(4),tlv(id,value)]);
  const descriptor=Buffer.concat([Buffer.alloc(6),
-  descriptorField(0,Buffer.from('00030002','hex')),
+  descriptorField(0,revision?Buffer.from([0,revision,0,0]):Buffer.from('00030002','hex')),
   descriptorField(1,Buffer.from('00010002000307e8010200000007','hex')),
   descriptorField(2,Buffer.alloc(4))]);
  const vendor=(subtype,value)=>Buffer.concat([Buffer.from('123456780000','hex'),tlv(subtype,value)]);
- const model=Buffer.alloc(24);
- model.write(driver==='modern'?'TL-XAP3000GI-PoE':'TL-AP306I-PoE');
+ const model=Buffer.alloc(Math.max(24,Buffer.byteLength(modelName)+1));
+ model.write(modelName||(driver==='modern'?'TL-XAP3000GI-PoE':'TL-AP306I-PoE'));
  const message=Buffer.concat([h,tlv(20,Buffer.alloc(1)),tlv(38,board),tlv(39,descriptor),
   tlv(41,Buffer.alloc(1)),tlv(1048,Buffer.alloc(5)),tlv(1048,Buffer.alloc(5)),
   tlv(44,Buffer.alloc(1)),tlv(37,vendor(0,Buffer.alloc(4))),tlv(37,vendor(26,model)),extra]);
  message.writeUInt16BE(message.length-13,13);
- udp.send(message,5246,'127.0.0.1');
+ udp.send(message,5246,host);
 }
 async function exercise(){
  if(driver==='probe'){
@@ -128,6 +130,7 @@ async function exercise(){
  for(const bad of [
   ...['11@09:00-17:00','0@00:00-01:00','1@24:00-11:12','1@00:00-00:00','1@08:60-22:00']
    .map(schedule=>[main,{...wlan,schedule}]),
+  [{...main,ipv6:2}],[{...main,persist_history:'invalid'}],
   [main,{...wlan,deny_mac:[id,id]}],[main,{...wlan,allow_mac:'bad'}],
   [main,{...rf,mode:'bgn'}],[main,{...rf,power:11}],
   [main,{...rf,power:0}],[main,{...rf,width:160}],[main,{...rf,ap:id,width:160,channel:149}],
@@ -204,6 +207,8 @@ async function exercise(){
  const device=async()=> (await call('status')).devices[0];
  const discovered=await device();
  assert.equal(discovered.hardware,'3.2');
+ assert.equal(discovered.source_ip,host);
+ assert.equal((await call('status')).ipv6,ipv6);
  assert.equal(discovered.firmware,'1.2.3 Build 20240102 Rel.7');
  assert.equal(discovered.capabilities,undefined);
  const badCount=report(),badLen=report(),duplicate=report();
@@ -216,6 +221,26 @@ async function exercise(){
  assert.equal((await device()).invalid_capabilities,6);
  assert.equal((await device()).capabilities,undefined);
  if(driver==='modern'){
+  // Model-specific limits from firmware, using generated reports and no device identifiers.
+  for(const [model,capacity,revision] of [[1323088867,8,1],[1998006637,7,2]]) {
+   const fixture=report(2);
+   fixture.writeUInt32BE(model,18);
+   fixture[16]=revision;
+   for(const band of [0,1]){
+    const off=fixture.indexOf(Buffer.from([band,10,0,0,1,2,0,7,2,2,1,0]));
+    assert(off>0);
+    fixture[off+7]=capacity;
+    fixture.writeUInt16BE(128,off+10);
+   }
+   const label=revision===1?'TL-XAP1807GC-PoE/DC':'TL-XAP3000GI-PoE 易展版';
+   discover(fixture,label,revision);await delay(250);
+   const simulated=await device(), caps=simulated.capabilities;
+   assert.equal(simulated.model,label);
+   assert.equal(simulated.hardware,revision+'.0');
+   assert.equal(caps.hardware,simulated.hardware);
+   assert.equal(caps.model_id,model);
+   assert.deepEqual(caps.radios.map(r=>[r.max_ssids,r.max_stations]),[[capacity,128],[capacity,128]]);
+  }
   // Synthetic version-0 report built from the two 7AP radio declarations.
   discover(report(2,0,false,true));await delay(250);
   const seven=(await device()).capabilities;
@@ -285,6 +310,7 @@ async function exercise(){
  assert.equal(preview.warnings.find(w=>w.code==='ssid_limit').reported,1);
  assert.equal(preview.warnings.filter(w=>w.code==='station_limit').length,2);
  assert.equal(preview.warnings.some(w=>w.code==='wpa3_unavailable'),driver==='modern');
+ assert.equal(preview.warnings.some(w=>w.code==='radio_limit'),driver==='modern');
  assert(preview.warnings.every(w=>w.source==='discovery'));
  assert.equal(preview.commands.filter(x=>x.command==='wlan').length,2);
  if(driver==='modern'){
@@ -302,7 +328,7 @@ async function exercise(){
  config([...rows,{...wlan,profile:'extra'}]);server.kill('SIGHUP');await delay(400);
  assert((await call('status')).profiles.includes('extra'));
  // Only relay the CAPWAP transport prefix. OpenSSL handles both ends of DTLS.
- proxy.on('message',(packet,r)=>{peer=r;udp.send(Buffer.concat([Buffer.from([1,0,0,0]),packet]),5246,'127.0.0.1');});
+ proxy.on('message',(packet,r)=>{peer=r;udp.send(Buffer.concat([Buffer.from([1,0,0,0]),packet]),5246,host);});
  proxy.bind(0,'127.0.0.1');await once(proxy,'listening');
  const timedOut=driver==='probe' && process.env.PIPIT_TEST_DTLS_TIMEOUT==='1' ? 1 : 0;
  if(timedOut){
@@ -714,6 +740,10 @@ async function exercise(){
  const beforeStats=await device();
  await stationEvent(84,sample.toString('hex'));
  const statsAP=await device(), snap=statsAP.statistics;
+ assert.deepEqual(statsAP.rate_history.at(-1).slice(1),[12345,67890]);
+ assert(statsAP.reconciliation.length>0);
+ assert(statsAP.reconciliation.every(row=>row.reported_clients===undefined));
+ assert(!JSON.stringify(statsAP.reconciliation).includes(wlan.key));
  if(driver==='modern'){
   assert.deepEqual(statsAP.radios.map(r=>[r.reported_channel,r.channel_match]),[[11,true],[149,false]]);
   const amb=Buffer.from(sample);amb[75]=6;
@@ -733,6 +763,14 @@ async function exercise(){
  const afterStats=await device();
  assert.equal(afterStats.rejected,statsAP.rejected+3);
  assert.deepEqual(afterStats.statistics.radios,snap.radios);
+ const matched=Buffer.from(sample);
+ matched.set([1,1],106);
+ matched.writeUInt16BE(0,114);
+ await stationEvent(84,matched.toString('hex'));
+ const matchedAP=await device();
+ assert.equal(matchedAP.reconciliation.find(r=>r.slot==='radio1_wlan1').reported_clients,0);
+ assert.equal(matchedAP.reconciliation.find(r=>r.slot==='radio1_wlan2').reported_clients,undefined);
+ assert.equal(new Set(matchedAP.rate_history.map(p=>Math.floor(p[0]/60))).size,matchedAP.rate_history.length);
  const moved=await stationEvent(2,guest+'000000022000');
  assert.equal(moved.subarray(38).toString('hex'),guest+'00000000000000022000');
  assert.equal((await call('status')).devices[0].stations[0].ssid,'Guest');
@@ -1003,6 +1041,15 @@ async function exercise(){
  await start();
  assert.equal((await device()).statistics,undefined);
  assert.equal((await device()).multi_link_requests,undefined);
+ const restoredAP=await device();
+ assert.equal(!!restoredAP.rate_history,driver==='modern');
+ assert(restoredAP.reconciliation.some(row=>row.slot==='radio1_wlan2' && !row.desired && !row.result));
+ assert.equal(fs.existsSync(dir+'/native.json.history'),driver==='modern');
+ if(driver==='modern'){
+  const history=fs.readFileSync(dir+'/native.json.history','utf8');
+  assert(!history.includes(wlan.key) && !history.includes('Lab'));
+  assert.equal(fs.statSync(dir+'/native.json.history').mode&0o077,0);
+ }
  const cleanup=await call('preview',driver);
  assert(cleanup.commands.some(c=>c.command==='delete_wlan' && c.slot==='radio1_wlan2'));
  // After all networks and overrides are gone, a managed Modern AP still
@@ -1010,15 +1057,27 @@ async function exercise(){
  await stop();
  const savedState=JSON.parse(fs.readFileSync(dir+'/native.json','utf8'));
  assert.equal(savedState.devices[id].managed_wireless,driver==='modern');
- if(driver==='modern')savedState.devices[id].managed_slots=[];
+ if(driver==='modern'){
+  savedState.devices[id].managed_slots=[];
+  const at=Math.floor(Date.now()/1000)-2;
+  fs.writeFileSync(dir+'/native.json.history',JSON.stringify([[id,at-3601,5,6],[id,at,7,8],[id,at+600,9,10]]));
+ }
  fs.writeFileSync(dir+'/native.json',JSON.stringify(savedState));
  config([main]);
  await start();
+ if(driver==='modern')assert.deepEqual((await device()).rate_history.map(row=>row.slice(1)),[[7,8]]);
  const emptyPlan=await call('preview',driver);
  assert.equal(emptyPlan.commands.some(c=>c.element===118),driver==='modern');
  assert(!JSON.stringify(cleanup).includes(wlan.key));
  assert((await call('forget',id)).ok);
  await stop();
+ if(driver==='modern'){
+  assert.deepEqual(JSON.parse(fs.readFileSync(dir+'/native.json.history')),[]);
+  fs.writeFileSync(dir+'/native.json.history','bad');
+  await start();
+  assert.equal((await call('status')).history_error,true);
+  await stop();
+ }
  const destination='02:00:00:00:00:12';
  const info=savedState.devices[id].info;
  const status={devices:[{...info,status:'adopted',connected:false},
@@ -1036,6 +1095,32 @@ async function exercise(){
  assert.equal(replacement.source_ip,undefined);
  assert((await call('preview',driver,destination)).commands.some(c=>c.ssid==='Lab'));
  await stop();
+ // Check the private rollback copy using the same controller binary.
+ config(JSON.parse(fs.readFileSync(output+'/rollback/config.json')));
+ fs.copyFileSync(output+'/rollback/native.json',dir+'/native.json');
+ await start();
+ assert.equal((await device()).identity,id);
+ assert.equal((await call('status')).discovery_only,true);
+ await stop();
+ if(driver==='modern'){
+  // Exercise the shared checkpoint bound across 32 independent APs.
+  const devices={},samples=[],now=Math.floor(Date.now()/1000)-5;
+  for(let i=1;i<=32;i++){
+   const identity='02:00:00:00:00:'+i.toString(16).padStart(2,'0');
+   devices[identity]={info:{identity,base_mac:identity},driver:'probe',profiles:['default']};
+   for(let j=31;j>=0;j--)samples.push([identity,now-j*60,100+j,200+j]);
+  }
+  fs.writeFileSync(dir+'/native.json',JSON.stringify({version:2,devices}));
+  for(const overflow of [false,true]){
+   if(overflow)samples.push(samples[0]);
+   fs.writeFileSync(dir+'/native.json.history',JSON.stringify(samples));
+   await start();
+   const status=await call('status');
+   assert.equal(status.history_error,overflow);
+   assert.equal(status.devices.reduce((n,a)=>n+(a.rate_history?.length||0),0),overflow?0:1024);
+   await stop();
+  }
+ }
  console.log(driver,'Validation, CLI, discovery, adoption, profiles, persistence, reload, DTLS 1.2, echo, configuration and association passed');
 }
 const proxy=require('node:dgram').createSocket('udp4');

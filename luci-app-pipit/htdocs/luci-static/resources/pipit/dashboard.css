@@ -22,6 +22,11 @@
 	gap: .5rem;
 }
 
+.pipit-dialog .cbi-tabmenu.pipit-tabs {
+	flex-wrap: wrap;
+	margin-inline: 0;
+}
+
 .pipit-view .cbi-tabmenu.pipit-tabs {
 	display: flex;
 	position: relative;
@@ -33,12 +38,12 @@
 	scrollbar-width: thin;
 }
 
-.pipit-view .pipit-tabs > li {
+:is(.pipit-view, .pipit-dialog) .pipit-tabs > li {
 	flex: none;
 	max-width: none;
 }
 
-.pipit-view .pipit-tabs > li > a {
+:is(.pipit-view, .pipit-dialog) .pipit-tabs > li > a {
 	max-block-size: 100%;
 	box-sizing: border-box;
 	display: flex;
@@ -338,6 +343,11 @@
 	box-sizing: border-box;
 }
 
+:is(.pipit-dialog, .pipit-controller) .cbi-dynlist {
+	inline-size: min(25rem, 100%);
+	min-inline-size: 0;
+}
+
 .pipit-dialog [hidden] {
 	display: none !important;
 }
@@ -366,13 +376,19 @@
 	grid-column: 2;
 }
 
-.pipit-options label, .pipit-strategies label, .pipit-picker label {
+.pipit-day > label, .pipit-options > label, .pipit-strategies label, .pipit-picker label {
 	cursor: pointer;
 	padding-block: .3rem;
 }
 
-.pipit-options label {
+.pipit-options > label {
 	min-inline-size: 3rem;
+}
+
+.pipit-day {
+	display: inline-flex;
+	align-items: center;
+	gap: .35rem;
 }
 
 .pipit-picker {
@@ -402,6 +418,10 @@
 .pipit-dialog .pipit-toolbar.right {
 	margin-block-start: 1rem;
 	justify-content: flex-end;
+}
+
+.pipit-dialog [data-section-id="pipit-radio-editor"] .cbi-value-field select {
+	inline-size: 19rem;
 }
 
 .pipit-dialog :is(input,select) {
@@ -586,20 +606,6 @@
 .pipit-device-header :is(.pipit-device-icon, .pipit-ap-icon) {
 	inline-size: 3rem;
 	block-size: 3rem;
-}
-
-.pipit-dialog details {
-	border-block-start: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-}
-
-.pipit-dialog details > summary {
-	cursor: pointer;
-	padding-block: .8rem;
-	font-weight: 600;
-}
-
-.pipit-dialog details[open] {
-	padding-block-end: .8rem;
 }
 
 .pipit-manage-controls .cbi-value-field > .pipit-toolbar > :first-child {

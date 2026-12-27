@@ -27,6 +27,7 @@
 .env
 .env.*
 native.json
+native.json.history
 pipit-events.json
 controls.json
 report.md

@@ -23,6 +23,7 @@ test: $(BIN)
 	@set -e; for mode in probe legacy modern; do \
 	  PIPIT_TEST_DRIVER=$$mode node tests/native.js $(RUNNER) $(BIN); \
 	done
+	PIPIT_TEST_IPV6=1 PIPIT_TEST_DRIVER=probe node tests/native.js $(RUNNER) $(BIN)
 
 .PHONY: source
 source:

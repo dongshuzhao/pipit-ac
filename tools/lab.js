@@ -168,7 +168,7 @@ function observer() {
       epoch++;
     }
     return {
-      controller: epoch, passive: s.discovery_only,
+      controller: epoch, ipv6:s.ipv6===true, history_error:s.history_error===true, passive: s.discovery_only,
       meshInventory: meshInventory(s.devices),
       allowlist_active: s.allowlist_active === true,
       temporary_blocks: Array.isArray(s.temporary_blocks) ? s.temporary_blocks.length : 0,
@@ -194,6 +194,11 @@ function observer() {
           slot: slot(d.provision_failure.slot), code: number(d.provision_failure.code),
           completed: number(d.provision_failure.completed), skipped: number(d.provision_failure.skipped)
         } : null,
+        rate_samples: Array.isArray(d.rate_history) ? d.rate_history.length : 0,
+        reconciliation: Array.isArray(d.reconciliation) ? d.reconciliation.map(r=>({
+          slot:slot(r.slot),desired:r.desired===true,action:pick(r.action,['set','delete']),
+          result:outcome(r.result),reported_clients:number(r.reported_clients)
+        })) : [],
         power_levels: Array.isArray(d.radios) ? d.radios.map(r=>{
           const n=Number(r?.configured_power);
           return Number.isInteger(n) && n>=1 && n<=10 ? n : null;
@@ -265,12 +270,13 @@ async function main([cmd, arg, duration, ...extra]) {
     const {simulate}=require('./lab-sim');
     return console.log(JSON.stringify(simulate(JSON.parse(fs.readFileSync(0)))));
   }
-  if (['roam-plan','iptv-plan','replace-plan','reconcile-plan'].includes(cmd)) {
+  if (['balance-plan','roam-plan','iptv-plan','replace-plan','reconcile-plan'].includes(cmd)) {
     if (duration || (arg && cmd!=='replace-plan')) throw Error();
     const plans=require('./lab-plans');
     const plan=JSON.parse(fs.readFileSync(0));
     const summary=cmd==='replace-plan'?plans.replacement(plan,arg):
       cmd==='reconcile-plan'?plans.reconcile(plan):
+      cmd==='balance-plan'?plans.balance(plan):
       cmd==='roam-plan'?plans.roam(plan):plans.iptv(plan);
     return console.log(JSON.stringify(summary));
   }
@@ -293,7 +299,7 @@ async function main([cmd, arg, duration, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | simulate | reconcile-plan | roam-plan | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

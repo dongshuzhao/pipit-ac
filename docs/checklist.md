@@ -107,8 +107,8 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E08 | On an idle managed AP toggle LED, observe physically, then restore it. | Record physical effect and last command result separately from unchanged provisioning outcome. | U |
 | E09 | After writes finish, cycle only AP power. Repeat separately with a data-only interruption if possible. | Record whether PoE stayed up, session expiry, rejoin, retained WLANs and fresh client mapping. | U |
 | E10 | Observe 30 minutes idle, then reconnect C1. | Record reconnect count, memory change, errors and client usability. Extend overnight separately. | U |
-| E11 | With an authorized client, compare AP Details, Overview and local radio observations during traffic and idle time. | Record type 84 presence, age, radio and WLAN counts, measured channel agreement and rate source. Check expiry after a reporting gap and absence after disconnect. Mark missing samples unobserved. | |
-| E12 | In an isolated, already configured multi-link lab, observe a request in Probe. Compare AP Details with the test client. | Record device and link counts, repeated request replacement and 120-second expiry. Verify the request alone creates no association or WLAN write. Mark unavailable if no report arrives. | |
+| E11 | With an authorized client, compare **AP Details → Traffic**, Overview and local radio observations during traffic and idle time. | Record type 84 presence, age, radio and WLAN counts, measured channel agreement and rate source. Check expiry after a reporting gap and absence after disconnect. Mark missing samples unobserved. | |
+| E12 | In an isolated, already configured multi-link lab, observe a request in Probe. Compare **AP Details → Multi-link requests** with the test client. | Record device and link counts, repeated request replacement and 120-second expiry. Verify the request alone creates no association or WLAN write. Mark unavailable if no report arrives. | |
 | E13 | Apply a shared untagged SSID to one isolated Modern dual-band AP. Test each band separately, then retain one band. | Check both slot results, client association and traffic on each band, then verify removal and continued service on the retained band. | |
 | E14 | On a spare Modern AP, vary mode, width and power separately. | Compare preview, controller status and independent client observations. Restore each setting. | |
 | E15 | On an isolated managed AP, add a spare client to the deny list and test a new association, then remove the entry. | Record refusal count, actual join outcome, unaffected control client and recovery. | |
@@ -132,6 +132,11 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E33 | Compare mesh and transfer rehearsals with E21 and E23 inventory. | Separate consent, acceptance and observed parent. Record model, revision and version independently. No pairing or flashing. | |
 | E34 | Compare an independently documented port map with the offline mask rehearsal. | Check protected ports, changed count and simulated restoration. Preserve E24 as the physical forwarding test. | |
 | E35 | Compare existing radio state reports and measured traffic with radio and limits rehearsals. | Record band, direction, time window and units. A model cannot verify AP rate enforcement or a radio change. | |
+| E36 | Compare WLAN status with an independently verified SSID and client count after a change and reconnect. | Record intent, acknowledgement, raw IDs, unknowns and actual client access separately. | |
+| E37 | Check AP traffic history across a gap, restart and clock correction. | Compare last samples with type 84 sums. Check RAM defaults, optional file size, permissions and storage warnings. | |
+| E38 | Compare join and discovery reports with the model label. | Check revisions, missing bands, per-radio limits, mixed-mode warnings and conflicting reports. | |
+| E39 | On an isolated dual-stack device compare IPv4-only and IPv6-enabled operation. | Verify listeners, firewall scope, chosen source address and join. Record unsupported discovery paths explicitly. | |
+| E40 | Rehearse a replacement draft and compare a separate balancing trial with observed moves. | Check changed session rejection and rollback file isolation. Verify candidate measurements and capacity before any manual action. | |
 
 ### OpenWrt and LuCI
 
