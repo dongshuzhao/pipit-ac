@@ -107,6 +107,12 @@ try {
     d.reconciliation[0].desired,d.reconciliation[0].action]),
     [[true,[slot2,slot3],false,'set'],[false,[slot3],false,'delete']]);
   assert(!JSON.stringify(schedulePeers).includes(secret));
+  const failure={step:"delete",slot:slot3,code:0xfffffffe,completed:1,skipped:2};
+  const rejected=observer()({...state,devices:[{...state.devices[0],result_code:failure.code,
+    provision_failure:failure,recovery:{set:[],delete:[slot3],ready:true}}]}).devices[0];
+  assert.deepEqual(rejected.provision_failure,failure);
+  assert.equal(rejected.code,failure.code);
+  assert.deepEqual(rejected.recovery.delete,[slot3]);
   assert.equal(snapshotDevice.declined_requests,2);
   assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});
   assert.equal(snapshotDevice.stations[0].moves,2);

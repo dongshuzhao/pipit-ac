@@ -405,6 +405,12 @@ The temporary WLAN expires at 00:02 UTC during downtime. A new controller reads 
 
 The fixture enters at the in-memory DTLS session and control handler. It skips address discovery and models successful deletes even for absent slots. A real AP may reject that operation. Type 118 checks the managed service list only. For an authorized isolated restart, record rediscovery, delete results, independent scans of managed and unmanaged services, and the first fresh client binding. Avoid inducing packet loss on hardware.
 
+### Rejected deletes for absent WLANs
+
+Run `make -j1 test-recovery` for Legacy and Modern. The fixture confirms a base WLAN and interrupts provisioning before two additional WLANs reach the simulated AP. The controller has already saved both slots. With both WLANs removed from the desired configuration, the first recovery delete fails. Reapply confirms that delete and fails on the second. On restart only the second delete remains. Another rejection stops the queue until reload and a successful reply. The fixture checks the failure step, skipped work, empty active bindings, retained unmanaged service and final saved ownership.
+
+The synthetic responses 3, 4294967294 and 4294967295 test result handling. None is an established missing-WLAN code. The default Modern loopback test also checks that an explicit 4294967294 is reported as a failure. Run `PIPIT_TEST_TIMEOUT=1 make -j1 test` to compare genuine retry exhaustion. If a removal fails during an authorized isolated test, record the sanitized result and independently verify service. Avoid inducing failures or assuming the WLAN is absent.
+
 ### Queue interruption matrix
 
 Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.

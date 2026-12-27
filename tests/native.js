@@ -1179,18 +1179,21 @@ async function exercise(){
  const update=await take();
  assert.equal((await device()).statistics,undefined);
  const reject=Buffer.from(update[11]===1?'00104300000000000033dd0200000b000021000400000003':'00104300000000000000000800000b000021000400000003','hex');
+ // A wire value with the same low bits as the local timeout is still a reply.
+ const rejectionCode=driver==="modern"?0xfffffffe:3;
+ reject.writeUInt32BE(rejectionCode,reject.length-4);
  reject[12]=(update[12]+1)%256;
  tls.stdin.write(reject);await delay(100);
  assert.equal((await call('status')).devices[0].apply_status,'pending');
  reject[12]=update[12];tls.stdin.write(reject);await delay(150);
  const failed=(await call('status')).devices[0];
  assert.equal(failed.apply_status,'failed');
- assert.equal(failed.result_code,3);
+ assert.equal(failed.result_code,rejectionCode);
  assert.equal(failed.provision_status,'failed');
  assert.equal(failed.remaining,0);
  assert.deepEqual(failed.recovery.set,['radio1_wlan1','radio1_wlan2']);
  assert.equal(failed.recovery.ready,true);
- assert.equal(failed.provision_failure.code,3);
+ assert.equal(failed.provision_failure.code,rejectionCode);
  assert.equal(failed.provision_failure.completed,0);
  assert(failed.provision_failure.skipped>0);
  assert.equal(failed.provision_failure.step,update[11]===1?'set':'country');
@@ -1231,6 +1234,7 @@ async function exercise(){
   for(let i=0;i<4;i++)assert.deepEqual(await take(),sent);
   const timeoutState=(await call('status')).devices[0];
   assert.equal(timeoutState.apply_status,'timed_out');
+  assert.equal(timeoutState.result_code,-2);
   assert.equal(timeoutState.remaining,0);
  }
  // A closed window deletes the relocated slot. A policy-only edit

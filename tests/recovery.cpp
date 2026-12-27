@@ -527,6 +527,83 @@ void restartFleet(const string &path) {
   cout << "Four staggered rejoins across two restarts passed" << endl;
 }
 
+void absentDeletes(const string &path, bool modern) {
+  auto base = network(first,"Base");
+  J rows = J::array({J{{"type","controller"},{"interface","lo"}},base});
+  Config reduced(rows);
+  rows.push_back(network(stale,"Unsent"));
+  rows.push_back(network(added,"Skipped"));
+  fs::remove(path);
+  Inventory ap{{foreign,"External"}};
+  const Inventory expected{{foreign,"External"},{first,"Base"}};
+  auto plan = [&](Steps steps) {
+    if (modern) steps.push_back("118");
+    return steps;
+  };
+  {
+    Controller ac(Config(rows),path,"");
+    auto &a = ac.aps[id];
+    a.info = {{"identity",id}};
+    a.adopted = true;
+    a.driver = modern ? "modern" : "legacy";
+    auto &s = connectAP(ac,id);
+    s.remote.ss_family = AF_INET;
+    ac.control(id,msg(9,1));
+    expect(s,plan({"+"+first,"+"+stale,"+"+added}));
+    acknowledge(ac,ap);
+    // Drop the next frame before delivery and discard the controller.
+    require(ap==expected,"unexpected initial inventory");
+  }
+  auto reject = [&](Controller &ac, const string &key, uint32_t code, int completed) {
+    auto &a = ac.aps.at(id);
+    auto &s = *a.session;
+    require(!ap.count(key) && !s.q.empty() && step(s.q.front())=="-"+key,
+            "expected absent slot removal");
+    auto skipped = s.q.size()-1;
+    acknowledge(ac,ap,code);
+    auto d = ac.status().at("devices").at(0);
+    require(s.provisionResult=="failed" && !s.configured && d.at("result_code")==code &&
+            d.at("provision_failure")==J{{"step","delete"},{"slot",key},{"code",code},
+                                         {"completed",completed},{"skipped",skipped}},
+            "explicit delete rejection misreported");
+    auto remove = key==stale ? J::array({stale,added}) : J::array({added});
+    require(d.at("recovery")==J{{"ready",true},{"set",J::array({first})},{"delete",remove}} &&
+            a.managed.slots.count(key) && ap==expected,"lost uncertain deletion");
+    ac.tick();
+    require(s.q.empty() && ac.associations().at("associations").empty(),
+            "rejection started retry or published clients");
+  };
+  {
+    Controller ac(reduced,path,"");
+    auto &s = connectAP(ac,id);
+    s.remote.ss_family = AF_INET;
+    ac.control(id,msg(9,1));
+    expect(s,plan({"-"+stale,"-"+added,"+"+first}));
+    reject(ac,stale,3,0);
+    ac.call({{"method","reapply"},{"identity",id}});
+    expect(s,plan({"-"+stale,"-"+added,"+"+first}));
+    acknowledge(ac,ap);
+    reject(ac,added,0xfffffffeu,1); // Distinct from the local timeout sentinel.
+  }
+  {
+    Controller ac(reduced,path,"");
+    auto &a = ac.aps.at(id);
+    require(a.managed.slots==set<string>{first,added},"wrong removal checkpoint");
+    auto &s = connectAP(ac,id);
+    s.remote.ss_family = AF_INET;
+    ac.control(id,msg(9,1));
+    expect(s,plan({"-"+added,"+"+first}));
+    reject(ac,added,0xffffffffu,0);
+    ac.reload(reduced);
+    expect(s,plan({"-"+added,"+"+first}));
+    finish(ac,ap);
+    require(ap==expected && s.provisionFailure.is_null(),"retry failed to converge");
+  }
+  Controller restored(reduced,path,"");
+  require(restored.aps.at(id).managed.slots==set<string>{first},"confirmed delete replayed");
+  cout << (modern ? "Modern" : "Legacy") << " absent delete recovery passed" << endl;
+}
+
 void schedules(const string &path) {
   auto night = network(added, "Night");
   night["schedule"] = "7@22:00-06:00";
@@ -592,6 +669,8 @@ int main(int argc, char **argv) {
       churn::run(path);
       return 0;
     }
+    absentDeletes(path,false);
+    absentDeletes(path,true);
     fleet(path);
     restartFleet(path);
     midnight(path,false);

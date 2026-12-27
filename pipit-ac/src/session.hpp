@@ -297,7 +297,9 @@ struct Session {
   map<int, unsigned> elements;
   int duplicates = 0, rejected = 0, nextSequence = 1;
   string phase = "dtls", operation;
-  int lastCode = 0;
+  // Preserve all unsigned 32-bit AP results alongside local errors
+  // (-1 for invalid or missing results, -2 for retry exhaustion).
+  int64_t lastCode = 0;
   bool configured = false;
   void recheckAdmissions() {
     for (auto &c : recent)
@@ -364,7 +366,7 @@ struct Session {
     else
       transmit();
   }
-  void finishStep(int code) {
+  void finishStep(int64_t code) {
     auto &a = q.front();
     lastCode = code;
     if (u(a, 11) == 1) {
@@ -404,7 +406,7 @@ struct Session {
     bool wlan = u(q.front(), 11) == 1;
     if (u(m, 11) != (wlan ? 2 : 8) || num(m, 9) != (wlan ? 0x33dd : 0))
       return;
-    int code = -1;
+    int64_t code = -1;
     bool seen = false;
     for (auto &[k, v] : fields(m, 16)) {
       if (k != 33)
@@ -414,7 +416,7 @@ struct Session {
         break;
       }
       seen = true;
-      code = int(wide(v, 0));
+      code = wide(v, 0);
     }
     if (!code && wlan && num(q.front(), 16) == 1027) {
       unsigned radio = u(q.front(), 20), index = u(q.front(), 21);

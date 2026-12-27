@@ -98,7 +98,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.7 Staggered rejoins
 
-[Two controller restarts](docs/testing.md#staggered-rejoins) cover independent AP inventories, partial queues, a schedule change during downtime and fresh client ownership. Next test rejection of a recovery delete for a slot that was never installed. Keep ownership until removal is confirmed.
+[Two controller restarts](docs/testing.md#staggered-rejoins) cover independent AP inventories, partial queues, a schedule change during downtime and fresh client ownership.
+
+## P8.8 Rejected recovery deletes
+
+[Absent-slot simulation](docs/testing.md#rejected-deletes-for-absent-wlans) covers both drivers, repeated rejection, partial confirmation, restart and reload. The controller keeps rejected removals pending and preserves the full AP result code. The stock response to deleting a missing WLAN remains unknown. Next exercise a failed local checkpoint after a successful delete followed by repeated rejection on rejoin.
 
 ## Keep integrations separate
 
