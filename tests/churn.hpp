@@ -107,6 +107,24 @@ void pressure(Controller &ac, const string &owner, const string &station) {
     require(poll(fds.data(), fds.size(), 0) >= 0);
     rpc.service(fds.data(), ac, streams);
   };
+  // One immutable reply for all status requests ready together, with a
+  // barrier at an intervening operation and fresh state on the next turn.
+  {
+    const string query = "{\"method\":\"status\"}\n";
+    FD first(open(query)), second(open(query)), barrier(open("{\"method\":\"associations\"}\n")),
+       last(open(query));
+    pump();
+    auto saved = rpc.peers.at(0).snapshot;
+    require(saved && rpc.peers.at(1).snapshot == saved &&
+            rpc.peers.at(2).replying && !rpc.peers.at(3).replying, "status batch boundary");
+    ac.station(owner, {Evidence::Address,station,0,0,nullptr,"192.0.2.77",77});
+    pump();
+    auto fresh = rpc.peers.back().snapshot;
+    require(fresh && fresh != saved && saved->find("192.0.2.77") == string::npos &&
+            fresh->find("192.0.2.77") != string::npos, "snapshot reused after AP update");
+  }
+  pump();
+  require(rpc.peers.empty(), "closed batch retained");
   FD partial(open("{")), watch(open("{\"method\":\"watch\"}\n"));
   pump();
   pump();
@@ -174,10 +192,15 @@ void pressure(Controller &ac, const string &owner, const string &station) {
   require(ac.sequence == current+129, "unexpected churn transitions");
 
   FD slow(open("{\"method\":\"status\"}\n"));
+  FD twin(open("{\"method\":\"status\"}\n"));
+  pump();
+  require(rpc.peers.back().snapshot && rpc.peers.back().snapshot.use_count() == 2,
+          "large snapshot duplicated");
+  shutdown(twin, SHUT_RDWR);
   pump();
   pump();
   auto &blocked = rpc.peers.back();
-  auto length = blocked.data.size();
+  auto length = blocked.payload().size();
   require(blocked.sent && blocked.sent < length, "expected backpressure");
   FD fast(open("{\"method\":\"associations\"}\n"));
   pump();

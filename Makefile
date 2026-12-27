@@ -48,3 +48,8 @@ $(BIN)-metrics: tests/metrics.cpp tests/memory-peer.hpp $(wildcard $(SRC)/*.hpp)
 test-metrics: $(BIN)-metrics
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	  for rows in 128 1024 4096; do timeout -k 5s 90s $(RUNNER) $< "$$dir" $$rows; done
+
+# Bounded loopback latency comparison with the running controller.
+.PHONY: test-poll
+test-poll: $(BIN)
+	PIPIT_TEST_POLL=1 PIPIT_TEST_DRIVER=modern timeout -k 5s 160s node tests/native.js $(RUNNER) $(BIN)

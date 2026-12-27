@@ -30,6 +30,10 @@ The associations method exposes the controller instance, session, generation, jo
 
 The client table holds 4,096 entries. At capacity, new samples cannot allocate a row. A new join may replace the oldest departure first, then the oldest sample without join evidence. If every row has join evidence, the new identity is ignored. Display retention is a maximum. Explicit aliases are stored separately and survive row eviction.
 
+Each poll gives ready IPv4 and IPv6 AP sockets up to four datagrams each before local requests. A malformed datagram does not cancel the other sockets' turns. The listener can accept up to eight connections per turn.
+
+Consecutive status requests ready in the same poll share one immutable serialized reply with independent send offsets and deadlines. The first different operation ends sharing. Later polls always generate a fresh snapshot, even if a slow reader is still draining the previous one. The queue counts shared payloads once. Deadline checks use one timestamp at the start of local service so building a large reply cannot expire another request already ready in that batch.
+
 Local control I/O uses nonblocking reads and writes. Up to eight pending socket requests or replies share the poll loop. Each phase has a five-second deadline. Once queued reply payloads reach 4 MiB, further ordinary requests receive a busy error until space clears. Each reply is capped at 4 MiB, so the last admitted payload can bring queued data close to 8 MiB plus small errors. These limits exclude JSON construction, socket buffers and watch queues. Treat a missing final newline as a failed read. If an action loses its reply, check current state before retrying it.
 
 The daemon groups references to visible stations by AP, encodes one station at a time and queues a complete status line. Local CLI and rpcd helpers validate that line without rebuilding a full station tree. The status read timeout is ten seconds per blocking read. The five-second server request and reply deadlines still apply. Snapshot construction remains synchronous and can delay AP work. See the [bounded measurements](testing.md#metric-rich-status-measurements).

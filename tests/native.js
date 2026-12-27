@@ -885,6 +885,75 @@ async function exercise(){
   tls.stdin.write(eventFrame(type,hex,sequence++));
   return take();
  }
+ if(process.env.PIPIT_TEST_POLL==='1' && driver==='modern'){
+  // Keep one real binding, then supply 128 measured stations in small DTLS records.
+  for(let batch=0;batch<8;batch++){
+   const rows=Buffer.alloc(4+16*38);
+   rows.writeUInt32BE(16);
+   for(let j=0;j<16;j++){
+    const offset=4+j*38;
+    Buffer.from('02010000000001010202cf0201b00000000400050903','hex').copy(rows,offset);
+    rows.writeUInt16BE(1+16*batch+j,offset+4);
+    [1234,5678,11,22].forEach((v,i)=>rows.writeUInt32BE(v,offset+22+i*4));
+   }
+   assert.equal((await stationEvent(82,rows.toString('hex')))[11],10);
+  }
+  let seq=120;
+  for(const readers of [0,4]){
+   const times=[],finishes=[];
+   for(let round=0;round<6;round++){
+    const sockets=Array.from({length:readers},()=>net.connect(sock));
+    await Promise.all(sockets.map(s=>once(s,'connect')));
+    await delay(20);
+    const sent=[],returned=[];
+    const record=packet=>{if(packet[0]===1)returned.push(performance.now());};
+    udp.on('message',record);
+    const start=performance.now();
+    const results=Promise.all(sockets.map(async s=>{
+     let data='';
+     s.setEncoding('utf8');
+     s.on('data',chunk=>data+=chunk);
+     s.write('{"method":"status"}\n');
+     await once(s,'end');
+     finishes.push(performance.now()-start);
+     return data;
+    }));
+    const firstSeq=seq;
+    for(let i=0;i<8;i++){
+     await delay(8);
+     const echo=Buffer.from('00104300000000000000000d00000300','hex');
+     echo[12]=seq++;
+     const outbound=once(proxy,'message');
+     tls.stdin.write(echo);
+     await outbound;
+     sent.push(performance.now());
+    }
+    for(let i=0;i<8;i++){
+     const reply=await take();
+     assert.equal(reply[11],14);
+     assert.equal(reply[12],firstSeq+i);
+    }
+    udp.off('message',record);
+    assert.equal(returned.length,sent.length);
+    returned.forEach((time,i)=>times.push(time-sent[i]));
+    for(const text of await results){
+     const ap=JSON.parse(text).devices[0];
+     assert.equal(ap.session,current.session);
+     assert.equal(ap.stations.filter(s=>s.metrics?.rate_mbps===432).length,128);
+    }
+    assert.equal((await call('associations')).associations[0].generation,live.generation);
+   }
+   const stats=values=>{
+    values.sort((a,b)=>a-b);
+    return [.5,.95,1].map(p=>values[Math.ceil(values.length*p)-1].toFixed(1)).join('/');
+   };
+   console.log(readers,'readers, 48 echoes, median/p95/max ms',stats(times),
+    'status ms',readers?stats(finishes):'none');
+  }
+  feed.socket.destroy();
+  await stop();
+  return;
+ }
  const lab='0101020000000003', guest='0102020000000003';
  // The guest profile requests slot 1 but is relocated to slot 2.
  // A controller-only policy change must neither rekey nor revoke a binding.

@@ -357,6 +357,22 @@ One paired run used the same fixture and ARM64 musl toolchain with `-Os` under Q
 
 At the largest scale, process RSS with the fixture loaded was 44,484 KiB before and 44,468 KiB after. The respective high-water marks after building the reply were 63,552 and 46,712 KiB. Timestamps and ages can change encoded lengths slightly. Use repeated native measurements for capacity planning. The 4,096-row table bound does not guarantee successful delivery through the 4 MiB local response cap or downstream RPC limits.
 
+### AP echoes during concurrent polling
+
+Run `make -j1 test-poll` in the same isolated Linux environment as the daemon simulations. The optional target runs a Modern AP against the packaged protocol path with a 160-second timeout and five-second kill grace. Manual CI uses the packaged static executable. Use `make -j1 test-churn` for deterministic checks of shared buffers, independent disconnects, action ordering and freshness across polls.
+
+After the DTLS handshake and provisioning, the fixture keeps one confirmed client and submits 128 additional type 82 samples in eight reports. It runs six rounds without readers, then six with four preconnected Unix status requests per round. Each round sends eight encrypted CAPWAP echoes at a requested spacing of eight milliseconds. The fixture checks response type and sequence, session, binding generation and the metric rows in every status reply. Timing starts at the loopback proxy when it forwards the outbound DTLS datagram and ends when the response arrives at the UDP socket. Status time includes stream delivery to Node.js. The test asserts correctness and completion, with no host-dependent latency threshold.
+
+One paired run under ARM64 QEMU on a single-core host used the same fixture against b2e66b7 and the updated controller. Times below are median / p95 / maximum in milliseconds, with 48 echo samples per condition and 24 status replies per build.
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| Echo without readers | 0.7 / 24.0 / 83.9 | 0.6 / 1.3 / 3.2 |
+| Echo with four readers | 411.3 / 596.9 / 619.2 | 80.0 / 257.2 / 274.8 |
+| Four concurrent status readers | 351.2 / 535.6 / 657.3 | 185.6 / 356.7 / 356.8 |
+
+The proxy, scheduler and emulator contribute to these times. Even idle tails varied. Requests arriving in different poll cycles still require separate builds. This exercise cannot predict sustained router throughput, RPC latency or real AP retransmission behavior.
+
 ### Queue interruption matrix
 
 Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.

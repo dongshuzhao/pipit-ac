@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
     auto start = chrono::steady_clock::now();
     pump();
     auto elapsed = chrono::steady_clock::now()-start;
-    auto length = rpc.peers.at(0).data.size();
+    auto length = rpc.peers.at(0).payload().size();
     cout << count << " rows, " << length << " bytes, "
          << chrono::duration_cast<chrono::milliseconds>(elapsed).count()
          << " ms, KiB RSS empty/live " << empty << "/" << live

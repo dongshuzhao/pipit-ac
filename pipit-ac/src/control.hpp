@@ -99,6 +99,8 @@ struct ControlPeers {
     string data;
     size_t sent = 0;
     bool replying = false;
+    shared_ptr<const string> snapshot{};
+    const string &payload() const { return snapshot ? *snapshot : data; }
   };
   vector<Peer> peers;
   void acceptPeer(int fd) {
@@ -110,7 +112,8 @@ struct ControlPeers {
     for (auto &p : peers)
       fds.push_back({*p.fd, short(p.replying ? POLLOUT : POLLIN), 0});
   }
-  bool receive(Peer &p, Controller &ac, Subscribers &streams) {
+  bool receive(Peer &p, Controller &ac, Subscribers &streams,
+               shared_ptr<const string> &batch) {
     char buf[4096];
     auto n = recv(*p.fd, buf, sizeof buf, MSG_DONTWAIT);
     if (n < 0) return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK;
@@ -125,13 +128,23 @@ struct ControlPeers {
         streams.subscribe(*p.fd, ac);
         return false;
       }
-      size_t queued = 0;
-      for (auto &other : peers)
-        if (other.replying) queued += other.data.size();
-      require(queued < limit, "Controller busy");
-      p.data = val(request,"method") == "status" ? ac.statusLine(limit)
-                                                : Subscribers::line(ac.call(request));
-      require(p.data.size() <= limit, "Response too large");
+      const bool status = val(request,"method") == "status";
+      if (!status || !batch) {
+        size_t queued = 0;
+        set<const string *> counted;
+        for (const auto &other : peers)
+          if (other.replying && counted.insert(&other.payload()).second)
+            queued += other.payload().size();
+        require(queued < limit, "Controller busy");
+      }
+      if (status) {
+        if (!batch) batch = make_shared<const string>(ac.statusLine(limit));
+        p.snapshot = batch;
+        string().swap(p.data);
+      } else {
+        p.data = Subscribers::line(ac.call(request));
+        require(p.data.size() <= limit, "Response too large");
+      }
     } catch (const exception &e) {
       p.data = Subscribers::line({{"error", publicError(e)}});
     }
@@ -141,21 +154,27 @@ struct ControlPeers {
   }
   void service(const pollfd *ready, Controller &ac, Subscribers &streams) {
     // Iterate in arrival order and compact after processing the poll set.
+    // Share only within this poll and stop at the first non-status
+    // operation. Later polls cannot reuse this batch. Test deadlines at
+    // poll readiness so building the first reply cannot expire its peers.
+    const long readyAt = nowSec();
+    shared_ptr<const string> batch;
     bool dispatched = false;
     for (auto &p : peers) {
       short events = (ready++)->revents;
-      if (nowSec() >= p.deadline || (events & (POLLERR | POLLNVAL))) {
+      if (readyAt >= p.deadline || (events & (POLLERR | POLLNVAL))) {
         p.fd.reset();
       } else if (p.replying && (events & (POLLOUT | POLLHUP))) {
-        auto n = send(*p.fd, p.data.data()+p.sent, p.data.size()-p.sent,
+        const auto &out = p.payload();
+        auto n = send(*p.fd, out.data()+p.sent, out.size()-p.sent,
                       MSG_DONTWAIT | MSG_NOSIGNAL);
         if (n > 0) p.sent += size_t(n);
-        if (p.sent == p.data.size() || !n ||
+        if (p.sent == out.size() || !n ||
             (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK))
           p.fd.reset();
       } else if (!p.replying && !dispatched && (events & (POLLIN | POLLHUP))) {
-        if (!receive(p, ac, streams)) p.fd.reset();
-        dispatched = true;
+        if (!receive(p, ac, streams, batch)) p.fd.reset();
+        dispatched = !p.snapshot;
       }
     }
     peers.erase(remove_if(peers.begin(), peers.end(),

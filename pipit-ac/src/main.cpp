@@ -203,7 +203,7 @@ void serve(Config cfg, string file, string dir, string path) {
   Subscribers streams;
   ControlPeers controls;
   ac.publish = [&](J data) { streams.publish(data); };
-  FD listener(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+  FD listener(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
   auto a = local(path);
   struct stat st{};
   if (lstat(path.c_str(), &st) == 0) {
@@ -214,7 +214,13 @@ void serve(Config cfg, string file, string dir, string path) {
   check(listen(listener, 8));
   for (int s : {SIGINT, SIGTERM, SIGHUP})
     signal(s, signalHandler);
-  long tick = 0;
+  long tick = 0, logged = -1;
+  auto reportError = [&](const exception &e) {
+    if (logged != tick) {
+      logged = tick;
+      cerr << publicError(e) << "\n";
+    }
+  };
   cerr << "Pipit listening on " << cfg.device << " UDP 5246\n";
   while (!stopFlag) {
     try {
@@ -242,24 +248,33 @@ void serve(Config cfg, string file, string dir, string path) {
       if (n < 0 && errno == EINTR)
         continue;
       check(n);
-      controls.service(fds.data()+3, ac, streams);
-      if (fds[1].revents & POLLIN)
-        controls.acceptPeer(accept4(listener, nullptr, nullptr, SOCK_CLOEXEC));
+      // Bound each family's turn so a UDP backlog cannot starve local
+      // actions. Isolate malformed packets from the rest of the poll set.
       for (int i : {0, 2}) {
         if (!(fds[i].revents & POLLIN)) continue;
-        sockaddr_storage from{};
-        socklen_t len = sizeof from;
-        char b[65536];
-        int size = recvfrom(fds[i].fd, b, sizeof b, 0, (sockaddr *)&from, &len);
-        if (size > 0)
-          ac.packet(fds[i].fd, ctx.get(), string(b, size), from);
+        for (int burst = 0; burst < 4; ++burst) {
+          sockaddr_storage from{};
+          socklen_t len = sizeof from;
+          char b[65536];
+          int size = recvfrom(fds[i].fd, b, sizeof b, MSG_DONTWAIT, (sockaddr *)&from, &len);
+          if (size < 0) break;
+          try {
+            if (size) ac.packet(fds[i].fd, ctx.get(), string(b, size), from);
+          } catch (const exception &e) {
+            reportError(e);
+          }
+        }
+      }
+      controls.service(fds.data()+3, ac, streams);
+      if (fds[1].revents & POLLIN) {
+        for (int i = 0; i < 8; ++i) {
+          int fd = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+          if (fd < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+          controls.acceptPeer(fd);
+        }
       }
     } catch (const exception &e) {
-      static long logged = -1;
-      if (logged != tick) {
-        logged = tick;
-        cerr << publicError(e) << "\n";
-      }
+      reportError(e);
     }
   }
   unlink(path.c_str());

@@ -83,7 +83,10 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.3 Metric-rich status
 
-[Status measurements](docs/testing.md#metric-rich-status-measurements) cover 128 to 4,096 mapped clients, bounded socket reads and snapshot memory. Local status now encodes rows individually. Next check AP processing delays under repeated concurrent polls and compare direct socket delivery with rpcd and LuCI on constrained hosts.
+[Status measurements](docs/testing.md#metric-rich-status-measurements) cover 128 to 4,096 mapped clients, bounded socket reads and snapshot memory. Local status now encodes rows individually.
+## P8.4 Concurrent polling
+
+[Loopback echo measurements](docs/testing.md#ap-echoes-during-concurrent-polling) cover bursts of simultaneous readers and AP replies. The controller shares one snapshot within a poll and bounds UDP work per family. Next measure staggered readers that miss batching and compare direct socket delivery with rpcd and LuCI on constrained hosts.
 
 ## Keep integrations separate
 

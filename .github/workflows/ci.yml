@@ -82,6 +82,9 @@ jobs:
             PIPIT_TEST_DRIVER=$mode node tests/native.js "$RUNNER_TEMP/pipit-ac-static"
           done
           PIPIT_TEST_IPV6=1 PIPIT_TEST_DRIVER=probe node tests/native.js "$RUNNER_TEMP/pipit-ac-static"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            PIPIT_TEST_POLL=1 PIPIT_TEST_DRIVER=modern timeout -k 5s 160s node tests/native.js "$RUNNER_TEMP/pipit-ac-static"
+          fi
       - if: >-
           github.event_name == 'workflow_dispatch' ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
