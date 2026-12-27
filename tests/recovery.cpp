@@ -439,6 +439,94 @@ void fleet(const string &path) {
   cout << "Four-peer schedule recovery passed" << endl;
 }
 
+void restartFleet(const string &path) {
+  constexpr time_t switchAt = 1704672060, closed = switchAt + 60;
+  const string lost = "02:00:00:00:00:02", busy = "02:00:00:00:00:03",
+               offline = "02:00:00:00:00:04", client = "02:00:00:00:00:11";
+  auto old = network(stale,"Sunday"), brief = network(added,"Monday");
+  old["schedule"] = "7@22:00-00:01";
+  brief["schedule"] = "1@00:01-00:02";
+  Config cfg(J::array({J{{"type","controller"},{"interface","lo"}},
+                       network(first,"Base"),old,brief}));
+  map<string,Inventory> inventory;
+  auto modern = [&](const string &key) { return key == id || key == busy; };
+  fs::remove(path);
+  {
+    Controller ac(cfg,path,"");
+    for (auto &key : {id,lost,busy,offline}) {
+      auto &a = ac.aps[key];
+      a.info = {{"identity",key}};
+      a.adopted = true;
+      a.driver = modern(key) ? "modern" : "legacy";
+      inventory[key][foreign] = "External-" + key;
+      auto &s = connectAP(ac,key);
+      ac.control(key,msg(9,1),switchAt-1);
+      s.tick();
+      finish(ac,inventory[key],key);
+      require(inventory[key].at(stale)=="Sunday","missing Sunday service");
+    }
+    ac.aps.at(offline).closeSession("offline");
+    ac.station(busy,{Evidence::Join,client,1,1});
+    require(ac.associations().at("associations").size()==1,"missing pre-crash owner");
+    auto &led = *ac.aps.at(busy).session;
+    led.start({ac.ledMsg("on")},"led");
+    ac.tick(switchAt);
+    expect(led,{"57"});
+    require(ac.aps.at(busy).scheduleRetry,"expected deferred transition");
+    expect(*ac.aps.at(id).session,{"-"+stale,"+"+added,"118"});
+    expect(*ac.aps.at(lost).session,{"-"+stale,"+"+added});
+    for (auto &key : {id,lost}) acknowledge(ac,inventory[key],0,key);
+    // Modern never receives its add. Legacy applies it without replying.
+    deliver(inventory[lost],ac.aps.at(lost).session->q.front());
+    require(!inventory[id].count(added) && inventory[lost].at(added)=="Monday",
+            "expected divergent AP contents");
+  } // No final save. The Monday service expires during downtime.
+
+  for (int pass=0; pass<2; ++pass) {
+    Controller ac(cfg,path,"");
+    auto empty = [&] {
+      require(ac.clients.empty() && ac.associations().at("associations").empty(),
+              "stale ownership after restart");
+    };
+    empty();
+    require(ac.aps.size()==4,"missing saved peer");
+    for (auto &[key,a] : ac.aps) {
+      set<string> owned{first};
+      if (!pass) owned.insert(key==id || key==lost ? added : stale);
+      require(!a.session && a.managed.slots==owned,"incorrect per-peer checkpoint");
+    }
+    // Leave the first two queues outstanding as later peers join.
+    auto order = pass ? Steps{id,busy,offline,lost} : Steps{offline,lost,busy,id};
+    time_t wall = closed + pass*60;
+    for (auto &key : order) {
+      auto &s = connectAP(ac,key);
+      ac.control(key,msg(9,1),wall++);
+      Steps plan;
+      if (!pass) plan.push_back("-"+(key==id || key==lost ? added : stale));
+      plan.push_back("+"+first);
+      if (modern(key)) plan.push_back("118");
+      expect(s,plan);
+      empty();
+    }
+    for (auto &key : {busy,lost,id,offline}) {
+      finish(ac,inventory[key],key);
+      empty();
+    }
+    ac.tick(wall);
+    for (auto &[key,a] : ac.aps)
+      require(a.managed.slots==set<string>{first} && !a.scheduleRetry &&
+              a.session->q.empty() && a.minute==Window::current(wall) &&
+              inventory.at(key)==Inventory{{first,"Base"},{foreign,"External-"+key}},
+              "rejoin did not converge");
+    ac.station(lost,{Evidence::Join,client,1,1});
+    const auto bindings = ac.associations().at("associations");
+    require(bindings.size()==1 && bindings.at(0).at("ap")==lost &&
+            bindings.at(0).at("slot")==first && bindings.at(0).at("mac")==client,
+            "fresh client bound to wrong AP or WLAN");
+  }
+  cout << "Four staggered rejoins across two restarts passed" << endl;
+}
+
 void schedules(const string &path) {
   auto night = network(added, "Night");
   night["schedule"] = "7@22:00-06:00";
@@ -505,6 +593,7 @@ int main(int argc, char **argv) {
       return 0;
     }
     fleet(path);
+    restartFleet(path);
     midnight(path,false);
     midnight(path,true);
     matrix(path, false);

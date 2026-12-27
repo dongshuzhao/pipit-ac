@@ -397,6 +397,14 @@ Check **Outside schedule**, desired slot presence, prior command results and rec
 
 For authorized E04 and E26 hardware work, compare per-AP `scheduled_off`, `schedule_deferred`, `reconciliation` and `recovery` in sanitized snapshots with independent scans and client connectivity. Record any sampling gaps. Do not infer RF state from acknowledgements or induce failures on a live network.
 
+### Staggered rejoins
+
+The same `make -j1 test-recovery` run discards the controller without a final save. At Monday 00:01 UTC two APs acknowledge removal of the overnight WLAN. The Modern AP misses the next add and the Legacy AP installs it without replying. Another Modern AP is busy with an LED command and another Legacy AP is offline. Each inventory retains a distinct unmanaged fourth slot.
+
+The temporary WLAN expires at 00:02 UTC during downtime. A new controller reads the saved state and starts four sessions one simulated second apart. The first pair must remove only the uncertain temporary slot. The other pair must remove only the overnight slot. Queues finish in a different order. Each AP must retain its base WLAN and unmanaged slot. A second restart changes the join order and must issue no deletes. Both passes require an empty association snapshot until fresh station evidence arrives.
+
+The fixture enters at the in-memory DTLS session and control handler. It skips address discovery and models successful deletes even for absent slots. A real AP may reject that operation. Type 118 checks the managed service list only. For an authorized isolated restart, record rediscovery, delete results, independent scans of managed and unmanaged services, and the first fresh client binding. Avoid inducing packet loss on hardware.
+
 ### Queue interruption matrix
 
 Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.

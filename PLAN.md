@@ -94,7 +94,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.6 Simultaneous schedule recovery
 
-[Four-peer recovery](docs/testing.md#simultaneous-schedule-recovery) covers missed windows, partial application, rejected removals, retry exhaustion and independent saved ownership. Recovery uses the current UTC window. Next combine a controller restart with outstanding work on multiple APs and verify convergence after staggered rejoins.
+[Four-peer recovery](docs/testing.md#simultaneous-schedule-recovery) covers missed windows, partial application, rejected removals, retry exhaustion and independent saved ownership. Recovery uses the current UTC window.
+
+## P8.7 Staggered rejoins
+
+[Two controller restarts](docs/testing.md#staggered-rejoins) cover independent AP inventories, partial queues, a schedule change during downtime and fresh client ownership. Next test rejection of a recovery delete for a slot that was never installed. Keep ownership until removal is confirmed.
 
 ## Keep integrations separate
 
