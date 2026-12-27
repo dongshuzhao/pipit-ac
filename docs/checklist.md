@@ -127,6 +127,11 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E28 | Stage assignments to a matching spare AP, then reset the draft. | Check the source and target identities, selected scopes and absence of writes. | |
 | E29 | Inspect client rates during traffic, idle and a polling gap. | Check timestamps, shared scale, stale data handling and clearing after reload. | |
 | E30 | Compare roaming and IPTV simulations with E22 and E24. | Record candidate evidence, management port conflicts and discrepancies without issuing AP commands. | |
+| E31 | Compare the planner with two online Modern APs sharing a measured channel. | Record relative power, client signal age and load. Verify stale reports suppress advice and the preview makes no writes. | |
+| E32 | Compare natural moves and departures with single-client simulations. | Record session changes, generation, slot and elapsed time. Keep ACK and observed move or departure separate. | |
+| E33 | Compare mesh and transfer rehearsals with E21 and E23 inventory. | Separate consent, acceptance and observed parent. Record model, revision and version independently. No pairing or flashing. | |
+| E34 | Compare an independently documented port map with the offline mask rehearsal. | Check protected ports, changed count and simulated restoration. Preserve E24 as the physical forwarding test. | |
+| E35 | Compare existing radio state reports and measured traffic with radio and limits rehearsals. | Record band, direction, time window and units. A model cannot verify AP rate enforcement or a radio change. | |
 
 ### OpenWrt and LuCI
 

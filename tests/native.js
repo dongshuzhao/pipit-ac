@@ -275,6 +275,7 @@ async function exercise(){
  assert.deepEqual((await call('status')).devices[0].profiles,['default','guest']);
  const ap=(await call('status')).devices[0];
  assert.equal(ap.name,'Office');assert.equal(ap.default_led,'off');
+ assert.equal(ap.radios[0].configured_power,ap.driver==='modern'?'6':null);
  assert.equal(ap.radios[0].channel,'11');assert.equal(ap.radios[0].limit,'16');
  assert.deepEqual(ap.networks.map(n=>n.ssid),['Lab','Guest']);
  assert.equal(ap.networks[0].isolate,'1');
@@ -763,7 +764,9 @@ async function exercise(){
  assert.equal(binding.slot,'radio1_wlan2');
  assert.equal(binding.source,'capwap');
  assert(binding.generation>station.generation);
- assert.equal((await call('status')).devices[0].stations[0].rssi,-52);
+ const signal=(await call('status')).devices[0].stations[0];
+ assert.equal(signal.rssi,-52);
+ assert(Number.isInteger(signal.signal_age) && signal.signal_age>=0 && signal.signal_age<15);
  assert.equal((await stationEvent(138,guest+'ffffffcc0100000006000100022000')).length,24);
  assert.equal((await stationEvent(138,ext+'00')).length,24);
  const priorRejected=(await device()).rejected;

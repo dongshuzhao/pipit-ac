@@ -370,6 +370,7 @@ struct Controller {
         d["radios"].push_back(
             {{"radio", r},
              {"channel", opts.at("channel")},
+             {"configured_power", a.driver == "modern" ? opts.at("power") : J(nullptr)},
              {"limit",
               a.driver == "legacy" ? J("16") : opts.at("radio_max_sta")}});
         // Compare only fresh, post-apply reports with a unique band and ID.
@@ -433,6 +434,7 @@ struct Controller {
                {"slot", c.service},
                {"ssid",
                 nets.count(c.service) ? val(nets.at(c.service), "ssid") : ""},
+               {"signal_age", c.signalAt ? J(nowSec() - c.signalAt) : J(nullptr)},
                {"rssi", c.rssi}});
           auto &sta = d["stations"].back();
           if (c.moves)

@@ -1395,3 +1395,9 @@ msgstr "開始時間（UTC）"
 
 msgid "End (UTC)"
 msgstr "結束時間（UTC）"
+
+msgid "TX level trial"
+msgstr "試調發射功率"
+
+msgid "On busy shared channels, try one level less on one AP with strong client signals. Check coverage before keeping the change. A dash means no trial is suggested."
+msgstr "在繁忙的共用頻道上，可選擇一台用戶端訊號都較強的存取點，將發射功率降低一級。請確認涵蓋範圍後再決定是否保留。橫線表示暫無調整建議。"

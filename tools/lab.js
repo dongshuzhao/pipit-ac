@@ -194,6 +194,10 @@ function observer() {
           slot: slot(d.provision_failure.slot), code: number(d.provision_failure.code),
           completed: number(d.provision_failure.completed), skipped: number(d.provision_failure.skipped)
         } : null,
+        power_levels: Array.isArray(d.radios) ? d.radios.map(r=>{
+          const n=Number(r?.configured_power);
+          return Number.isInteger(n) && n>=1 && n<=10 ? n : null;
+        }) : [],
         channel_checks: Array.isArray(d.radios) ? d.radios.filter(r=>typeof r?.channel_match==='boolean')
           .map(r=>({radio: number(r.radio), match: r.channel_match})) : [],
         multi_link: Array.isArray(d.multi_link_requests) ? {
@@ -211,7 +215,7 @@ function observer() {
           state: outcome(result.state), code: number(result.code)
         })),
         stations: d.stations.map(c => ({
-          moves: number(c.movement?.count), previous_slot: slot(c.movement?.slot),
+          signal_age: number(c.signal_age), moves: number(c.movement?.count), previous_slot: slot(c.movement?.slot),
           alternative_slot: slot(c.alternative_slot),
           client: alias(clients, c.mac), slot: slot(c.slot), mapped: c.mapped === true,
           evidence: pick(c.evidence, ['join','sample','left'])
@@ -257,6 +261,10 @@ async function watch(host, seconds) {
 
 async function main([cmd, arg, duration, ...extra]) {
   if (extra.length) throw Error();
+  if (cmd==='simulate' && !arg && !duration) {
+    const {simulate}=require('./lab-sim');
+    return console.log(JSON.stringify(simulate(JSON.parse(fs.readFileSync(0)))));
+  }
   if (['roam-plan','iptv-plan','replace-plan','reconcile-plan'].includes(cmd)) {
     if (duration || (arg && cmd!=='replace-plan')) throw Error();
     const plans=require('./lab-plans');
@@ -285,7 +293,7 @@ async function main([cmd, arg, duration, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | reconcile-plan | roam-plan | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | simulate | reconcile-plan | roam-plan | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

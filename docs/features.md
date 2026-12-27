@@ -26,7 +26,7 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | Capability reports | Partial | [Element 81](protocol.md#ap-capability-reports) exposes selected device and radio fields in status and LuCI. Reports are volatile. Preview warns about SSID limits, client limits and explicitly unsupported WPA3. Driver choice and limits remain manual. |
 | LED state and default | Encoded | Read LED reports, send on/off commands and set a preference for the next join. |
 | Reboot and factory reset | Encoded | A sent command does not confirm a restart or reset. Weekly reboot uses UTC and skips busy, offline and Probe APs. |
-| Firmware management | Partial | Local version inventory and an [offline image comparison](testing.md#offline-ap-feature-checks). No image upload or installation. [Manual updates](openwrt.md#manual-ap-firmware-updates) use an external tool. |
+| Firmware management | Partial | Local version inventory and an [offline image comparison](testing.md#offline-ap-feature-checks). Synthetic transfers cover retries and rejoin. No image upload or installation. [Manual updates](openwrt.md#manual-ap-firmware-updates) use an external tool. |
 | AP replacement | Partial | [LuCI draft transfer](openwrt.md#recovery-and-replacement) for explicit assignments and radio overrides. Standalone replacement export for rehearsal. |
 | AP management addressing and credential changes | Missing | No AP management credential or address writes. |
 | Controller failover and IPv6 management transport | Missing | One configured Linux network device. |
@@ -47,11 +47,13 @@ Pipit 0.1.0 is experimental. Discovery, join, WLAN provisioning and client track
 | OFDMA, target wake time and MU beamforming | Encoded | Modern radio overrides. Support varies by AP. |
 | Wi-Fi 7 and MLO | Partial | Read 802.11be capabilities and warn in Modern preview. Track recent MLD requests and per-link RSSI in AP Details. MLO provisioning and admission remain unverified. |
 | TX power, channel width and wireless mode | Encoded | Modern type 118. Relative levels 1–10, automatic or 20/40/80/160 MHz (160 requires a single AP and live capability confirmation) and band-specific modes through AX. Verify RF behavior on hardware. |
-| Radio on/off | Missing | Operational state can be reported at join. |
+| Radio on/off | Missing | Operational state can be reported at join. Disable guards and readback are simulated only. |
 | Weekly WLAN schedules | Encoded | One UTC window on selected start days, including overnight periods. Requires a connected controller for changes. |
 | Per-WLAN admission | Partial | Optional allow and deny lists follow relocated and dual-band slots. Single-link decisions only. |
-| WLAN bandwidth limits | Missing | No rate enforcement. |
+| WLAN bandwidth limits | Missing | Separate directional budgets are simulated per slot. No AP rate enforcement. |
 | 6 GHz | Missing | No verified radio or slot mapping. |
+
+See [P5 offline rehearsals](testing.md#p5-offline-rehearsals) for tests of features that still lack a live implementation.
 
 See [controller specifications](specifications.md) for driver limits and [firmware specifications](compatibility.md#ap-specifications-from-firmware) for the limits declared by individual APs.
 
@@ -64,14 +66,14 @@ See [controller specifications](specifications.md) for driver limits and [firmwa
 | Link and traffic reports | Implemented | Rate, throughput, retry, loss and increments when supplied. LuCI charts up to 30 recent reports per client in the browser. No persistent totals. |
 | Association snapshot and local subscription | Implemented | [Ownership rules](architecture.md#station-ownership) exclude departed clients and unconfirmed mappings. The local watch command streams a snapshot followed by numbered changes. Neither guarantees ordering with DHCP. |
 | Authentication and association replies | Partial | Optional controller-wide allow and deny lists and temporary blocks apply to new single-link associations by MAC. AP enforcement is unverified. Probe and multi-link requests are excluded. |
-| Individual disconnect | Missing | Declining an association does not disconnect an existing client. |
+| Individual disconnect | Missing | Departure and stale ownership are simulated. Declining an association does not disconnect an existing client. |
 | Weak signal monitoring | Implemented | Separate warning thresholds per band and recent events. |
 | Weak-client admission and removal thresholds | Encoded | Modern AP settings. No coordinated steering. |
-| Movement and band suggestions | Partial | Clients displays previous AP, band, slot and move count. A 5 GHz suggestion uses recent evidence and matching assignments. Offline replay counts AP changes and rapid returns on the same SSID and VLAN. An [offline scorer](testing.md#roaming) considers signal, load and dwell time. No steering command is sent. |
+| Movement and band suggestions | Partial | Clients displays previous AP, band, slot and move count. A 5 GHz suggestion uses recent evidence and matching assignments. Offline replay counts AP changes and rapid returns on the same SSID and VLAN. An [offline scorer](testing.md#roaming) considers signal, load and dwell time. Offline trials follow an intent through acknowledgement and movement. No steering command is sent. |
 | 802.11k/v/r and load balancing | Missing | No coordinated AP selection or client handoff. |
-| Channel planning | Partial | Local suggestions balance client counts and use recent load to resolve ties when all selected channels have reports. LuCI shows recent measured channel and load alongside the plan where the radio mapping is clear. No spectrum scan, automatic application, power optimization or schedule. |
-| Mesh pairing, backhaul and physical topology | Missing | The lab tool counts online joined APs reporting mesh by band. It cannot infer links or pairing. |
-| AP Ethernet ports, trunk configuration, PoE and IPTV bridging | Missing | A trunk flag is only a capability. Offline tools check hypothetical receiver port maps and count multicast packets by tag depth. |
+| Channel planning | Partial | Local suggestions balance client counts and use recent load to resolve ties when all selected channels have reports. LuCI shows recent measured channel and load alongside the plan where the radio mapping is clear. The [power preview](openwrt.md#tx-power-trials) suggests a one-level trial. No spectrum scan, automatic application or schedule. |
+| Mesh pairing, backhaul and physical topology | Missing | The lab tool simulates consent and parent changes and counts online joined APs reporting mesh by band. It cannot infer links or pairing. |
+| AP Ethernet ports, trunk configuration, PoE and IPTV bridging | Missing | A trunk flag is only a capability. Offline tools round-trip a subtype 80 body against an explicit hypothetical port map and count multicast packets by tag depth. |
 | Enterprise WLANs, 802.1X, RADIUS and captive portal | Missing | No authentication server, accounting or portal policy. |
 | SSID-aware DHCP | Missing | The offline lab tool compares RADIUS and DHCP timing. Admission synchronization and per-SSID gateway and DNS adapters are absent. |
 | DHCP service, routing, switching, firewall and VPN | Host | Configure separately on the host network. Pipit manages the AP control plane. |

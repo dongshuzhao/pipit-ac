@@ -20,6 +20,12 @@ Prioritize checking element 81 reports against AP hardware, configuration readba
 - [Client history](docs/openwrt.md#client-traffic-history) stays in browser memory. Compare sample cadence and units with AP diagnostics.
 - [Offline plans](docs/testing.md#offline-policy-plans) cover roaming scores, IPTV port assignments, reconciliation and standalone migration. Collect specific device evidence before extending the wire protocol.
 
+## P5 offline coverage
+
+[Rehearsals](docs/testing.md#p5-offline-rehearsals) exercise pairing, firmware transfer, client actions, port masks, radio transitions and bandwidth budgets. The [channel planner](docs/openwrt.md#tx-power-trials) now also previews a relative power change. The daemon reports configured levels and signal sample ages. All device writes for these new scenarios remain deferred.
+
+Next, compare event sequences with independent observations in E31–E35. Resolve physical port numbering, steering field meanings and rate units by model. Establish management path protection and recovery before considering live changes.
+
 ## Planned AP features
 
 All four features are in scope. The [offline lab tools](docs/testing.md#offline-ap-feature-checks) collect evidence without changing an AP. None of these commands pairs a device, steers a client, installs an image or changes a port. Track device results separately under [E21–E24](docs/checklist.md).
@@ -28,8 +34,8 @@ All four features are in scope. The [offline lab tools](docs/testing.md#offline-
 | --- | --- | --- | --- |
 | 1 | Active roaming optimization | Replay movement traces and evaluate the offline scorer with varying load, signal and dwell time. Suppress decisions on missing neighbor reports, unstable mappings or incompatible WLANs. | Two managed APs and a mobile client. Correlate reports, AP acknowledgements, client decisions, interruption time and return moves. Validate each k/v/r mechanism separately. |
 | 2 | IPTV switching | Compare the dry-run port checker against port inventories per hardware revision. Replay multicast captures on each side. | Start with an isolated AP306I. Identify physical port numbering, preserve the management link and verify joining, leaving, forwarding isolation, reboot persistence and recovery. |
-| 3 | Mesh pairing | Simulate discovery, explicit selection, pending pairing, rejection, timeout, cancellation and restart. Keep reported mesh capability, pairing state and observed parent links separate. | Two compatible units with independent recovery access. Verify role negotiation, pairing consent, parent selection, loop prevention, wired fallback and unpairing. |
-| 4 | Manual firmware installation | Check a local reference and AP inventory. Simulate bounded transfer, duplicate requests, interruption, cancellation and rejoin with synthetic bytes. Reject model and revision conflicts. | A spare AP with a documented recovery method. Verify vendor image checks, the transfer state machine, storage limits, rejoin and actual post-update version. Do not assume rollback support. |
+| 3 | Mesh pairing | Extend the pairing simulator with multi-hop link changes and simultaneous attempts. Keep reported mesh capability, pairing state and observed parent links separate. | Two compatible units with independent recovery access. Verify role negotiation, pairing consent, parent selection, loop prevention, wired fallback and unpairing. |
+| 4 | Manual firmware installation | Check a local reference and AP inventory. Compare the synthetic transfer model with independently documented block and offset rules. Reject model and revision conflicts. | A spare AP with a documented recovery method. Verify vendor image checks, the transfer state machine, storage limits, rejoin and actual post-update version. Do not assume rollback support. |
 
 Start with reversible diagnostics. Keep active commands opt-in per verified driver and revision. Require an explicit target and a recovery procedure for disruptive operations. Keep local image checks on the host and avoid storing images on router flash. Automatic online image lookup remains out of scope.
 

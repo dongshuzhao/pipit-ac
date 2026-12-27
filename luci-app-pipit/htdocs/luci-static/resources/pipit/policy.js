@@ -82,13 +82,42 @@ function planRows(devices) {
 		if (reason) { excluded.push(name(a)+' · '+reason); continue; }
 		for (const r of a.radios) {
 			if (![1,2].includes(r.radio)) continue;
-			const clients = a.stations.filter(s => s.evidence !== 'left' && s.slot?.startsWith('radio'+r.radio+'_')).length;
+			const active = a.stations.filter(s => s.evidence !== 'left');
+			const stations = active.filter(s => s.slot?.startsWith('radio'+r.radio+'_'));
+			const clients = stations.length;
+			// RSSI is uplink evidence only. Withhold advice on incomplete mappings.
+			const strong = clients > 0 && active.every(s=>s.mapped===true && /^radio[12]_wlan[1-7]$/.test(s.slot)) &&
+				stations.every(s=>s.evidence==='join' && Number.isFinite(s.signal_age) &&
+					s.signal_age>=0 && s.signal_age<30 && Number.isFinite(s.rssi) && s.rssi>=-55 && s.rssi<0);
 			const observed = observation(a,r.radio);
-			radios.push({id:a.identity, name:name(a), index:r.radio-1, clients, channel:r.channel,
+			radios.push({id:a.identity, name:name(a), index:r.radio-1, clients, channel:r.channel, strong, power:Number(r.configured_power)||null,
 				measured:observed?.channel ?? null, load:observed?.load_pct ?? null});
 		}
 	}
 	return {radios, excluded};
+}
+
+// Try one level less on just one AP per busy shared channel. Reassess
+// after measuring coverage. Never combine this with a proposed retune.
+function powerPlan(radios, choices) {
+	const shared = new Map(), result = radios.map(()=>null);
+	radios.forEach((r,i)=>{
+		if (r.measured!==choices[i] || r.measured!==Number(r.channel)) return;
+		const key = r.index+'/'+r.measured;
+		if (!shared.has(key)) shared.set(key,[]);
+		shared.get(key).push(i);
+	});
+	for (const group of shared.values()) {
+		if (new Set(group.map(i=>radios[i].id)).size<2) continue;
+		const eligible = group.filter(i=>{
+			const r = radios[i];
+			return r.strong && Number.isInteger(r.power) && r.power>1 && r.power<=10 &&
+				Number.isFinite(r.load) && r.load>=70 && r.load<=100;
+		});
+		eligible.sort((a,b)=>radios[a].clients-radios[b].clients);
+		if (eligible.length) result[eligible[0]]=radios[eligible[0]].power-1;
+	}
+	return result;
 }
 
 function suggest(radios, pools) {
@@ -118,4 +147,4 @@ function suggest(radios, pools) {
 	return result;
 }
 
-return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, networkSlots, planRows, suggest});
+return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, networkSlots, planRows, powerPlan, suggest});

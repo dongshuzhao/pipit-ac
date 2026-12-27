@@ -565,6 +565,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	tree.button('Restore defaults').click();
 	calc.click();
 	assert(panel('plan').textContent.includes('Preview only'));
+	assert(panel('plan').textContent.includes('TX level trial'));
 	data.devices[0].stations.push({slot:'radio1_wlan1'});
 	await live.fn();
 	assert(!panel('plan').textContent.includes('Preview only'));
@@ -1007,6 +1008,20 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(measure().measured,6);
 	assert.equal(measure().load,0);
 	assert.equal(measure().clients,0);
+	const strongClient={slot:'radio1_wlan1',evidence:'join',mapped:true,rssi:-50,signal_age:1};
+	measuredAP.stations=[strongClient];
+	measuredAP.radios=[{radio:1,configured_power:'7',channel:'6'}];
+	measuredAP.statistics.radios[0].load_pct=73;
+	const peer={...measure(),id:id2,clients:2};
+	const trial=(changes={},choice=6)=>policy.powerPlan([{...measure(),...changes},peer],[choice,6]);
+	assert.deepEqual(trial(),[6,null]);
+	assert.deepEqual(trial({},11),[null,null]);
+	for (const change of [{load:69},{power:1},{power:null},{measured:null},{channel:'1'}])
+		assert.equal(trial(change)[0],null);
+	for (const change of [{rssi:null},{rssi:-65},{signal_age:30},{mapped:false},{evidence:'sample'}]) {
+		measuredAP.stations=[{...strongClient,...change}];
+		assert.equal(trial()[0],null);
+	}
 	measuredAP.statistics.age=120;
 	assert.equal(measure().measured,null);
 	measuredAP.statistics.age=0;

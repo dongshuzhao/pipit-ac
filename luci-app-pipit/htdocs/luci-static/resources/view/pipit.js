@@ -1106,14 +1106,17 @@ function planner(openRadio) {
 	function preview() {
 		if (calculate.disabled) return;
 		const suggestions = policy.suggest(radios, groups.map(selected));
+		const power = policy.powerPlan(radios, suggestions);
 		const rows = radios.map((r,i) => [r.name, policy.bands[r.index], r.clients, r.channel,
 			r.measured && r.measured!==Number(r.channel) ? E('strong',{},[text(r.measured+' · '+_('Different'))]) : r.measured,
 			r.load,
 			Number(r.channel) === suggestions[i] ? suggestions[i] :
 				E('strong',{},[text(suggestions[i]+' · '+_('Changed'))]),
+			power[i] == null ? '—' : r.power+' → '+power[i],
 			openRadio ? button(_('Radio overrides'),()=>openRadio(r.id)) : null]);
 		dom.content(result, [E('p', {}, [text(_('Preview only. No settings have changed.'))]),
-			table([_('Access point'),_('Band'),_('Clients'),_('Configured'),_('Reported channel'),_('Load (%)'),_('Suggested'),''],rows,_('Suggested channels'))]);
+			table([_('Access point'),_('Band'),_('Clients'),_('Configured'),_('Reported channel'),_('Load (%)'),_('Suggested'),_('TX level trial'),''],rows,_('Suggested channels')),
+			E('p',{class:'cbi-section-descr'},[text(_('On busy shared channels, try one level less on one AP with strong client signals. Check coverage before keeping the change. A dash means no trial is suggested.'))])]);
 	}
 	const controls = E('div',{},[
 		E('p',{},[text(_('Load estimate only. No RF scan. Verify device support and local channel rules.'))]),

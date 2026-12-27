@@ -226,6 +226,39 @@ Run `node tools/lab.js pcap FILE` on complete Ethernet classic pcap files (up to
 
 The `multicast` summary separates untagged frames, one visible tag and stacked tags. It counts IPv4 IGMP queries, reports and leaves using [IGMP message layouts](https://www.rfc-editor.org/rfc/rfc3376.html#section-4) and UDP datagrams to IPv4 multicast destinations. It checks lengths without validating checksums or decoding stream content. VLAN IDs, addresses and packet bodies stay private. Other multicast services also count. Tag stripping, capture placement, IGMP snooping and fragmentation can change the observed counts. These counters cannot prove correct IPTV forwarding or port isolation.
 
+## P5 offline rehearsals
+
+Run `node tools/lab.js simulate < input.json` on a host with Node.js. Each input describes one isolated trial. Use synthetic labels throughout. The tool consumes JSON only, prints counts and outcomes and has no network or device access. Time starts at zero. Supply nondecreasing integer `at` values in seconds, except for the millisecond bandwidth model. Time advances only when an event arrives. Use a final `tick` to test expiry. See [the executable fixtures](../tests/lab.js) for each input shape.
+
+For example, this transfer should finish in `verified` with two blocks. Change the final version to test a boot into the previous version. Remove the rejoin to see the difference between completed transfer and verified inventory.
+
+```json
+{
+  "kind": "firmware",
+  "device": {"id":"spare","model":"Lab","revision":"1","version":"A"},
+  "image": {"model":"Lab","revision":"1","version":"B"},
+  "size": 1025,
+  "events": [
+    {"at":1,"op":"ack","index":0},
+    {"at":2,"op":"interrupt"},
+    {"at":3,"op":"resume","index":1},
+    {"at":4,"op":"ack","index":1},
+    {"at":5,"op":"rejoin","id":"spare","model":"Lab","revision":"1","version":"B"}
+  ]
+}
+```
+
+| Kind | Input and expected evidence |
+| --- | --- |
+| `firmware` | Generate up to 4 MiB of synthetic data in 1024-byte blocks. Exercise duplicate ACKs, gaps, three retries per block, cancellation, corruption, a 30-second progress deadline and a 300-second rejoin deadline. Digest equality checks simulator integrity only. For a real file use the separate image comparison tool. |
+| `mesh` | Supply `root`, `child` and `parents` edges with `node` and `parent`. Discover an enrollee, explicitly select it with consent, then accept and observe a link. Events must match the node, parent and one-based attempt. Test loops, rejection, cancellation, a 60-second window, restart, wired fallback and unpair. |
+| `roam`, `band`, `disconnect` | One single-link client per trace. Extend the roaming fixture with controller instance, generation, AP session and slot. Require consent and at least 120 seconds since the last action. An ACK alone stays pending. Check a newer mapped join at the selected AP and slot, or a matching departure for disconnect, within 15 seconds. These observations cannot establish causality. |
+| `iptv` | Extend the IPTV plan with `order` listing logical ports in mask bit order from bit zero and `previous` listing corresponding VLANs (zero means off). Compare the simulated change and restoration. Supply an explicit mapping even when the printed port numbers appear sequential. |
+| `radio` | Compare the desired `enabled` flag with `observed` for one radio index. For disable, require an alternate path and explicit exclusion of management and backhaul. Compare ACK with a fresh report on the correct index. |
+| `limits` | Each WLAN slot has independent `up` and `down` limits in decimal kbit/s. Events specify slot, direction as `op`, milliseconds and bytes. Buckets start with one second of credit. Each packet passes in full or drops. Compare directions and slots separately. |
+
+These thresholds, event names and transfer sizes are test assumptions. Do not use them as device defaults. For live observations use E31–E35 in the [checklist](checklist.md).
+
 ## Offline policy plans
 
 Run `node tools/lab.js COMMAND < input.json` on the host. Use synthetic fixtures or keep real inputs private. The commands below do not contact any device. Read [tests/lab.js](../tests/lab.js) for complete examples and rejection cases.

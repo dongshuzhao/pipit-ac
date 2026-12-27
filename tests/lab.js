@@ -16,12 +16,12 @@ const state = {
     scheduled_off:['radio1_wlan1',secret], schedule_deferred:true,
     recovery:{set:[secret],delete:['radio2_wlan1'],ready:false},
     declined_requests: 2, provision_failure: {step:'wireless',slot:secret,completed:2,skipped:1,code:3},
-    radios:[{radio:1,channel_match:false,channel:secret},{radio:2,channel_match:secret}],
+    radios:[{radio:1,configured_power:"6",channel_match:false,channel:secret},{radio:2,channel_match:secret}],
     apply_slots: { radio1_wlan1: { ssid: secret, op: 'set', code: 0, state: 'confirmed' },
       radio2_wlan3: { ssid: secret, op: 'set', code: 0, state: 'confirmed' } },
     multi_link_requests: [{ mld: secret, station: secret, links: [{peer:secret},{peer:secret}] }],
     statistics: { age: 3, radios: [{ channel: secret }], wlans: [{ name: secret }] },
-    stations: [{ movement:{ap:secret,count:2,slot:'radio2_wlan1'},alternative_slot:secret,mac: secret, name: secret, slot: 'radio1_wlan1', mapped: true, evidence: 'join' }] }]
+    stations: [{ signal_age:7,movement:{ap:secret,count:2,slot:'radio2_wlan1'},alternative_slot:secret,mac: secret, name: secret, slot: 'radio1_wlan1', mapped: true, evidence: 'join' }] }]
 };
 function run(args, input) {
   fs.writeFileSync(dir + '/stdin', input || '');
@@ -72,6 +72,8 @@ try {
   assert.equal(snapshot.allowlist_active,true);
   assert.equal(snapshot.temporary_blocks,1);
   const snapshotDevice = snapshot.devices[0];
+  assert.deepEqual(snapshotDevice.power_levels,[6,null]);
+  assert.equal(snapshotDevice.stations[0].signal_age,7);
   assert.deepEqual(snapshotDevice.channel_checks,[{radio:1,match:false}]);
   assert.deepEqual(snapshotDevice.scheduled_off,['radio1_wlan1',null]);
   assert.equal(snapshotDevice.schedule_deferred,true);
@@ -128,6 +130,107 @@ try {
     {receivers:3,groups:[2,1],unused:0});
   for(const bad of [{port:1},{port:2},{port:4},{port:6},{vlan:0},{vlan:4095}])
     assert.throws(()=>iptv({...ports,receivers:[{port:3,vlan:12,...bad},ports.receivers[1]]}));
+
+  {
+    const {simulate,encodePorts,decodePorts}=require('../tools/lab-sim');
+    const encoded=encodePorts(0x80000001,[12,...Array(30).fill(0),4094]);
+    assert.equal(encoded.subarray(0,12).toString('hex'),'80000001800000010020000c');
+    assert.equal(decodePorts(encoded).values[31],4094);
+    assert.throws(()=>decodePorts(encoded.subarray(0,73)));
+    encoded[4]=0;
+    assert.throws(()=>decodePorts(encoded));
+    assert.throws(()=>encodePorts(1,[0,1]));
+    const switchPlan={...ports,kind:'iptv',order:[5,3,4,2],previous:[0,12,1,9]};
+    assert.deepEqual(simulate(switchPlan),{state:'simulated',bodyBytes:18,changed:2,restored:true});
+    assert.equal(simulate({...switchPlan,previous:[14,12,12,9]}).state,'unchanged');
+    assert.throws(()=>simulate({...switchPlan,order:[5,3,3,2]}));
+    assert.throws(()=>simulate({...switchPlan,order:[5,3,1,2]}));
+
+    const mesh={kind:'mesh',root:from,child:secret,parents:[]};
+    const discover={at:0,op:'discover',node:secret,role:'enrollee'};
+    const select={at:1,op:'select',attempt:1,node:secret,parent:from,consent:true};
+    const meshRun=(...events)=>simulate({...mesh,events:[discover,select,...events]}).state;
+    const accept={...select,at:2,op:'accept'},link={...accept,at:3,op:'link'};
+    assert.equal(meshRun(accept),'await_link');
+    assert.equal(meshRun(accept,{...link,parent:to}),'await_link');
+    assert.equal(meshRun(accept,link),'linked');
+    assert.equal(meshRun(accept,link,{...link,op:'wired'}),'wired');
+    assert.equal(meshRun(accept,link,{...link,op:'unpair'}),'idle');
+    assert.equal(meshRun({...accept,op:'reject'}),'rejected');
+    assert.equal(meshRun({...accept,op:'cancel'},accept),'cancelled');
+    assert.equal(meshRun(accept,{...link,at:60}),'expired');
+    assert.equal(meshRun({...accept,op:'restart'},{...discover,at:2},{...select,at:3},{...accept,at:4}),'discovered');
+    assert.throws(()=>simulate({...mesh,parents:[{node:from,parent:secret}]}));
+    assert.equal(simulate({...mesh,events:[discover,{...select,consent:false},accept]}).state,'discovered');
+    assert.throws(()=>meshRun(link,accept));
+
+    const device={id:from,model:secret,revision:'v1',version:'1'};
+    const image={...device,version:'2'};
+    const fw={kind:'firmware',size:1025,device,image};
+    const first={at:1,index:0,op:'ack'},second={...first,at:4,index:1};
+    const rejoin={...image,at:5,op:'rejoin'};
+    const transfer=(...events)=>simulate({...fw,events}).state;
+    assert.equal(transfer(first,second),'rejoin');
+    assert.equal(transfer(first,second,rejoin),'verified');
+    assert.equal(transfer(first,second,{...rejoin,id:to}),'rejoin');
+    assert.equal(transfer(first,second,{...rejoin,revision:'v3'}),'rejoin');
+    assert.equal(transfer(first,second,{...rejoin,version:'1'}),'version_mismatch');
+    assert.equal(transfer({...first,corrupt:true},second),'corrupt');
+    assert.equal(transfer(second),'gap');
+    assert.equal(transfer(...Array(4).fill({...first,op:'retry'})),'retry_limit');
+    assert.equal(transfer(first,{op:'cancel',at:2}),'cancelled');
+    assert.equal(transfer(first,{...second,at:31}),'timeout');
+    assert.equal(transfer(first,{op:'interrupt',at:2},second),'interrupted');
+    assert.equal(transfer(first,first,{op:'interrupt',at:2},{op:'resume',index:1,at:3},second,rejoin),'verified');
+    assert.equal(simulate({...fw,image:{...image,revision:'v2'}}).state,'incompatible');
+    assert.throws(()=>simulate({...fw,size:1e8}));
+    const rehearsal={...fw,events:[first,second,rejoin]};
+    assert.equal(JSON.parse(run(['simulate'],JSON.stringify(rehearsal)).stdout).state,'verified');
+    assert.equal(run(['simulate'],JSON.stringify({kind:secret})).status,1);
+
+    const owner={...current,slot:'radio1_wlan1',session:'one',generation:2,instance:'a',singleLink:true};
+    const dest={...candidate,session:'two',slot:'radio1_wlan2'};
+    const intent={...trial,current:owner,candidates:[dest],kind:'roam',sinceAction:120,consent:true};
+    const ack={...owner,op:'ack',at:0},leave={...ack,op:'leave',at:1};
+    const join={...dest,instance:'a',op:'join',at:2,generation:3};
+    const act=(kind,...events)=>simulate({...intent,kind,events});
+    assert.equal(act('roam',ack).state,'pending');
+    assert.equal(act('roam',ack,leave).state,'await_join');
+    assert.equal(act('roam',ack,leave,join).state,'moved');
+    assert.equal(act('roam',{...join,session:'old'}).state,'superseded');
+    assert.equal(act('roam',{...ack,instance:'b'}).state,'stale');
+    assert.equal(act('roam',{...join,at:15}).state,'timeout');
+    assert.equal(act('disconnect',ack,leave).state,'departed');
+    assert.equal(act('disconnect',{...leave,session:'previous'}).state,'stale');
+    assert.equal(act('disconnect',{op:'tick',at:10}).state,'pending');
+    assert.throws(()=>act('disconnect',{...ack,op:'bad'}));
+    assert.equal(act('disconnect',{...leave,generation:1}).state,'pending');
+    assert.equal(act('disconnect',join, {...leave,at:3}).state,'superseded');
+    assert.equal(simulate({...intent,sinceAction:119}).state,'cooldown');
+    assert.throws(()=>simulate({...intent,current:{...owner,singleLink:false}}));
+    const otherBand={...dest,session:'one',slot:'radio2_wlan1',ap:from};
+    const band={...intent,kind:'band',candidates:[otherBand],events:[{...join,...otherBand}]};
+    assert.equal(simulate(band).state,'moved');
+    assert.equal(simulate({...band,candidates:[{...otherBand,vlan:17}]}).state,'stay');
+
+    const toggle={kind:'radio',index:1,enabled:false,observed:true,management:false,backhaul:false,alternate:true};
+    const report={op:'report',index:1,enabled:false,at:2};
+    assert.equal(simulate({...toggle,events:[report]}).state,'matched');
+    assert.equal(simulate({...toggle,events:[{...report,enabled:true}]}).state,'different');
+    assert.equal(simulate({...toggle,events:[{op:'tick',at:30}]}).state,'timeout');
+    assert.equal(simulate({...toggle,enabled:true,observed:false,events:[{...report,enabled:true}]}).state,'matched');
+    assert.equal(simulate({...toggle,events:[{...report,op:'ack'}]}).state,'pending');
+    assert.equal(simulate({...toggle,events:[{...report,index:2}]}).state,'pending');
+    for (const change of [{management:true},{backhaul:true},{alternate:false}])
+      assert.equal(simulate({...toggle,...change}).state,'protected');
+    const flow={slot:owner.slot,up:8,down:16};
+    const packet={at:0,op:'up',slot:owner.slot,bytes:1000};
+    const qos={kind:'limits',wlans:[flow,{...flow,slot:dest.slot}],events:[
+      packet,packet,{...packet,op:'down',bytes:2000},{...packet,slot:dest.slot},{...packet,at:500,bytes:500}]};
+    assert.deepEqual(simulate(qos),{passed:4500,dropped:1000});
+    assert.throws(()=>simulate({...qos,wlans:[flow,flow]}));
+    assert.throws(()=>simulate({...qos,wlans:[flow]}));
+  }
 
   const source={identity:from,base_mac:from,model:secret,hardware:'1.0',status:'adopted',connected:false};
   const target={...source,identity:to,base_mac:to,status:'pending'};
