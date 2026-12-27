@@ -129,7 +129,8 @@ struct ControlPeers {
       for (auto &other : peers)
         if (other.replying) queued += other.data.size();
       require(queued < limit, "Controller busy");
-      p.data = Subscribers::line(ac.call(request));
+      p.data = val(request,"method") == "status" ? ac.statusLine(limit)
+                                                : Subscribers::line(ac.call(request));
       require(p.data.size() <= limit, "Response too large");
     } catch (const exception &e) {
       p.data = Subscribers::line({{"error", publicError(e)}});

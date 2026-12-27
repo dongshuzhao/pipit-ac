@@ -79,7 +79,11 @@ See the [test procedure](docs/testing.md#persistence-and-concurrent-sessions). E
 
 ## P8.2 Client and reader pressure
 
-The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises retained rows, live association ownership, stalled readers and history file replacements. Next measure status construction time and peak memory with metric-rich clients, including rpcd and LuCI limits. Check saturation when every client has join evidence and measure real flash activity separately.
+The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises retained rows, live association ownership, stalled readers and history file replacements. Measure real flash activity separately.
+
+## P8.3 Metric-rich status
+
+[Status measurements](docs/testing.md#metric-rich-status-measurements) cover 128 to 4,096 mapped clients, bounded socket reads and snapshot memory. Local status now encodes rows individually. Next check AP processing delays under repeated concurrent polls and compare direct socket delivery with rpcd and LuCI on constrained hosts.
 
 ## Keep integrations separate
 

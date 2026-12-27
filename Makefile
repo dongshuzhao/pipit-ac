@@ -31,10 +31,20 @@ source:
 
 # Optional fault matrix, independent of the regular packaged-binary tests.
 .PHONY: test-recovery test-churn
-$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp $(wildcard $(SRC)/*.hpp)
+$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/memory-peer.hpp $(wildcard $(SRC)/*.hpp)
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) -I$(SRC) -I$(SRC)/vendor -std=c++17 $(CXXFLAGS) -O0 -ffunction-sections -fdata-sections $< -o $@ $(LDFLAGS) -Wl,--gc-sections $(LDLIBS)
 
 test-recovery test-churn: $(BIN)-recovery
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	  timeout -k 5s 120s $(RUNNER) $< "$$dir" $(if $(filter test-churn,$@),churn)
+
+# Optional Linux status workload. Each scale uses a fresh process.
+.PHONY: test-metrics
+$(BIN)-metrics: tests/metrics.cpp tests/memory-peer.hpp $(wildcard $(SRC)/*.hpp)
+	mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) -I$(SRC) -I$(SRC)/vendor -std=c++17 $(CXXFLAGS) -ffunction-sections -fdata-sections $< -o $@ $(LDFLAGS) -Wl,--gc-sections $(LDLIBS)
+
+test-metrics: $(BIN)-metrics
+	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	  for rows in 128 1024 4096; do timeout -k 5s 90s $(RUNNER) $< "$$dir" $$rows; done

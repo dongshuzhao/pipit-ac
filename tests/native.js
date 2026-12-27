@@ -170,6 +170,10 @@ async function exercise(){
   process.env.PIPIT_DEVICE='lo';
   process.env.PIPIT_IPV4='127.0.0.1';
   await start(['--uci']);
+  const ctl = cp.spawnSync(exe[0],[...exe.slice(1),'ctl','status'],{
+   env:{...process.env,PIPIT_SOCKET:sock},encoding:'utf8',timeout:15000});
+  assert.equal(ctl.status,0);
+  assert.deepEqual(JSON.parse(ctl.stdout).devices,[]);
   const watcher=cp.spawn(exe[0],[...exe.slice(1),'ctl','watch'],{
    env:{...process.env,PIPIT_SOCKET:sock},timeout:15000});
   const closed=once(watcher,'close');
@@ -178,6 +182,22 @@ async function exercise(){
   assert(Array.isArray((await call('status')).devices));
   await stop();
   assert.equal((await closed)[0],1); // EOF invalidates the stream.
+  // Reject incomplete, malformed and concatenated responses before stdout.
+  for (const line of ['{"devices":[]}', '{"devices":[}\n', '{"devices":[]}\n{}\n',
+                      '{"devices":[]}\0extra\n', '{"error":"Controller busy"}\n']) {
+   const fake=net.createServer(s=>s.once('data',()=>s.end(line)));
+   fake.listen(sock);
+   await once(fake,'listening');
+   try {
+    const proc=cp.spawn(exe[0],[...exe.slice(1),'ctl','status'],{
+     env:{...process.env,PIPIT_SOCKET:sock},timeout:15000});
+    let output='';
+    proc.stdout.on('data',chunk=>output+=chunk);
+    assert.equal((await once(proc,'close'))[0],1);
+    if(line.includes('busy'))assert.equal(JSON.parse(output).error,'Controller busy');
+    else assert.equal(output,'');
+   } finally { await new Promise(resolve=>fake.close(resolve)); }
+  }
   delete process.env.PIPIT_DEVICE;
   delete process.env.PIPIT_IPV4;
  }

@@ -68,7 +68,7 @@ jobs:
             make -j1 static
             tools/package-static.sh
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-              make -j1 test-recovery test-churn
+              make -j1 test-recovery test-churn test-metrics
             fi
           '
       - name: Simulate the packaged executable and LuCI

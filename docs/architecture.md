@@ -32,6 +32,8 @@ The client table holds 4,096 entries. At capacity, new samples cannot allocate a
 
 Local control I/O uses nonblocking reads and writes. Up to eight pending socket requests or replies share the poll loop. Each phase has a five-second deadline. Once queued reply payloads reach 4 MiB, further ordinary requests receive a busy error until space clears. Each reply is capped at 4 MiB, so the last admitted payload can bring queued data close to 8 MiB plus small errors. These limits exclude JSON construction, socket buffers and watch queues. Treat a missing final newline as a failed read. If an action loses its reply, check current state before retrying it.
 
+The daemon groups references to visible stations by AP, encodes one station at a time and queues a complete status line. Local CLI and rpcd helpers validate that line without rebuilding a full station tree. The status read timeout is ten seconds per blocking read. The five-second server request and reply deadlines still apply. Snapshot construction remains synchronous and can delay AP work. See the [bounded measurements](testing.md#metric-rich-status-measurements).
+
 ## Association stream
 
 Run `pipit-ctl watch` locally or send one newline-terminated JSON request `{"method":"watch"}` on the protected Unix control socket. This long-lived method is excluded from rpcd. Each complete output line is a JSON object and can contain private MAC addresses, network names and VLAN IDs.

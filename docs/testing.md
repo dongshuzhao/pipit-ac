@@ -341,6 +341,22 @@ The final rotation of `make -j1 test-churn` also runs the following bounded work
 - Pause a watch, drain part of its queue, verify the remaining bytes and force a disconnect with an oversized synthetic record. Hold an incomplete request and a backpressured status reply. Read associations concurrently, drain and parse the complete status and count all 4,096 rows. The ordinary daemon tests also split one request around two independent readers.
 - Call the history recorder 256 times, checking after each update for a premature checkpoint. Advance the checkpoint age, then compare file identities across a duplicate, an unrelated removal and an actual removal. This checks replacement behavior on a local filesystem with hard links. It cannot measure flash wear, CPU headroom, RPC transport limits or how many real stations a router supports.
 
+### Metric-rich status measurements
+
+Run `make -j1 test-metrics` on Linux with procfs. Manual CI runs it alongside the churn and recovery fixtures. Each scale starts a fresh process with a 90-second timeout and 5-second kill grace. Run this on a development host. Parsing the response for verification also consumes memory.
+
+The fixture establishes in-memory DTLS sessions and marks configuration confirmed. Each AP has 64 synthetic joins, aliases, an escaped SSID, type 82 station metrics and type 77 IPv4 and IPv6 observations. It exercises the production report decoder, ownership logic and Unix control handler. It omits AP provisioning, UDP delivery, rpcd and browser rendering. The timer includes request processing through queuing the serialized line. The fixture samples process RSS and high-water marks before draining the reply through a socket with a requested 4 KiB send buffer. It then parses and checks every row. A separate churn check compares the two status representations, excluding changing ages.
+
+One paired run used the same fixture and ARM64 musl toolchain with `-Os` under QEMU, first against de02030 and then with incremental station serialization. Each timing is a single observation. The Linux process counters include emulator overhead. HWM growth means the increase in peak resident KiB during request processing, before reader verification.
+
+| Stations | APs | Reply bytes after | HWM growth before → after (KiB) | Request time before → after (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 2 | 71,443 | 556 → 172 | 260 → 184 |
+| 1,024 | 16 | 542,081 | 4,724 → 1,144 | 1,423 → 1,038 |
+| 4,096 | 64 | 2,169,281 | 19,068 → 2,244 | 6,198 → 4,779 |
+
+At the largest scale, process RSS with the fixture loaded was 44,484 KiB before and 44,468 KiB after. The respective high-water marks after building the reply were 63,552 and 46,712 KiB. Timestamps and ages can change encoded lengths slightly. Use repeated native measurements for capacity planning. The 4,096-row table bound does not guarantee successful delivery through the 4 MiB local response cap or downstream RPC limits.
+
 ### Queue interruption matrix
 
 Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.

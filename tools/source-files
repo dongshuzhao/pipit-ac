@@ -134,6 +134,8 @@ screenshots/radio-override.png
 screenshots/wireless-networks.png
 tests/churn.hpp
 tests/lab.js
+tests/memory-peer.hpp
+tests/metrics.cpp
 tests/native.js
 tests/openwrt-init.sh
 tests/recovery.cpp

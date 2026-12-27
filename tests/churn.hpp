@@ -295,6 +295,27 @@ void run(const string &path) {
               live[0]["generation"] == generation &&
               live[0]["session"] == ac.aps.at(owner).epoch, "stale ownership");
     }
+    if (round == 0) {
+      bool limited = false;
+      try {
+        ac.statusLine(128);
+      } catch (const runtime_error &e) {
+        limited = string(e.what()) == "Response too large";
+      }
+      require(limited, "status exceeded configured limit");
+      auto wire = J::parse(ac.statusLine(ControlPeers::limit));
+      auto tree = ac.status();
+      for (auto *snapshot : {&wire, &tree}) {
+        for (auto &session : snapshot->at("sessions")) session.erase("idle_seconds");
+        for (auto &ap : snapshot->at("devices"))
+          for (auto &row : ap.at("stations")) {
+            row.erase("age");
+            row.erase("signal_age");
+            if (row.contains("movement")) row["movement"].erase("age");
+          }
+      }
+      require(wire == tree, "socket status differs from in-process snapshot");
+    }
     if (round == 5) pressure(ac, ids[1], station);
     for (auto &[id, a] : ac.aps) {
       require(a.online() && a.attempts == expected.at(id), "peer displaced");

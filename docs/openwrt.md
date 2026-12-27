@@ -222,6 +222,10 @@ To move explicit UCI assignments, open **Access points → Manage → Move assig
 
 The preview lists affected SSIDs, slot numbers and overrides. A changed session, incompatible report, busy destination or failed provisioning blocks the transfer. Review both Wireless networks and Radio overrides before saving. The draft moves only explicit WLAN targets and per-AP radio rules. Shared assignments, aliases, profiles, driver, country and adoption stay unchanged. Reset discards the unsaved draft. The source remains adopted until separately forgotten. Use [the offline replacement tool](testing.md#offline-policy-plans) for a standalone JSON rehearsal.
 
+## Status on small routers
+
+For large installations, avoid overlapping status polls. A [synthetic workload](testing.md#metric-rich-status-measurements) with 1,024 metric-rich stations produced about 530 KiB per response. Aliases, movement history and AP reports change this size. A successful local status request can still exceed downstream RPC or browser limits. Compare one local read with LuCI if the page times out. Keep raw status private. For a byte count, use `pipit-ctl status | wc -c` and check for controller errors on stderr. A zero count after a failed read tells you nothing about client presence.
+
 ## Client traffic history
 
 Click an available **Up / down (Kbps)** value in Clients. The modal shows recent reports with timestamps and AP identities. Upload and download bars share a scale. The browser keeps at most 30 observations per client for up to 256 clients. Polling gaps do not represent zero traffic. Refreshing the page, a controller instance change or loss of status clears the history. No traffic history is written to router flash.

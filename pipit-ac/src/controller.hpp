@@ -330,7 +330,27 @@ struct Controller {
     return blocks.count(addr) || cfg.deny.count(addr) ||
            (!cfg.allow.empty() && !cfg.allow.count(addr));
   }
-  J status() {
+  // Only the socket path needs a serialized response. Keep its station
+  // rows out of the object tree and finish the entire line before sending.
+  string statusLine(size_t limit) {
+    string line = "{\"devices\":[";
+    auto metadata = status(&line, limit);
+    line += ']';
+    appendFields(line, metadata);
+    line += "}\n";
+    require(line.size() <= limit, "Response too large");
+    return line;
+  }
+  // Append fields to a JSON object that already has an array member.
+  static void appendFields(string &line, const J &fields) {
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+      line += ',';
+      line += J(it.key()).dump();
+      line += ':';
+      line += it->dump(-1, ' ', false, J::error_handler_t::replace);
+    }
+  }
+  J status(string *line = nullptr, size_t limit = 0) {
     expireBlocks();
     J temporary = J::array();
     auto now = Clock::now();
@@ -341,6 +361,12 @@ struct Controller {
     for (const auto &point : history.samples)
       rates[point.id].push_back({point.at, point.up, point.down});
     J devices = J::array(), sessions = J::array();
+    // Index only references, in the existing MAC order. Avoid scanning all
+    // clients for each AP and keep ages consistent across a large snapshot.
+    map<string, vector<const decltype(clients)::value_type *>> byOwner;
+    const auto sampled = nowSec();
+    for (const auto &entry : clients)
+      if (entry.second.heard) byOwner[entry.second.owner].push_back(&entry);
     vector<string> names;
     for (auto &[k, _] : cfg.groups)
       names.push_back(k);
@@ -508,52 +534,66 @@ struct Controller {
                                  {"security", net.at("security")},
                                  {"max_sta", net.at("max_sta")},
                                  {"isolate", net.at("isolate")}});
-      for (auto &[mac, c] : clients)
-        if (c.owner == id && c.heard) {
-          d["stations"].push_back(
-              {{"mac", mac},
-               {"ip", c.ip},
-               {"ipv6", c.ip6},
-               {"metrics", c.metrics},
-               {"metrics_age",
-                c.metricsAt ? J(nowSec() - c.metricsAt) : J(nullptr)},
-               {"evidence", c.left         ? "left"
-                            : c.generation ? "join"
-                                           : "sample"},
-               {"element", c.codec},
-               {"reassociated", c.reassociated},
-               {"generation", c.generation},
-               {"mapped", c.mapped && !c.left},
-               {"age", nowSec() - c.heard},
-               {"name", aliases.count(mac) ? aliases.at(mac) : ""},
-               {"since", c.since},
-               {"weak", c.weak},
-               {"vlan", nets.count(c.service) ? nets.at(c.service).at("vlan")
-                                              : J(nullptr)},
-               {"slot", c.service},
-               {"ssid",
-                nets.count(c.service) ? val(nets.at(c.service), "ssid") : ""},
-               {"signal_age", c.signalAt ? J(nowSec() - c.signalAt) : J(nullptr)},
-               {"rssi", c.rssi}});
-          auto &sta = d["stations"].back();
-          if (c.moves)
-            sta["movement"] = {{"count",c.moves}, {"ap",c.previousAP},
-                               {"slot",c.previousSlot}, {"age",nowSec()-c.movedAt}};
-          // A comparison is advisory. Never steer, reject or expose credentials.
-          if (c.mapped && c.seen5 && nowSec()-c.seen5 < 1800 &&
-              c.signalAt && nowSec()-c.signalAt < 120 && c.rssi >= -65 &&
-              c.rssi < 0 && c.service[5] == '1' && nets.count(c.service) &&
-              a.driver == "modern" && a.online() && a.session->configured &&
-              !declined(mac)) {
-            for (const auto &[key, net] : nets)
-              if (key[5] == '2' && net == nets.at(c.service) &&
-                  (!local.count(key) || !local.at(key)->declines(mac, a.minute))) {
-                sta["alternative_slot"] = key;
-                break;
-              }
-          }
+      if (line) {
+        if (line->back() != '[') *line += ',';
+        *line += "{\"stations\":[";
+        d.erase("stations");
+      }
+      for (const auto *entry : byOwner[id]) {
+        const auto &[mac, c] = *entry;
+        const auto net = nets.find(c.service);
+        J sta = J::object();
+        sta["mac"] = mac;
+        sta["ip"] = c.ip;
+        sta["ipv6"] = c.ip6;
+        sta["metrics"] = c.metrics;
+        sta["metrics_age"] = c.metricsAt ? J(sampled - c.metricsAt) : J(nullptr);
+        sta["evidence"] = c.left ? "left" : c.generation ? "join" : "sample";
+        sta["element"] = c.codec;
+        sta["reassociated"] = c.reassociated;
+        sta["generation"] = c.generation;
+        sta["mapped"] = c.mapped && !c.left;
+        sta["age"] = sampled - c.heard;
+        sta["name"] = aliases.count(mac) ? aliases.at(mac) : "";
+        sta["since"] = c.since;
+        sta["weak"] = c.weak;
+        sta["vlan"] = net != nets.end() ? net->second.at("vlan") : J(nullptr);
+        sta["slot"] = c.service;
+        sta["ssid"] = net != nets.end() ? val(net->second, "ssid") : "";
+        sta["signal_age"] = c.signalAt ? J(sampled - c.signalAt) : J(nullptr);
+        sta["rssi"] = c.rssi;
+        if (c.moves)
+          sta["movement"] = {{"count",c.moves}, {"ap",c.previousAP},
+                             {"slot",c.previousSlot}, {"age",sampled-c.movedAt}};
+        // A comparison is advisory. Never steer, reject or expose credentials.
+        if (c.mapped && c.seen5 && sampled-c.seen5 < 1800 &&
+            c.signalAt && sampled-c.signalAt < 120 && c.rssi >= -65 &&
+            c.rssi < 0 && c.service[5] == '1' && nets.count(c.service) &&
+            a.driver == "modern" && a.online() && a.session->configured &&
+            !declined(mac)) {
+          for (const auto &[key, net] : nets)
+            if (key[5] == '2' && net == nets.at(c.service) &&
+                (!local.count(key) || !local.at(key)->declines(mac, a.minute))) {
+              sta["alternative_slot"] = key;
+              break;
+            }
         }
-      devices.push_back(move(d));
+        if (line) {
+          if (line->back() != '[') *line += ',';
+          *line += sta.dump(-1, ' ', false, J::error_handler_t::replace);
+          require(line->size() <= limit, "Response too large");
+        } else {
+          d["stations"].push_back(move(sta));
+        }
+      }
+      if (line) {
+        *line += ']';
+        appendFields(*line, d);
+        *line += '}';
+        require(line->size() <= limit, "Response too large");
+      } else {
+        devices.push_back(move(d));
+      }
     }
     J result = {
             {"temporary_blocks", temporary},
@@ -571,7 +611,7 @@ struct Controller {
             {"counters",
              {{"discovery_requests", requests},
               {"discovery_responses", responses}}}};
-    result["devices"] = move(devices);
+    if (!line) result["devices"] = move(devices);
     return result;
   }
   Nets recoverySlots(const AP &a, Nets old, const Nets &desired,

@@ -101,12 +101,16 @@ void timeout(int fd, int sec) {
   for (int k : {SO_RCVTIMEO, SO_SNDTIMEO})
     check(setsockopt(fd, SOL_SOCKET, k, &t, sizeof t));
 }
-J client(vector<string> args, string path) {
+int client(vector<string> args, string path, bool rpc) {
+  auto output = [rpc](const J &out) {
+    cout << out.dump() << endl;
+    return !rpc && out.contains("error");
+  };
   require(args.size(), "Expected action");
   if (args[0] == "list")
-    return {{"status", J::object()},
+    return output({{"status", J::object()},
             {"associations", J::object()},
-            {"action", {{"action", ""}, {"identity", ""}, {"value", ""}}}};
+            {"action", {{"action", ""}, {"identity", ""}, {"value", ""}}}});
   J r;
   if (args[0] == "call") {
     cin >> r;
@@ -136,7 +140,7 @@ J client(vector<string> args, string path) {
       while ((end = data.find('\n', pos)) != string::npos) {
         auto message = data.substr(pos, end-pos);
         if (message.compare(0, 9, "{\"error\":") == 0)
-          return J::parse(message);
+          return output(J::parse(message));
         cout << message << endl;
         require(bool(cout), "Output closed");
         pos = end + 1;
@@ -146,9 +150,18 @@ J client(vector<string> args, string path) {
     }
   }
   shutdown(fd, SHUT_WR);
+  // A large snapshot can take longer than a normal action on a slow CPU.
+  if (val(r,"method") == "status") timeout(fd, 10);
   auto reply = readAll(fd);
   require(!reply.empty() && reply.back() == '\n', "Incomplete controller response");
-  return J::parse(reply);
+  // A successful status line starts with the devices array. Validate it
+  // without allocating a second tree in the CLI or rpcd helper process.
+  if (val(r,"method") == "status" && reply.rfind("{\"devices\":[", 0) == 0) {
+    require(reply.find('\0') == string::npos && J::accept(reply), "Invalid controller response");
+    cout << reply;
+    return 0;
+  }
+  return output(J::parse(reply));
 }
 void serve(Config cfg, string file, string dir, string path) {
   fs::create_directories(dir);
@@ -315,9 +328,7 @@ int main(int argc, char **argv) {
       if (!args.empty() && args.front() == "ctl")
         args.erase(args.begin());
       require(!rpc || args.empty() || args[0] != "watch", "CLI only");
-      auto out = client(args, path);
-      cout << out.dump() << endl;
-      return !rpc && out.contains("error");
+      return client(args, path, rpc);
     }
     if (args == vector<string>{"--check-dtls"}) {
       auto result = checkDtls();
