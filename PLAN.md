@@ -126,7 +126,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.14 WLAN acknowledgement matching
 
-[Live slot reuse](docs/testing.md#wlan-acknowledgements-and-sequence-reuse) covers distinct stale sequences, rollover, retries and full message type matching. Result-only replies can be identical once the same number is allocated again. Next check delayed responses across a session replacement with overlapping sequence numbers on loopback.
+[Live slot reuse](docs/testing.md#wlan-acknowledgements-and-sequence-reuse) covers distinct stale sequences, rollover, retries and full message type matching. Result-only replies can be identical once the same number is allocated again.
+
+## P8.15 Control message dispatch
+
+[Control type checks](docs/testing.md#control-message-type-dispatch) cover discovery, onboarding, events, echo and reset in Legacy, Modern and Probe. The controller matches the complete type before selecting a handler. Next check delayed responses across a session replacement with overlapping sequence numbers on loopback.
 
 ## Keep integrations separate
 

@@ -1106,8 +1106,9 @@ struct Controller {
       ++s.rejected;
       return;
     }
-    int t = u(m, 11), x = u(m, 12);
-    if (t == 8 || t == 2) {
+    const auto t = wide(m, 8);
+    const int x = u(m, 12);
+    if (t == 8 || t == wlanResponseType) {
       auto prior = s.result;
       // Acknowledging a delete may immediately send the next frame. Commit
       // removal first so a failed write cannot advance a partial queue.
@@ -1267,7 +1268,7 @@ struct Controller {
   }
   void packet(int fd, SSL_CTX *ctx, string m, sockaddr_storage remote) {
     long now = nowSec();
-    if (m.size() >= 21 && m[0] == 0 && m[11] == 1) {
+    if (m.size() >= 21 && m[0] == 0 && wide(m, 8) == 1) {
       auto d = parseAP(m);
       string id = d["identity"];
       requests++;

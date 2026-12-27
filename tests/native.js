@@ -91,8 +91,9 @@ function discoveryElement(id, value) {
  header.writeUInt16BE(value.length,2);
  return Buffer.concat([header,value]);
 }
-function discover(extra=Buffer.alloc(0),modelName='',revision=0,identity=id,tx=udp,address=host){
+function discover(extra=Buffer.alloc(0),modelName='',revision=0,identity=id,tx=udp,address=host,type=1){
  const h=Buffer.from('00104300000000000000000101000000','hex');
+ h.writeUInt32BE(type,8);
  const tlv=discoveryElement;
  // Use the field lengths observed in stock discovery, with synthetic values.
  const board=Buffer.concat([Buffer.alloc(4),tlv(0,Buffer.alloc(4)),
@@ -221,9 +222,13 @@ async function exercise(){
   if(dropFlight && !(packet[4]===22 && packet[17]===3))return;
   if(peer)proxy.send(packet.subarray(4),peer.port,peer.address);
  });
+ // A WLAN request shares discovery's low byte but must not create an AP.
+ discover(Buffer.alloc(0),'',0,'02:00:00:00:00:fe',udp,host,0x0033dd01);
  discover();await delay(250);
  assert.equal(responses,0);
- assert.equal((await call('status')).devices[0].identity,id);
+ const initialInventory=await call('status');
+ assert.deepEqual(initialInventory.devices.map(d=>d.identity),[id]);
+ assert.equal(initialInventory.counters.discovery_requests,1);
  const device=async()=> (await call('status')).devices[0];
  // Hold an unfinished request across two successful reads. A blocking
  // server times out the first request before it can process either read.
@@ -841,6 +846,8 @@ async function exercise(){
  const station=(await call('status')).devices[0].stations[0];
  const live=await expectEvent('join');
  assert.equal(live.generation,station.generation);
+ // A different message type ending in 18 cannot reset this live AP.
+ tls.stdin.write(Buffer.from('00104300000000000100001205000300','hex'));
  udp.send(staleHello,5246,host);
  await delay(120);
  const preserved=(await call('associations')).associations;

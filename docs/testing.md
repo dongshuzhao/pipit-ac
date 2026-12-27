@@ -405,6 +405,22 @@ The temporary WLAN expires at 00:02 UTC during downtime. A new controller reads 
 
 The fixture enters at the in-memory DTLS session and control handler. It skips address discovery and models successful deletes even for absent slots. A real AP may reject that operation. Type 118 checks the managed service list only. For an authorized isolated restart, record rediscovery, delete results, independent scans of managed and unmanaged services, and the first fresh client binding. Avoid inducing packet loss on hardware.
 
+### Control message type dispatch
+
+The [stock cold-start report](reports/tl-xap1800gi-poe.md) documents plaintext discovery and encrypted join traffic. The following inbound control types describe the repository fixtures and implemented handlers. The capture cannot establish which types occur inside the encrypted records.
+
+| Path | Full control type | Expected effect |
+| --- | --- | --- |
+| Plaintext discovery | 1 | Learn the AP and reply only when eligible |
+| Join, configuration, state change | 3, 5, 11 | Advance the phase and reply |
+| Event, echo | 9, 13 | Process the appropriate reports. Only an event starts the run phase |
+| Reset response | 18 | Clear pending work and invalidate active bindings |
+| Configuration and WLAN responses | 8, `0x0033dd02` | Match a sent command of the correct class and sequence |
+
+Run `make -j1 test-churn` for bounded loopback discovery and DTLS checks with Legacy, Modern and Probe. Before the fix, an unrelated type sharing the final byte could create or overwrite an AP, change onboarding state, process reports or reset a session. Compare each negative case with its valid control. Managed sessions also hold an LED command and a client binding through the unrelated reset. This checks application dispatch. DTLS transport activity is tracked separately.
+
+The default `make -j1 test` includes discovery and managed reset regressions on the daemon. The offline parser already checks complete discovery types 1 and 2. Synthetic captures in both byte orders verify that WLAN types `0x0033dd01` and `0x0033dd02` are excluded from discovery counts. On authorized hardware, observe normal discovery, join and client service only. Keep negative packet tests on loopback.
+
 ### WLAN acknowledgements and sequence reuse
 
 Run `make -j1 test-recovery` for the Legacy and Modern live-session cases. Reject a WLAN delete at sequence 255, then restore that slot with a new SSID. The allocator assigns numbers to the entire queue. Legacy starts the next queue at zero. Modern reserves zero for the skipped type 118 update and starts the next queue at one.

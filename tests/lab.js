@@ -444,19 +444,23 @@ try {
   const req = Buffer.from('00104300000000000000000101000300', 'hex');
   const reply = Buffer.from(req);
   reply[11] = 2;
+  const wlanRequest=Buffer.from(req), wlanResponse=Buffer.from(reply);
+  wlanRequest.writeUInt32BE(0x0033dd01,8);
+  wlanResponse.writeUInt32BE(0x0033dd02,8);
   const dtls = Buffer.from('0100000016feff000000000000000000010017fefd0001000000000001000100','hex');
   for (const le of [true, false]) {
     const out = capture(le, [
+      [frame(50000,5246,wlanRequest)], [frame(5246,50000,wlanResponse)],
       [frame(50000,5246,req)], [frame(5246,50000,reply)], [frame(5246,50000,dtls)],
       [frame(5246,50000,dtls.subarray(0,-1))], [frame(68,67,Buffer.from(secret))],
       [frame(67,68,Buffer.alloc(0))], [frame(50000,5247,req)], [req,5]
     ]);
-    assert.equal(out.frames,8);
+    assert.equal(out.frames,10);
     assert.equal(out.toController.discovery,1);
     assert.equal(out.fromController.discovery,1);
     assert.equal(out.fromController.handshake,1);
     assert.equal(out.fromController.application,1);
-    assert.equal(out.unparsed,1);
+    assert.equal(out.unparsed,3);
     assert.equal(out.truncated,1);
     assert.equal(out.dataPort,1);
     assert.equal(out.toDhcpServer,1);

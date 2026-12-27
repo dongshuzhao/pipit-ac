@@ -70,6 +70,8 @@ string fixedstr(string s, int n) {
   s.resize(n);
   return s;
 }
+// CAPWAP control types include the three-byte enterprise number.
+constexpr uint32_t wlanResponseType = 0x0033dd02u;
 string msg(int t, int id, string body = "", bool wlan = false) {
   require(body.size() < 65533);
   return hexbin("001043000000000000") + (wlan ? be(0x33dd) : be(0)) + byte1(t) +
@@ -90,7 +92,7 @@ string discovery(int id, string ip) {
          tlv(5, byte1(0) + model + byte1(0));
 }
 J parseAP(const string &s) {
-  require(s.size() >= 21 && s[0] == 0 && (u(s, 1) >> 3) == 2 && u(s, 11) == 1);
+  require(s.size() >= 21 && s[0] == 0 && (u(s, 1) >> 3) == 2 && wide(s, 8) == 1);
   J d = {{"model", ""}, {"hardware", ""}, {"firmware", ""}};
   for (auto &[t, v] : fields(s, 21)) {
     if ((t == 38 || t == 0) && v.size() >= 4)

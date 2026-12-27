@@ -214,11 +214,13 @@ struct EventBatch {
   }
 
   EventBatch(const string &m, function<bool(const StationEvent &)> blocked) : deny(move(blocked)) {
+    const auto type = wide(m, 8);
+    if (type != 9 && type != 13) return;
     for (auto &[k, b] : fields(m, 16)) {
       if (k != 37 || b.size() < 10)
         continue;
       int p = num(b, 6);
-      if (wide(b, 4) == 65 && u(m, 11) == 9)
+      if (wide(b, 4) == 65 && type == 9)
         sync = true;
       if (wide(b, 0) != 0x12345678)
         continue;
@@ -230,7 +232,7 @@ struct EventBatch {
       string v = b.substr(10);
       if (p == 56 && v.size() == 4)
         led = wide(v, 0) ? "on" : "off";
-      if ((u(m, 11) == 9 || p == 31 || p == 77 || p == 82 || p == 84) &&
+      if ((type == 9 || p == 31 || p == 77 || p == 82 || p == 84) &&
           !report(p, v))
         ++rejected;
     }

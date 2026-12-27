@@ -739,6 +739,90 @@ bool quiet(churn::Peer &p) {
   return recv(p.rx,&byte,1,MSG_DONTWAIT)<0 && (errno==EAGAIN || errno==EWOULDBLOCK);
 }
 
+// Send complete synthetic datagrams through discovery and DTLS dispatch.
+// The low byte alone must never select a handler.
+void dispatchTypes(const string &path, const string &driver) {
+  fs::remove(path);
+  Config cfg(J::array({J{{"type","controller"},{"interface","lo"}},network(first,"Base")}));
+  Controller ac(cfg,path,hexbin("7f000001"));
+  churn::Peer p("127.0.0.2");
+  const string modelName = driver=="modern" ? "TL-XAP3000GI-PoE" : "TL-AP306I-PoE";
+  const auto discovery = msg(1,1,tlv(20,byte1(0))+tlv(38,word(0)+tlv(4,rawmac(id)))+
+                                tlv(37,"TL-OTHER"));
+  auto collision = [](string frame, size_t offset) {
+    frame[offset] = 1;
+    return frame;
+  };
+  auto check = [&](bool pass, const char *label) {
+    require(pass,driver+" dispatch mismatch: "+label);
+  };
+  p.send(ac,collision(discovery,8));
+  check(ac.aps.empty() && !ac.requests && quiet(p),"unknown discovery");
+  p.discover(ac,id,modelName);
+  ac.call({{"method","adopt"},{"identity",id},{"value",driver}});
+  p.discover(ac,id,modelName);
+  p.drain(false);
+  auto &ap = ac.aps.at(id);
+  const int requests = ac.requests, responses = ac.responses;
+  auto vendor = discovery;
+  vendor.replace(8,4,word(0x0033dd01));
+  p.send(ac,vendor);
+  check(ap.info.at("model")==modelName && ac.requests==requests &&
+        ac.responses==responses && quiet(p),"WLAN request mistaken for discovery");
+  p.begin();
+  p.establish(ac,id);
+  auto &s = *ap.session;
+  auto send = [&](const string &frame) { p.send(ac,p.seal(frame)); };
+  auto valid = [&](const string &frame) {
+    send(frame);
+    require(!quiet(p),"missing valid control reply");
+    p.drain(false);
+  };
+  p.drain(false);
+  for (int type : {3,5,11}) {
+    auto frame = msg(type,type,type==11 ? tlv(32,hexbin("010100")) : "");
+    auto phase = s.phase;
+    send(collision(frame,9));
+    check(quiet(p) && s.phase==phase && s.observedRadios.empty(),"onboarding");
+    valid(frame);
+    require(s.phase==(type==3 ? "join" : type==5 ? "configure" : "change_state"),
+            "valid onboarding failed");
+  }
+  require(s.observedRadios.size()==1,"valid radio state missing");
+  const auto echo = msg(13,7,tlv(37,word(0x12345678)+be(0)+tlv(56,word(1))));
+  send(collision(echo,10));
+  check(quiet(p) && ap.led.empty() && !s.started,"echo");
+  valid(echo);
+  require(ap.led=="on" && !s.started,"valid echo failed");
+  const string client = "02:00:00:00:00:11";
+  const auto event = msg(9,8,tlv(37,word(0x12345678)+be(2)+
+                             tlv(2,be(257)+rawmac(client)+word(-48)+word(0))));
+  send(collision(event,8));
+  check(quiet(p) && ac.clients.empty() && !s.started && s.q.empty(),"event");
+  valid(msg(9,9));
+  require(s.started && s.phase=="run","valid event failed");
+  if (driver!="probe") {
+    Inventory inventory;
+    expect(s,plan(driver=="modern",{"+"+first}));
+    finish(ac,inventory);
+    valid(event);
+    require(ac.associations().at("associations").size()==1,"missing live binding");
+    ac.call({{"method","led"},{"identity",id},{"value","on"}});
+    require(!s.q.empty(),"missing pending command");
+  }
+  p.drain(false);
+  auto queue = s.q;
+  auto sequence = ac.sequence;
+  send(collision(msg(18,10),10));
+  check(s.last && s.q==queue && ac.sequence==sequence && quiet(p) &&
+        ac.associations().at("associations").size()==(driver=="probe" ? 0u : 1u),
+        "reset");
+  send(msg(18,11));
+  require(!s.last && s.q.empty() && ac.associations().at("associations").empty(),
+          "valid reset failed");
+  cout << driver << " full control type dispatch passed" << endl;
+}
+
 // Branch from the same crash snapshot with a newer external configuration.
 // A reuses its unsent reservation. B drops its unsent and retired slots.
 void downtimeEdit(const string &path, bool modernA, const string &other,
@@ -1156,6 +1240,7 @@ int main(int argc, char **argv) {
     string path = string(argv[1]) + "/fixture.json";
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
     if (argc == 3) {
+      for (auto driver : {"legacy","modern","probe"}) dispatchTypes(path,driver);
       churn::run(path);
       sharedCheckpoint(path,false);
       sharedCheckpoint(path,true);

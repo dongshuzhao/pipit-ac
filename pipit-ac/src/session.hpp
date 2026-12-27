@@ -406,7 +406,7 @@ struct Session {
     bool wlan = u(q.front(), 11) == 1;
     // Match all four bytes of the CAPWAP control message type. A different
     // enterprise prefix must never confirm a pending removal.
-    if (wide(m, 8) != (wlan ? 0x0033dd02u : 8u))
+    if (wide(m, 8) != (wlan ? wlanResponseType : 8u))
       return;
     int64_t code = -1;
     bool seen = false;
