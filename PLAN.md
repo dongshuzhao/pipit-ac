@@ -114,7 +114,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.11 Shared reload rollback
 
-[Multi-AP reload](docs/testing.md#multi-ap-reload-rollback) covers open and flush failures before publication, unchanged client bindings, successful retry and independent queue completion in both driver orders. Next interrupt a successful reload after the shared write and before either queue sends its first frame, then compare recovery across staggered rejoins.
+[Multi-AP reload](docs/testing.md#multi-ap-reload-rollback) covers open and flush failures before publication, unchanged client bindings, successful retry and independent queue completion in both driver orders.
+
+## P8.12 Restart before the first send
+
+[Staggered recovery after a shared save](docs/testing.md#restart-before-the-first-send) covers both driver orders, unchanged AP inventories at interruption, retained offline reservations and a quiet identical reload. Next change the desired configuration again during downtime and verify that returning APs reconcile the latest targets with outstanding reservations.
 
 ## Keep integrations separate
 

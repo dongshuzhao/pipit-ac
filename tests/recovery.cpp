@@ -33,10 +33,14 @@ string step(const string &m) {
   return to_string(num(m, 26));
 }
 
-void expect(Session &s, Steps expected) {
+void checkQueue(const Session &s, const Steps &expected) {
   Steps actual;
   for (const auto &m : s.q) actual.push_back(step(m));
   require(actual == expected, "unexpected queue");
+}
+
+void expect(Session &s, const Steps &expected) {
+  checkQueue(s,expected);
   s.tick();
   require(s.sent && !s.q.empty(), "no outstanding command");
 }
@@ -637,29 +641,7 @@ void sharedReload(const string &path, bool modernA) {
   settings["persist_history"] = 1;
   Config next(J::array({settings,network(first,"Base"),x,y}));
   fs::remove(path);
-  Controller ac(original,path,hexbin("7f000001"));
-  churn::Peer a("127.0.0.2"), b("127.0.0.3");
   Inventory ia{{foreign,"External A"}}, ib{{foreign,"External B"}};
-  auto setup = [&](churn::Peer &peer, const string &key, bool modern,
-                   const string &profile, Inventory &inventory, int index) -> Session & {
-    adopt(ac,peer,key,modern);
-    ac.call({{"method","assign"},{"identity",key},{"value",profile}});
-    auto &s = join(ac,peer,key,modern);
-    expect(s,plan(modern,{"+"+first,"+"+slot(1,index)}));
-    finish(ac,inventory,key);
-    auto client = index==2 ? "02:00:00:00:00:11" : "02:00:00:00:00:12";
-    peer.send(ac,peer.seal(msg(9,4,tlv(37,word(0x12345678)+be(2)+
-        tlv(2,be(256+index)+rawmac(client)+word(-48)+word(0))))));
-    peer.drain(false);
-    return s;
-  };
-  auto &sa = setup(a,id,modernA,"left",ia,2);
-  auto &sb = setup(b,other,!modernA,"right",ib,3);
-  auto bindings = [&] {
-    auto state = ac.associations();
-    for (auto &row : state.at("associations")) row.erase("age");
-    return state;
-  };
   auto bytes = [&] {
     ifstream file(path);
     require(file.good(),"missing shared state");
@@ -669,56 +651,134 @@ void sharedReload(const string &path, bool modernA) {
     char byte;
     return recv(p.rx,&byte,1,MSG_DONTWAIT)<0 && (errno==EAGAIN || errno==EWOULDBLOCK);
   };
-  const auto before = bytes();
-  const auto live = bindings();
-  require(live.at("associations").size()==2,"missing pre-reload clients");
-  const auto seqA = sa.nextSequence, seqB = sb.nextSequence;
-  for (bool flush : {false,true}) {
-    if (flush) {
-      if (!fs::exists("/dev/full")) continue;
-      fs::create_symlink("/dev/full",path+".new");
-    } else require(fs::create_directory(path+".new"),"cannot block state save");
-    bool failed = false;
-    try { ac.reload(next); }
-    catch (const runtime_error &e) { failed = string(e.what())=="Cannot persist "+path; }
-    if (!flush) fs::remove(path+".new");
-    require(failed && bytes()==before && !fs::exists(path+".new"),"failed reload wrote state");
-    ac.tick();
-    require(quiet(a) && quiet(b) && sa.q.empty() && sb.q.empty() &&
-            sa.nextSequence==seqA && sb.nextSequence==seqB && sa.configured && sb.configured,
-            "failed reload published commands");
-    const auto devices = J::parse(before).at("devices");
-    for (auto &[key,ap] : ac.aps) {
-      const auto &d = devices.at(key);
-      require(d.at("profiles")==ap.profiles && d.at("managed_slots")==ap.managed.slots &&
-              d.at("managed_wireless")==ap.managed.wireless &&
-              ac.cfg.merge(ap.profiles,key)==original.merge(ap.profiles,key),
-              "failed reload leaked profile or slot changes");
-    }
-    require(!ac.history.persistent && bindings()==live,"failed reload changed live state");
-  }
-  ac.reload(next);
   auto saved = [&] { return J::parse(bytes()).at("devices"); };
-  auto staged = saved();
-  for (auto &key : {id,other})
-    require(staged.at(key).at("profiles")==J::array({"default"}) &&
-            staged.at(key).at("managed_slots")==J::array({first,stale,added}),
-            "incomplete shared reservation");
-  require(quiet(a) && quiet(b) && ac.history.persistent &&
-          bindings().at("associations").empty(),"unexpected state before first send");
-  expect(sa,plan(modernA,{"-"+stale,"+"+added}));
-  expect(sb,plan(!modernA,{"-"+added,"+"+stale}));
-  finish(ac,ib,other);
-  staged.at(other)["managed_slots"] = J::array({first,stale});
-  require(saved()==staged,"B completion released A's reservation");
-  finish(ac,ia);
-  staged.at(id)["managed_slots"] = J::array({first,added});
-  require(saved()==staged && ia==Inventory{{first,"Base"},{added,"New A"},{foreign,"External A"}} &&
-          ib==Inventory{{first,"Base"},{stale,"New B"},{foreign,"External B"}},
-          "reload retry did not converge");
-  ac.reload(next);
-  require(sa.q.empty() && sb.q.empty() && saved()==staged,"duplicate reload replayed commands");
+  auto run = [&](bool interrupt) {
+    Controller ac(original,path,hexbin("7f000001"));
+    churn::Peer a("127.0.0.2"), b("127.0.0.3");
+    auto setup = [&](churn::Peer &peer, const string &key, bool modern,
+                     const string &profile, Inventory &inventory, int index) -> Session & {
+      adopt(ac,peer,key,modern);
+      ac.call({{"method","assign"},{"identity",key},{"value",profile}});
+      auto &s = join(ac,peer,key,modern);
+      expect(s,plan(modern,{"+"+first,"+"+slot(1,index)}));
+      finish(ac,inventory,key);
+      auto client = index==2 ? "02:00:00:00:00:11" : "02:00:00:00:00:12";
+      peer.send(ac,peer.seal(msg(9,4,tlv(37,word(0x12345678)+be(2)+
+          tlv(2,be(256+index)+rawmac(client)+word(-48)+word(0))))));
+      peer.drain(false);
+      return s;
+    };
+    auto &sa = setup(a,id,modernA,"left",ia,2);
+    auto &sb = setup(b,other,!modernA,"right",ib,3);
+    auto bindings = [&] {
+      auto state = ac.associations();
+      for (auto &row : state.at("associations")) row.erase("age");
+      return state;
+    };
+    const auto before = bytes();
+    const auto live = bindings();
+    require(live.at("associations").size()==2,"missing pre-reload clients");
+    const auto seqA = sa.nextSequence, seqB = sb.nextSequence;
+    if (!interrupt) for (bool flush : {false,true}) {
+      if (flush) {
+        if (!fs::exists("/dev/full")) continue;
+        fs::create_symlink("/dev/full",path+".new");
+      } else require(fs::create_directory(path+".new"),"cannot block state save");
+      bool failed = false;
+      try { ac.reload(next); }
+      catch (const runtime_error &e) { failed = string(e.what())=="Cannot persist "+path; }
+      if (!flush) fs::remove(path+".new");
+      require(failed && bytes()==before && !fs::exists(path+".new"),"failed reload wrote state");
+      ac.tick();
+      require(quiet(a) && quiet(b) && sa.q.empty() && sb.q.empty() &&
+              sa.nextSequence==seqA && sb.nextSequence==seqB && sa.configured && sb.configured,
+              "failed reload published commands");
+      const auto devices = J::parse(before).at("devices");
+      for (auto &[key,ap] : ac.aps) {
+        const auto &d = devices.at(key);
+        require(d.at("profiles")==ap.profiles && d.at("managed_slots")==ap.managed.slots &&
+                d.at("managed_wireless")==ap.managed.wireless &&
+                ac.cfg.merge(ap.profiles,key)==original.merge(ap.profiles,key),
+                "failed reload leaked profile or slot changes");
+      }
+      require(!ac.history.persistent && bindings()==live,"failed reload changed live state");
+    }
+    ac.reload(next);
+    auto staged = saved();
+    for (auto &key : {id,other})
+      require(staged.at(key).at("profiles")==J::array({"default"}) &&
+              staged.at(key).at("managed_slots")==J::array({first,stale,added}),
+              "incomplete shared reservation");
+    require(quiet(a) && quiet(b) && ac.history.persistent &&
+            bindings().at("associations").empty(),"unexpected state before first send");
+    if (interrupt) {
+      // Inspect without ticking. Neither AP may see the committed edit.
+      checkQueue(sa,plan(modernA,{"-"+stale,"+"+added}));
+      checkQueue(sb,plan(!modernA,{"-"+added,"+"+stale}));
+      require(!sa.sent && !sb.sent,"reload sent before crash");
+      return bytes();
+    }
+    expect(sa,plan(modernA,{"-"+stale,"+"+added}));
+    expect(sb,plan(!modernA,{"-"+added,"+"+stale}));
+    finish(ac,ib,other);
+    staged.at(other)["managed_slots"] = J::array({first,stale});
+    require(saved()==staged,"B completion released A's reservation");
+    finish(ac,ia);
+    staged.at(id)["managed_slots"] = J::array({first,added});
+    require(saved()==staged,"reload retry did not converge");
+    ac.reload(next);
+    require(sa.q.empty() && sb.q.empty() && saved()==staged,"duplicate reload replayed commands");
+    return bytes();
+  };
+  auto converged = [&] {
+    require(ia==Inventory{{first,"Base"},{added,"New A"},{foreign,"External A"}} &&
+            ib==Inventory{{first,"Base"},{stale,"New B"},{foreign,"External B"}},
+            "wrong recovered inventories");
+  };
+  run(false);
+  converged();
   cout << (modernA ? "Modern/Legacy" : "Legacy/Modern") << " shared reload rollback passed" << endl;
+
+  // A fresh run stops at the shared commit. Only the inventories, state
+  // file and externally supplied configuration survive the controller.
+  fs::remove(path);
+  ia = {{foreign,"External A"}};
+  ib = {{foreign,"External B"}};
+  const auto committed = run(true);
+  const Inventory oldB{{first,"Base"},{added,"Old B"},{foreign,"External B"}};
+  require(bytes()==committed && ia==Inventory{{first,"Base"},{stale,"Old A"},{foreign,"External A"}} &&
+          ib==oldB,"shutdown changed the crash fixture");
+  Controller restored(next,path,hexbin("7f000001"));
+  churn::Peer a("127.0.0.2"), b("127.0.0.3");
+  auto noClients = [&] {
+    require(restored.clients.empty() && restored.associations().at("associations").empty(),
+            "client ownership resurrected after reload");
+  };
+  noClients();
+  auto staged = J::parse(committed).at("devices");
+  auto &sa = join(restored,a,id,modernA);
+  expect(sa,plan(modernA,{"-"+stale,"+"+first,"+"+added}));
+  finish(restored,ia);
+  noClients();
+  staged.at(id)["managed_slots"] = J::array({first,added});
+  const auto &offline = restored.aps.at(other);
+  require(!offline.session && offline.managed.slots==set<string>{first,stale,added} &&
+          ib==oldB && saved()==staged,"A completion lost offline B's reservation");
+  a.drain(false);
+  auto &sb = join(restored,b,other,!modernA);
+  expect(sb,plan(!modernA,{"-"+added,"+"+first,"+"+stale}));
+  finish(restored,ib,other);
+  staged.at(other)["managed_slots"] = J::array({first,stale});
+  require(saved()==staged && quiet(a),"B recovery disturbed A");
+  converged();
+  noClients();
+  b.drain(false);
+  restored.reload(next);
+  restored.tick();
+  require(sa.configured && sb.configured && sa.q.empty() && sb.q.empty() &&
+          quiet(a) && quiet(b) && saved()==staged,"post-restart reload replayed commands");
+  noClients();
+  cout << (modernA ? "Modern/Legacy" : "Legacy/Modern") << " pre-send restart passed" << endl;
 }
 
 // Use packet dispatch for the failing ACK so the normal session teardown

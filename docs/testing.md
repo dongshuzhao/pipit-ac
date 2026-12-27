@@ -420,6 +420,14 @@ Run `make -j1 test-churn` in the isolated loopback environment above. Both APs s
 
 This checks controller rollback before publication. APs acknowledge commands independently after a successful save. For authorized hardware observations use a normal reload, compare each AP's preview and client connectivity, and verify actual service after both queues finish. Keep all storage fault injection in the disposable test directory.
 
+### Restart before the first send
+
+The same `make -j1 test-churn` fixture starts a separate successful reload with both driver orders. It reads the shared file, checks the removed profiles and all three managed slots per AP, and inspects both queues without ticking either session. Neither command has a send timestamp and both loopback sockets must be quiet. Discard the controller without a shutdown save. The file must remain byte-identical and the AP inventories must still contain the old services.
+
+Reconstruct the controller with the committed configuration and that file. AP A completes fresh discovery, DTLS and provisioning while B is offline. Inspect the shared file again. Only A's retired slot may be released. B must retain its original inventory and all pending slots in memory and on disk. Rejoin B, verify the two full recovery queues and compare the final inventories including the base and unmanaged WLANs. No prior client may reappear. Repeating the committed reload and ticking the controller must leave both queues and sockets quiet.
+
+This models loss of the controller instance after a completed write. It assumes the external configuration survives and does not test filesystem durability during power loss. The fixture checks modeled AP inventories and the managed Modern service list. For an authorized isolated restart, compare per-AP discovery, fresh bindings and independent scans of related and unrelated WLANs. Avoid forcing power loss.
+
 ### Cross-AP persistence isolation
 
 Run `make -j1 test-churn` on isolated Linux loopback. The bounded test runs twice with Legacy and Modern swapping roles. It uses the production discovery, adoption and profile assignment paths. The failing delete ACK enters through encrypted packet dispatch. The fixture models the two AP inventories separately and feeds ordinary command results to the controller's control handler.
