@@ -19,7 +19,7 @@ struct StationEvent {
 };
 
 struct EventBatch {
-  function<bool(const string &)> deny;
+  function<bool(const StationEvent &)> deny;
   unsigned declined = 0;
   vector<StationEvent> events;
   string results, led;
@@ -97,7 +97,7 @@ struct EventBatch {
       data = v.substr(measured ? 16 : 12);
     }
     // Single-link only. A refusal is neither a join nor a departure.
-    bool reject = type != 1 && deny(e.addr);
+    bool reject = type != 1 && deny(e);
     if (reject) {
       ++declined;
       data.clear();
@@ -213,7 +213,7 @@ struct EventBatch {
     return true;
   }
 
-  EventBatch(const string &m, function<bool(const string &)> blocked) : deny(move(blocked)) {
+  EventBatch(const string &m, function<bool(const StationEvent &)> blocked) : deny(move(blocked)) {
     for (auto &[k, b] : fields(m, 16)) {
       if (k != 37 || b.size() < 10)
         continue;

@@ -122,8 +122,14 @@ async function exercise(){
  config([...rows,wlan]);assert.equal(run('--config',file,'--check').status,1);
  const paired={...rows[1],slot_5g:'radio2_wlan3'};
  config([main,paired]);assert.equal(run('--config',file,'--check').status,0);
+ config([main,{...paired,schedule:'17@21:00-06:00',allow_mac:[id]}]);
+ assert.equal(run('--config',file,'--check').status,0);
  const rf={type:'radio',radio:2};
- for(const bad of [[main,{...rf,mode:'bgn'}],[main,{...rf,power:11}],
+ for(const bad of [
+  ...['11@09:00-17:00','0@00:00-01:00','1@24:00-11:12','1@00:00-00:00','1@08:60-22:00']
+   .map(schedule=>[main,{...wlan,schedule}]),
+  [main,{...wlan,deny_mac:[id,id]}],[main,{...wlan,allow_mac:'bad'}],
+  [main,{...rf,mode:'bgn'}],[main,{...rf,power:11}],
   [main,{...rf,power:0}],[main,{...rf,width:160}],[main,{...rf,ap:id,width:160,channel:149}],
   [main,{...rf,mode:'a',width:'auto'}],[main,{...rf,width:40,channel:165}],
   [main,{...rf,width:80,ap:id},{...rf,mode:'an'}],[main,{...rf,radio:1,width:80}],
@@ -504,12 +510,14 @@ async function exercise(){
  const initial=await feed.next();
  assert.equal(initial.type,'snapshot');
  assert.deepEqual(initial.associations,[]);
+ const trace=[initial];
  let cursor=initial.sequence;
  async function expectEvent(type){
   const change=await feed.next();
   assert.equal(change.type,type);
   assert.equal(change.instance,initial.instance);
   assert.equal(change.sequence,++cursor);
+  trace.push(change);
   return change;
  }
  // Subscribers are bounded. A full subscriber list must leave status usable.
@@ -638,6 +646,13 @@ async function exercise(){
   return take();
  }
  const lab='0101020000000003', guest='0102020000000003';
+ // The guest profile requests slot 1 but is relocated to slot 2.
+ // A controller-only policy change must neither rekey nor revoke a binding.
+ const restricted=rows.map(row=>row.profile==='guest'?{...row,allow_mac:[id]}:row);
+ config(restricted);server.kill('SIGHUP');await delay(350);
+ const rejectedGuest=await stationEvent(2,guest+'000000022000');
+ assert.equal(rejectedGuest.readUInt32BE(46),37);
+ assert.equal((await call('associations')).associations[0].generation,live.generation);
  // Refuse only new single-link associations. Reload invalidates cached replies.
  const denied='01010200000000aa';
  const deniedFrame=eventFrame(2,denied+'000000022000',sequence++);
@@ -649,7 +664,7 @@ async function exercise(){
  tls.stdin.write(deniedFrame);assert.deepEqual(await take(),refusal);
  const refusedExt=await stationEvent(138,denied+'ffffffcc0100000006000000022000');
  assert.equal(refusedExt.subarray(38).toString('hex'),denied+'000000250100000000');
- assert.equal((await device()).declined_requests,2);
+ assert.equal((await device()).declined_requests,3);
  assert.equal((await call('associations')).sequence,cursor);
  assert.equal((await device()).stations.length,1);
  assert.equal((await call('associations')).associations.length,1);
@@ -683,6 +698,8 @@ async function exercise(){
  assert.equal((await call('status')).allowlist_active,false);
  assert.equal(departure.reason,'departure');
  assert.equal(departure.generation,accepted.generation);
+ assert.deepEqual(require('../tools/lab').movements(trace.map(e=>JSON.stringify(e)).join('\n')),
+  {apChanges:0,bandChanges:driver==='modern'?1:0,networkChanges:0,returnsWithin30s:0});
  feed.socket.destroy();
  await delay(1200);
  // Vendor 84. The records have different strides, and WLAN data must
@@ -837,6 +854,8 @@ async function exercise(){
  assert.equal(failed.result_code,3);
  assert.equal(failed.provision_status,'failed');
  assert.equal(failed.remaining,0);
+ assert.deepEqual(failed.recovery.set,['radio1_wlan1','radio1_wlan2']);
+ assert.equal(failed.recovery.ready,true);
  assert.equal(failed.provision_failure.code,3);
  assert.equal(failed.provision_failure.completed,0);
  assert(failed.provision_failure.skipped>0);
@@ -880,6 +899,48 @@ async function exercise(){
   assert.equal(timeoutState.apply_status,'timed_out');
   assert.equal(timeoutState.remaining,0);
  }
+ // A closed window deletes the relocated slot. A policy-only edit
+ // inside an open window leaves the AP's other WLAN untouched.
+ const closed=((new Date().getUTCDay()+1)%7+1)+'@22:00-06:00';
+ async function windowChange(schedule,op){
+  if(schedule){
+   config(rows.map(r=>r.profile==='guest'?{...r,schedule}:r));
+   server.kill('SIGHUP');
+  }
+  const change=await take();
+  assert.equal(change.readUInt16BE(16),op);
+  assert.equal(change[21],2);
+  const response=Buffer.from('00104300000000000033dd0200000b000021000400000000','hex');
+  response[12]=change[12];tls.stdin.write(response);
+  if(driver==='modern'){
+   const radio=await take();
+   assert.equal(radio.readUInt16BE(26),118);
+   const reply=Buffer.from('00104300000000000000000800000b000021000400000000','hex');
+   reply[12]=radio[12];tls.stdin.write(reply);
+  }
+  await delay(180);
+  assert.equal((await device()).configured,true);
+ }
+ await windowChange(closed,1027);
+ assert.deepEqual((await device()).scheduled_off,['radio1_wlan2']);
+ assert.equal((await stationEvent(2,guest+'000000022000')).readUInt32BE(46),37);
+ const open=new Date().getUTCHours()<12?'1234567@22:00-14:00':'1234567@10:00-02:00';
+ if(process.env.PIPIT_TEST_WINDOW==='1'){
+  // Wait for the next real UTC boundary without manipulating the host clock.
+  const boundary=Math.ceil((Date.now()+5500)/60000)*60000;
+  const hhmm=t=>new Date(t).toISOString().slice(11,16);
+  const schedule='1234567@'+hhmm(boundary)+'-'+hhmm(boundary+600000);
+  config(rows.map(r=>r.profile==='guest'?{...r,schedule}:r));
+  server.kill('SIGHUP');
+  await delay(500);
+  assert.deepEqual((await device()).scheduled_off,['radio1_wlan2']);
+  await delay(boundary-Date.now());
+  await windowChange(null,1024);
+  assert((await call('status')).events.some(e=>e.title==='WLAN schedule changed'));
+  console.log(driver,'WLAN clock transition passed');
+ }else await windowChange(open,1024);
+ assert.deepEqual((await device()).scheduled_off,[]);
+ assert.equal((await stationEvent(2,guest+'000000022000')).readUInt32BE(46),0);
  // A durable state write failure must keep the prior config and send no
  // provisioning command. Removing the guest profile would change both.
  fs.mkdirSync(dir+'/native.json.new');
@@ -910,6 +971,7 @@ async function exercise(){
  removalAck[12]=removal[12];tls.stdin.write(removalAck);
  await delay(150);
  assert.equal((await device()).apply_status,'failed');
+ assert((await device()).recovery.delete.includes('radio1_wlan2'));
  assert.equal((await device()).provision_failure.step,'delete');
  assert.equal((await device()).provision_failure.slot,'radio1_wlan2');
  assert((await call('preview',driver)).commands.some(c=>c.command==='delete_wlan'));
@@ -953,6 +1015,23 @@ async function exercise(){
  assert.equal(emptyPlan.commands.some(c=>c.element===118),driver==='modern');
  assert(!JSON.stringify(cleanup).includes(wlan.key));
  assert((await call('forget',id)).ok);
+ await stop();
+ const destination='02:00:00:00:00:12';
+ const info=savedState.devices[id].info;
+ const status={devices:[{...info,status:'adopted',connected:false},
+  {...info,identity:destination,base_mac:destination,status:'pending',connected:false}]};
+ const output=dir+'/transfer';
+ require('../tools/lab-plans').replacement({from:id,to:destination,config:rows,state:savedState,status},output);
+ const migrated=JSON.parse(fs.readFileSync(output+'/config.json'));
+ config(migrated);
+ fs.copyFileSync(output+'/native.json',dir+'/native.json');
+ await start();
+ const replacement=await device();
+ assert.equal(replacement.identity,destination);
+ assert.equal(replacement.driver,'probe');
+ assert.equal((await call('status')).discovery_only,true);
+ assert.equal(replacement.source_ip,undefined);
+ assert((await call('preview',driver,destination)).commands.some(c=>c.ssid==='Lab'));
  await stop();
  console.log(driver,'Validation, CLI, discovery, adoption, profiles, persistence, reload, DTLS 1.2, echo, configuration and association passed');
 }

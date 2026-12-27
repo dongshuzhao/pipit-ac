@@ -183,3 +183,31 @@ This rule only operates when the AP asks Pipit for an association decision. It e
 **Allow only these clients** uses repeated UCI `list allow_mac` entries or a standalone JSON array. An absent or empty list leaves admission open to unlisted clients. **Adding the first address excludes every other address** from new managed single-link associations. Add all intended clients before applying. Each list accepts up to 256 unique unicast addresses. An explicit decline or temporary block always wins, even for a listed address.
 
 In **Clients**, choose **Block temporarily** for 5 minutes, 1 hour or 24 hours. The temporary block table remains available after a client leaves. Removing a block does not change the configured lists. The CLI accepts `pipit-ctl block_client MAC SECONDS` with 1–86400 seconds, or 0 to remove. Repeating the command replaces the timer. Up to 256 active timers survive a configuration reload and expire using the monotonic clock. Restarting Pipit clears them. Read `allowlist_active` and `temporary_blocks` in status to check the running policy. Keep status private as it includes MAC addresses.
+
+## WLAN schedules and admission
+
+In **Wireless networks → Edit → Availability and admission**, enable the weekly schedule and choose start days and UTC times. Times do not follow local daylight saving changes. The enabled flag still takes precedence. Both halves of a dual-band WLAN share the same rule. In a UCI WLAN section, the following example opens from 18:00 until 02:00 the next morning, Monday through Friday nights.
+
+```uci
+option schedule '12345@18:00-02:00'
+list allow_mac '02:00:00:00:00:11'
+list deny_mac '02:00:00:00:00:22'
+```
+
+Standalone JSON uses the same schedule string and arrays for the MAC lists. Monday is 1 and Sunday is 7. Use each start day at most once. Opening time is inclusive, closing time exclusive. Equal times are invalid. Omit the schedule for continuous service. Until the controller clock reaches 2024, scheduled networks stay closed.
+
+The controller reserves slots even during closed hours. It sends the existing WLAN add or removal commands when the window changes. A busy AP waits for its queue to clear. Offline APs use the current window at the next join. The AP may continue broadcasting while disconnected or after a rejected command. Check **Access points → Details** for deferred changes and failures. Schedule changes can interrupt service and invalidate client mappings on the affected AP.
+
+A single-link association must pass the controller rules, temporary blocks and the rules of its effective WLAN slot. A nonempty allowlist restricts new clients to listed addresses. Any deny entry wins. Each list accepts up to 256 unique unicast addresses. A policy-only edit does not rekey the WLAN or force a disconnect. The limits of [experimental admission](#experimental-client-admission) apply here too.
+
+## Recovery and replacement
+
+After a provisioning failure, **Details → Recovery preview** shows desired WLAN slots and remembered slots that a full reapply would remove. Check the full command preview before reapplying. The controller has no complete AP readback or automatic rollback.
+
+To move explicit UCI assignments, open **Access points → Manage → Move assignments** on an offline adopted source. The destination must already be adopted, have a matching model, hardware revision and profile order, use Probe or the same driver, and have no explicit WLAN targets or radio overrides. Conflicting reported product IDs are excluded. A 160 MHz override still needs live support. Check the destination label independently.
+
+Review both Wireless networks and Radio overrides before saving. The draft moves only explicit WLAN targets and per-AP radio rules. Shared assignments, aliases, profiles, driver, country and adoption stay unchanged. Reset discards the unsaved draft. The source remains adopted until separately forgotten. Use [the offline replacement tool](testing.md#offline-policy-plans) for a standalone JSON rehearsal.
+
+## Client traffic history
+
+Click an available **Up / down (Kbps)** value in Clients. The modal shows recent reports with timestamps and AP identities. Upload and download bars share a scale. The browser keeps at most 30 observations per client for up to 256 clients. Polling gaps do not represent zero traffic. Refreshing the page, a controller instance change or loss of status clears the history. No traffic history is written to router flash.

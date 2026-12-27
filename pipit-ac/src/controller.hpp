@@ -15,6 +15,8 @@ struct ManagedConfig {
 
 struct AP {
   J info, discoveryReport;
+  int minute = Window::current(time(nullptr));
+  long scheduleRetry = 0;
   ManagedConfig managed;
   unsigned invalidReports = 0;
   vector<string> profiles = {"default"};
@@ -344,7 +346,23 @@ struct Controller {
         sessions.push_back(
             {{"identity", id}, {"idle_seconds", nowSec() - a.session->last}});
       }
-      auto nets = cfg.merge(a.profiles, id);
+      Rules local;
+      auto nets = cfg.merge(a.profiles, id, a.minute, &local);
+      d["scheduled_off"] = J::array();
+      for (auto &[key, rule] : local)
+        if (!rule->window.open(a.minute))
+          d["scheduled_off"].push_back(key);
+      d["schedule_deferred"] = a.scheduleRetry != 0;
+      if (a.session && !a.session->provisionFailure.is_null() && a.driver != "probe") {
+        J restore = J::array(), remove = J::array();
+        for (auto &[key, net] : nets)
+          restore.push_back(key);
+        for (auto &[key, unused] : recoverySlots(a, {}, nets, a.driver == "legacy"))
+          remove.push_back(key);
+        d["recovery"] = {{"set", restore}, {"delete", remove},
+                         {"ready", a.online() && a.session->started && a.session->q.empty() &&
+                                      (a.driver == "legacy" || widthReady(a, cfg))}};
+      }
       int bands =
           a.driver == "legacy" || singleBand(val(a.info, "model")) ? 1 : 2;
       for (int r = 1; r <= bands; r++) {
@@ -427,7 +445,8 @@ struct Controller {
               a.driver == "modern" && a.online() && a.session->configured &&
               !declined(mac)) {
             for (const auto &[key, net] : nets)
-              if (key[5] == '2' && net == nets.at(c.service)) {
+              if (key[5] == '2' && net == nets.at(c.service) &&
+                  (!local.count(key) || !local.at(key)->declines(mac, a.minute))) {
                 sta["alternative_slot"] = key;
                 break;
               }
@@ -471,6 +490,7 @@ struct Controller {
 
   void queueProvision(const string &id, Queue q) {
     invalidate(id);
+    aps.at(id).session->recent.clear();
     aps.at(id).session->start(move(q));
   }
 
@@ -501,8 +521,8 @@ struct Controller {
         for (auto &p : a.profiles)
           if (next.groups.count(p))
             list.push_back(p);
-        auto before = cfg.merge(a.profiles, id), after = next.merge(list, id);
-        validateDriver(a.driver, val(a.info, "model"), after);
+        validateDriver(a.driver, val(a.info, "model"), next.merge(list, id));
+        auto before = cfg.merge(a.profiles, id, a.minute), after = next.merge(list, id, a.minute);
         bool radioChange = a.driver == "modern" &&
                            (cfg.settings(id, 1) != next.settings(id, 1) ||
                             cfg.settings(id, 2) != next.settings(id, 2));
@@ -545,7 +565,8 @@ struct Controller {
         throw;
       }
     }
-    if (cfg.deny != next.deny || cfg.allow != next.allow)
+    if (cfg.deny != next.deny || cfg.allow != next.allow ||
+        !cfg.rules.empty() || !next.rules.empty())
       clearReplies();
     cfg = move(next);
     if (cfg.discoveryOnly)
@@ -579,7 +600,7 @@ struct Controller {
     for (auto &[id, a] : aps) {
       if (!a.online() || !a.session->configured || a.driver == "probe")
         continue;
-      auto nets = cfg.merge(a.profiles, id);
+      auto nets = cfg.merge(a.profiles, id, a.minute);
       for (auto &[addr, c] : clients) {
         if (c.owner != id || !c.heard || c.left || !c.generation || !c.mapped ||
             !nets.count(c.service))
@@ -597,8 +618,8 @@ struct Controller {
       require(aps.count(id), "Unknown AP");
       auto &a = aps.at(id);
       string driver = v.empty() ? a.driver : v;
-      auto nets = cfg.merge(a.profiles, id);
-      validateDriver(driver, val(a.info, "model"), nets);
+      validateDriver(driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+      auto nets = cfg.merge(a.profiles, id, a.minute);
       J plan = J::array();
       if (driver != "probe") {
         bool legacy = driver == "legacy";
@@ -723,14 +744,16 @@ struct Controller {
         while (getline(in, n, ','))
           if (!n.empty() && find(names.begin(), names.end(), n) == names.end())
             names.push_back(n);
-        auto nets = cfg.merge(names, id);
-        validateDriver(a.driver, val(a.info, "model"), nets);
-        auto before = cfg.merge(a.profiles, id);
+        validateDriver(a.driver, val(a.info, "model"), cfg.merge(names, id));
+        auto nets = cfg.merge(names, id, a.minute);
+        auto before = cfg.merge(a.profiles, id, a.minute);
+        if (a.session && !cfg.rules.empty())
+          a.session->recent.clear();
         if (before != nets && a.online() && a.session->started)
           apply(id, before, nets, false);
         a.profiles = names;
       } else if (op == "reapply") {
-        apply(id, {}, cfg.merge(a.profiles, id), true);
+        apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
       } else if (op == "country") {
         require(find(countries.begin(), countries.end(), v) != countries.end(),
                 "Unsupported country");
@@ -738,7 +761,7 @@ struct Controller {
                 "Requires idle modern AP");
         a.country = v;
         if (a.online() && a.session->started)
-          apply(id, {}, cfg.merge(a.profiles, id), true);
+          apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
       } else if (op == "led" && (v == "on" || v == "off")) {
         require(a.online(), "AP offline");
         a.session->start({ledMsg(v)}, "led");
@@ -807,7 +830,7 @@ struct Controller {
     if (joining) {
       auto &ap = aps.at(id);
       if (ap.session->configured && ap.driver != "probe")
-        nets = cfg.merge(ap.profiles, id);
+        nets = cfg.merge(ap.profiles, id, ap.minute);
       if (wasActive && !nets.count(service))
         retire(addr, c, "unmapped");
     }
@@ -921,10 +944,25 @@ struct Controller {
     if (t != 9 && t != 13)
       return;
     expireBlocks();
+    if (cfg.scheduled && a.minute != Window::current(time(nullptr)))
+      s.recent.clear();
     if (t == 9 && s.repeat(m))
       return;
-    EventBatch batch(m, [&](const string &addr) {
-      return a.driver != "probe" && declined(addr);
+    Rules local;
+    bool resolved = false;
+    EventBatch batch(m, [&](const StationEvent &e) {
+      if (a.driver == "probe")
+        return false;
+      if (declined(e.addr))
+        return true;
+      if (cfg.rules.empty())
+        return false;
+      if (!resolved) {
+        cfg.merge(a.profiles, id, a.minute, &local);
+        resolved = true;
+      }
+      auto rule = local.find(slot(e.radio, e.network));
+      return rule != local.end() && rule->second->declines(e.addr, Window::current(time(nullptr)));
     });
     s.declined += batch.declined;
     s.rejected += batch.rejected;
@@ -952,6 +990,8 @@ struct Controller {
     s.sendControl(out);
     s.remember(m, out);
     if (!s.started) {
+      a.minute = Window::current(time(nullptr));
+      a.scheduleRetry = 0;
       s.phase = "run";
       s.started = true;
       event(id, "Joined (" + a.driver + ")");
@@ -966,7 +1006,7 @@ struct Controller {
         event(id, "160 MHz needs a matching join report");
         return;
       }
-      apply(id, {}, cfg.merge(a.profiles, id), true);
+      apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
     }
   }
   void packet(int fd, SSL_CTX *ctx, string m, sockaddr_in remote) {
@@ -1064,11 +1104,42 @@ struct Controller {
         }
       }
   }
+  void updateWindow(const string &id, AP &a, int minute, long now) {
+    if (a.minute == minute || !cfg.scheduled || !a.adopted || a.driver == "probe" ||
+        !a.online() || !a.session->started) {
+      a.scheduleRetry = 0;
+      a.minute = minute;
+      return;
+    }
+    if (a.scheduleRetry > now)
+      return;
+    auto before = cfg.merge(a.profiles, id, a.minute);
+    auto after = cfg.merge(a.profiles, id, minute);
+    if (before != after) {
+      if (!a.session->q.empty()) {
+        a.scheduleRetry = now + 1;
+        return;
+      }
+      try {
+        apply(id, before, after, false);
+      } catch (const exception &) {
+        event(id, "WLAN schedule deferred");
+        a.scheduleRetry = now + 30;
+        return;
+      }
+      event(id, "WLAN schedule changed");
+    }
+    a.minute = minute;
+    a.scheduleRetry = 0;
+  }
   void tick() {
-    scheduled(time(nullptr));
+    auto wall = time(nullptr);
+    scheduled(wall);
+    int minute = Window::current(wall);
     long now = nowSec();
     for (auto it = aps.begin(); it != aps.end();) {
       auto &a = it->second;
+      updateWindow(it->first, a, minute, now);
       if (!a.adopted && now - a.last > 300) {
         it = aps.erase(it);
         continue;

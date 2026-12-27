@@ -14,9 +14,10 @@ Pipit is a small, self-hosted Wi-Fi access point controller for Linux and OpenWr
 - Discover APs, inspect reported firmware and preview per-device configuration.
 - Assign reusable WLAN profiles by AP and band. Configure SSIDs, client limits, VLAN IDs and PSK settings. Modern mode also encodes experimental WPA2/WPA3 mixed mode.
 - Inspect station associations, signal, link rates, traffic reports and IPv4/IPv6 addresses.
-- Track command acknowledgements, timeouts and per-slot failures.
+- Schedule WLAN availability in UTC and configure optional single-link client admission rules.
+- Track command acknowledgements, timeouts and per-slot failures. Review recovery previews and recent client traffic in LuCI.
 
-Pipit leaves DHCP, routing and firewall policy to the host. Mesh pairing, active roaming optimization, firmware installation and IPTV switching are outside the current implementation.
+Pipit leaves DHCP, routing and firewall policy to the host. The [roadmap](PLAN.md#planned-ap-features) includes mesh pairing, active roaming optimization, manual firmware installation and IPTV switching. These controls are still planned. The [lab tools](docs/testing.md#offline-ap-feature-checks) can already inspect reports, replay client movement, compare local images and summarize multicast captures.
 
 ## Start with a simulation
 

@@ -13,6 +13,37 @@ See [feature status](docs/features.md) for current behavior and gaps. Track hard
 
 Prioritize checking element 81 reports against AP hardware, configuration readback and recovery after a partially applied update. Investigate roaming telemetry, radio tuning and wired port features independently. Require hardware evidence before enabling settings that affect management connectivity.
 
+## P4 implementation and validation
+
+- [WLAN availability and admission](docs/openwrt.md#wlan-schedules-and-admission) use the existing managed drivers. Check wall-clock behavior, per-slot decisions and client connectivity on hardware.
+- [Recovery and replacement](docs/openwrt.md#recovery-and-replacement) expose recovery steps and draft assignment transfers. Rehearse with isolated hardware before any real migration.
+- [Client history](docs/openwrt.md#client-traffic-history) stays in browser memory. Compare sample cadence and units with AP diagnostics.
+- [Offline plans](docs/testing.md#offline-policy-plans) cover roaming scores, IPTV port assignments, reconciliation and standalone migration. Collect specific device evidence before extending the wire protocol.
+
+## Planned AP features
+
+All four features are in scope. The [offline lab tools](docs/testing.md#offline-ap-feature-checks) collect evidence without changing an AP. None of these commands pairs a device, steers a client, installs an image or changes a port. Track device results separately under [E21–E24](docs/checklist.md).
+
+| Priority | Feature | Work possible without hardware | Evidence needed before enabling writes |
+| --- | --- | --- | --- |
+| 1 | Active roaming optimization | Replay movement traces and evaluate the offline scorer with varying load, signal and dwell time. Suppress decisions on missing neighbor reports, unstable mappings or incompatible WLANs. | Two managed APs and a mobile client. Correlate reports, AP acknowledgements, client decisions, interruption time and return moves. Validate each k/v/r mechanism separately. |
+| 2 | IPTV switching | Compare the dry-run port checker against port inventories per hardware revision. Replay multicast captures on each side. | Start with an isolated AP306I. Identify physical port numbering, preserve the management link and verify joining, leaving, forwarding isolation, reboot persistence and recovery. |
+| 3 | Mesh pairing | Simulate discovery, explicit selection, pending pairing, rejection, timeout, cancellation and restart. Keep reported mesh capability, pairing state and observed parent links separate. | Two compatible units with independent recovery access. Verify role negotiation, pairing consent, parent selection, loop prevention, wired fallback and unpairing. |
+| 4 | Manual firmware installation | Check a local reference and AP inventory. Simulate bounded transfer, duplicate requests, interruption, cancellation and rejoin with synthetic bytes. Reject model and revision conflicts. | A spare AP with a documented recovery method. Verify vendor image checks, the transfer state machine, storage limits, rejoin and actual post-update version. Do not assume rollback support. |
+
+Start with reversible diagnostics. Keep active commands opt-in per verified driver and revision. Require an explicit target and a recovery procedure for disruptive operations. Keep local image checks on the host and avoid storing images on router flash. Automatic online image lookup remains out of scope.
+
+### Other remaining work
+
+| Area | Offline next step | Hardware boundary |
+| --- | --- | --- |
+| Configuration reconciliation | Exercise partial failures, restart and retry with simulated readback. Distinguish desired, acknowledged and observed values. | Establish which values each device can report and whether restoring them works. |
+| AP lifecycle and transport | Exercise replacement conflict handling. Test IPv6 transport and controller state recovery on virtual networks. | Validate address changes, credential changes, replacement and failover with actual APs. |
+| WLAN and radio controls | Extend schedule and admission tests to capacity and security profile changes. Extend codecs only with known formats. | Verify radio on/off, rates, open WLANs, SAE-only, OWE, PMF, individual keys, 6 GHz and multi-link provisioning with matching clients. |
+| Client and network policy | Simulate load balancing and disconnect state changes. Keep historical counters bounded. | Verify disconnects, bandwidth limits, enterprise access, portal and accounting independently. |
+| Wired management | Build inventories and previews for port roles, trunks and PoE. | Confirm port and power behavior per model. |
+| Operations | Test optional history storage, retention and traffic aggregation under router memory limits. | Check writes, upgrades, recovery and LuCI permissions on target systems. |
+
 ## Keep integrations separate
 
 Preserve the association snapshot as a read-only interface. A future DHCP integration should measure when a client can send its first packet and how the provider handles delayed events. Any admission hook needs its own timing and failure tests. No DHCP adapter is part of this release.

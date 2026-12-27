@@ -35,6 +35,122 @@ function diagnostics(d) {
   };
 }
 
+// This only compares a local file and private inventory against a separately
+// supplied reference. There is no image parser, transfer or install action.
+async function imageCheck(path, manifest, status) {
+  const { model, model_id, hardware, bytes, sha256 } = manifest;
+  if (typeof model !== 'string' || !model.trim() || !number(model_id) || model_id<1 ||
+      model_id>0xffffffff || typeof hardware!=='string' || !/^\d+\.\d+$/.test(hardware) ||
+      !number(bytes) || bytes<1 || typeof sha256!=='string' || !/^[a-f0-9]{64}$/i.test(sha256) ||
+      !Array.isArray(status.devices)) throw Error();
+  const file = fs.statSync(path);
+  if (!file.isFile()) throw Error();
+  const sizeMatch = file.size === bytes;
+  let digestMatch = null;
+  if (sizeMatch) {
+    const hash = require('node:crypto').createHash('sha256');
+    for await (const chunk of fs.createReadStream(path)) hash.update(chunk);
+    digestMatch = hash.digest('hex') === sha256.toLowerCase();
+  }
+  const matches = status.devices.filter(d => d.status==='adopted' && d.connected===true &&
+    d.capabilities?.source==='join' && d.capabilities.model_id===model_id &&
+    d.capabilities.hardware===hardware && d.model===model && d.hardware===hardware).length;
+  return { sizeMatch, digestMatch, matchingDevices:matches };
+}
+
+// Replay one uninterrupted local watch stream. Do not infer transitions
+// between snapshots, across a departure or across a sequence gap.
+function movements(input) {
+  const live = new Map();
+  const out = { apChanges:0, bandChanges:0, networkChanges:0, returnsWithin30s:0 };
+  let instance, seq;
+  const valid = v => typeof v==='string' && v.length>0;
+  function binding(b) {
+    if (!valid(b.mac) || !valid(b.ap) || !slot(b.slot) || !valid(b.ssid) ||
+        number(b.vlan)===null || !(number(b.generation)>0) ||
+        number(b.joined_ms)===null || b.joined_ms<0) throw Error();
+    return { ap:b.ap, slot:b.slot, ssid:b.ssid, vlan:b.vlan, generation:b.generation, time:b.joined_ms };
+  }
+  for (const line of input.trimEnd().split('\n')) {
+    const e = JSON.parse(line);
+    if (!valid(e.instance) || number(e.sequence)===null || e.sequence<0) throw Error();
+    if (!instance) {
+      if (e.type!=='snapshot' || !Array.isArray(e.associations)) throw Error();
+      instance=e.instance;
+      seq=e.sequence;
+      for (const b of e.associations) {
+        if (live.has(b.mac)) throw Error();
+        live.set(b.mac,binding(b));
+      }
+      continue;
+    }
+    if (instance!==e.instance) throw Error();
+    if (e.type==='heartbeat') {
+      if (seq!==e.sequence) throw Error();
+      continue;
+    }
+    if (e.sequence!==++seq) throw Error();
+    const old=live.get(e.mac);
+    if (e.type==='leave') {
+      if (!old || old.generation!==e.generation || old.ap!==e.ap || old.slot!==e.slot) throw Error();
+      live.delete(e.mac);
+      continue;
+    }
+    const next=binding(e);
+    if (e.type==='join') {
+      if (old) throw Error();
+    } else {
+      if (!old || e.previous_generation!==old.generation || next.generation<=old.generation ||
+          next.time<old.time) throw Error();
+      const changed=old.ap!==next.ap || old.slot!==next.slot;
+      if (e.type!==(changed?'move':'refresh')) throw Error();
+      if (changed && (e.previous_ap!==old.ap || e.previous_slot!==old.slot)) throw Error();
+      if (old.ssid!==next.ssid || old.vlan!==next.vlan) {
+        out.networkChanges++;
+      } else {
+        if (old.slot[5]!==next.slot[5]) out.bandChanges++;
+        if (old.ap!==next.ap) {
+          out.apChanges++;
+          if (old.from===next.ap && next.time-old.crossed<=30000) out.returnsWithin30s++;
+          next.from=old.ap;
+          next.crossed=next.time;
+        } else {
+          next.from=old.from;
+          next.crossed=old.crossed;
+        }
+      }
+    }
+    live.set(e.mac,next);
+  }
+  return out;
+}
+
+// Count distinct online APs, never radios. A shared band alone is
+// insufficient to establish a compatible backhaul or a physical edge.
+function meshInventory(devices) {
+  const online=new Set(), low=new Set(), high=new Set();
+  for (const d of devices) {
+    const caps=d.capabilities;
+    if (d.connected!==true || d.status!=='adopted' || caps?.source!=='join' ||
+        caps.mesh!==true) continue;
+    online.add(d.identity);
+    for (const radio of caps.radios || []) {
+      if (radio.band_ghz==='2.4') low.add(d.identity);
+      if (radio.band_ghz==='5') high.add(d.identity);
+    }
+  }
+  return { reported:online.size, with2GHz:low.size, with5GHz:high.size };
+}
+
+function indicators(d) {
+  const caps=d.capabilities;
+  const source=pick(caps?.source,['join','discovery']);
+  const flags={source};
+  for (const key of ['mesh','trunk','cloud_upgrade','large_fw_upgrade'])
+    flags[key]=source && typeof caps[key]==='boolean' ? caps[key] : null;
+  return flags;
+}
+
 function observer() {
   const aps = new Map(), clients = new Map();
   let instance, epoch = 0;
@@ -53,6 +169,7 @@ function observer() {
     }
     return {
       controller: epoch, passive: s.discovery_only,
+      meshInventory: meshInventory(s.devices),
       allowlist_active: s.allowlist_active === true,
       temporary_blocks: Array.isArray(s.temporary_blocks) ? s.temporary_blocks.length : 0,
       requests: s.counters.discovery_requests, replies: s.counters.discovery_responses,
@@ -62,9 +179,15 @@ function observer() {
         driver: pick(d.driver, ['probe','legacy','modern']),
         phase: pick(d.phase, ['dtls','join','configure','change_state','run']),
         connected: d.connected === true,
+        indicators: indicators(d),
+        roamingElements: Object.fromEntries([87,89,155,157].map(k=>[k,number(d.vendor_elements?.[k])])),
         transport: version(d.transport?.version), cipher_id: number(d.transport?.cipher_id),
         dtls: diagnostics(d.dtls),
         apply: outcome(d.apply_status), provisioning: outcome(d.provision_status),
+        scheduled_off: Array.isArray(d.scheduled_off) ? d.scheduled_off.map(slot) : [],
+        schedule_deferred: d.schedule_deferred===true,
+        recovery: d.recovery ? {ready:d.recovery.ready===true,
+          set:d.recovery.set.map(slot),delete:d.recovery.delete.map(slot)} : null,
         declined_requests: number(d.declined_requests),
         provision_failure: d.provision_failure ? {
           step: pick(d.provision_failure.step,['set','delete','country','wireless','led','width_unverified']),
@@ -134,16 +257,36 @@ async function watch(host, seconds) {
 
 async function main([cmd, arg, duration, ...extra]) {
   if (extra.length) throw Error();
+  if (['roam-plan','iptv-plan','replace-plan','reconcile-plan'].includes(cmd)) {
+    if (duration || (arg && cmd!=='replace-plan')) throw Error();
+    const plans=require('./lab-plans');
+    const plan=JSON.parse(fs.readFileSync(0));
+    const summary=cmd==='replace-plan'?plans.replacement(plan,arg):
+      cmd==='reconcile-plan'?plans.reconcile(plan):
+      cmd==='roam-plan'?plans.roam(plan):plans.iptv(plan);
+    return console.log(JSON.stringify(summary));
+  }
   if (cmd === 'watch' && arg) return watch(arg, Number(duration ?? 300));
-  if (cmd === 'snapshot' && !arg)
+  if (cmd==='image-check' && arg && duration) {
+    const result=await imageCheck(arg,JSON.parse(fs.readFileSync(duration)),JSON.parse(fs.readFileSync(0)));
+    console.log(JSON.stringify(result));
+    if (!result.digestMatch || result.matchingDevices!==1) process.exitCode=2;
+    return;
+  }
+  if (cmd==='moves' && arg && !duration) {
+    const stat=fs.statSync(arg);
+    if (!stat.isFile() || stat.size>16*1024*1024) throw Error();
+    return console.log(JSON.stringify(movements(fs.readFileSync(arg,'utf8'))));
+  }
+  if (cmd === 'snapshot' && !arg && !duration)
     return console.log(JSON.stringify(observer()(JSON.parse(fs.readFileSync(0)))));
   if (cmd === 'pcap' && arg && !duration)
     return console.log(JSON.stringify(summarize(arg), null, 2));
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE');
-  console.error('Check arguments, Pipit status format or complete Ethernet classic pcap (up to 64 MiB).');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | reconcile-plan | roam-plan | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer };
+module.exports = { observer, movements };

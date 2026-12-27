@@ -134,6 +134,7 @@ tools/build-musl.sh
 tools/check-source.sh
 tools/ci-openwrt.sh
 tools/lab-pcap.js
+tools/lab-plans.js
 tools/lab.js
 tools/package-static.sh
 tools/source-files

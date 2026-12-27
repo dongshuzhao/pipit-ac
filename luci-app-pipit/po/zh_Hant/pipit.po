@@ -1326,3 +1326,72 @@ msgstr "優先分配用戶端較多的無線電。分配權重相同時，若所
 
 msgid "Client allowlist active"
 msgstr "用戶端允許清單已啟用"
+
+msgid "Recovery preview"
+msgstr "復原預覽"
+
+msgid "Action"
+msgstr "操作"
+
+msgid "Recovery is waiting for an idle, compatible AP."
+msgstr "正在等候閒置且相容的存取點以便復原。"
+
+msgid "Outside schedule"
+msgstr "目前不在開放時段"
+
+msgid "Waiting to apply the WLAN schedule."
+msgstr "正在等候套用無線網路時段設定。"
+
+msgid "Traffic history"
+msgstr "流量歷史紀錄"
+
+msgid "Up to 30 recent reports in this browser tab. Both bars use the same peak rate."
+msgstr "保留此瀏覽器分頁中最近的 30 次回報。上下載長條圖使用相同的峰值速率。"
+
+msgid "Enter distinct weekdays and two different UTC times."
+msgstr "星期不可重複，兩個 UTC 時間必須不同。"
+
+msgid "Weekly schedule (UTC)"
+msgstr "每週開放時段（UTC）"
+
+msgid "Availability and admission"
+msgstr "開放時段與存取規則"
+
+msgid "Comma-separated MAC addresses. Leave empty for no additional restriction. Controller rules still apply."
+msgstr "以半形逗號分隔 MAC 位址。留空表示不額外限制。控制器規則仍然生效。"
+
+msgid "Comma-separated MAC addresses. Declines take priority. Existing connections stay active."
+msgstr "以半形逗號分隔 MAC 位址。拒絕規則優先，現有連線不受影響。"
+
+msgid "Move assignments"
+msgstr "移轉指派規則"
+
+msgid "Choose an offline source with assignments and a matching adopted AP without overrides or explicit assignments."
+msgstr "請選擇有指派規則的離線存取點，以及沒有覆寫規則與專屬指派的同型號、同版本、同設定群組的受管理存取點。"
+
+msgid "Choose an access point"
+msgstr "選擇存取點"
+
+msgid "Check the replacement AP and refresh the preview."
+msgstr "請檢查替換存取點並重新整理預覽。"
+
+msgid "Replacement AP"
+msgstr "替換存取點"
+
+msgid "Moves explicit network assignments and radio overrides in this draft. Names, profiles, adoption and shared settings stay unchanged."
+msgstr "在草稿中移轉專屬網路指派與無線電覆寫規則。名稱、設定群組、納管狀態與共用設定維持不變。"
+
+msgid "The replacement pair changed. Reset the draft before retrying."
+msgstr "替換裝置狀態已變更，請重設草稿後再試。"
+
+msgid "Overnight windows begin on the selected days. Turning off the schedule allows continuous service."
+msgstr "跨夜時段從所選日期開始。關閉時段設定後全天開放。"
+
+msgid "Start days"
+msgstr "開始日期（星期）"
+
+msgid "Start (UTC)"
+msgstr "開始時間（UTC）"
+
+msgid "End (UTC)"
+msgstr "結束時間（UTC）"

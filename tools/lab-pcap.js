@@ -170,12 +170,35 @@ function packet(frame, out, timing, time) {
   }
   if (type !== 0x0800) return true;
   if (p + 20 > frame.length || (frame[p] >> 4) !== 4) return false;
-  if (frame[p + 9] !== 17) return true;
+  const protocol=frame[p+9];
+  if (protocol!==17 && protocol!==2) return true;
+  const counts=out.multicast[p===14?'untagged':p===18?'tagged':'stacked'];
   const ihl = (frame[p] & 15) * 4, end = p + frame.readUInt16BE(p + 2);
   if (ihl < 20 || end > frame.length || (frame.readUInt16BE(p + 6) & 0x3fff)) return false;
   const from=frame.readUInt32BE(p+12), to=frame.readUInt32BE(p+16);
   p += ihl;
-  if (p + 8 > end || p + frame.readUInt16BE(p + 4) !== end) return false;
+  if (p+8>end) return false;
+  if (protocol===2) {
+    const kind=frame[p];
+    if (kind===0x11) {
+      if (end-p!==8 && (end-p<12 || end-p!==12+4*frame.readUInt16BE(p+10))) return false;
+      counts.queries++;
+    } else if (kind===0x22) {
+      let start=p+8;
+      for (let n=frame.readUInt16BE(p+6); n>0; n--) {
+        if (start+8>end) return false;
+        start+=8+4*(frame[start+1]+frame.readUInt16BE(start+2));
+      }
+      if (start!==end) return false;
+      counts.reports++;
+    } else if ([0x12,0x16,0x17].includes(kind)) {
+      if (p+8!==end) return false;
+      counts[kind===0x17?'leaves':'reports']++;
+    }
+    return true;
+  }
+  if (p + frame.readUInt16BE(p + 4) !== end) return false;
+  if ((to>>>28)===14) counts.udp++;
   const src = frame.readUInt16BE(p), dst = frame.readUInt16BE(p + 2);
   if (dst === 67 && src === 68) {
     out.toDhcpServer++;
@@ -206,7 +229,9 @@ function summarize(path) {
   if (u32(20) !== 1) throw Error();
   const direction = () => ({ datagrams: 0, discovery: 0, changeCipherSpec: 0,
     handshake: 0, alert: 0, application: 0, clientHellos: 0, serverHellos: 0, cookieChallenges: 0 });
-  const out = { frames: 0, truncated: 0, unparsed: 0, toDhcpServer: 0, fromDhcpServer: 0,
+  const bucket=()=>({queries:0,reports:0,leaves:0,udp:0});
+  const multicast={untagged:bucket(),tagged:bucket(),stacked:bucket()};
+  const out = { multicast, frames: 0, truncated: 0, unparsed: 0, toDhcpServer: 0, fromDhcpServer: 0,
     toController: direction(), fromController: direction(), dataPort: 0 };
   const timing=admission(), nano=['4d3cb2a1','a1b23c4d'].includes(magic);
   for (let p = 24; p < data.length;) {

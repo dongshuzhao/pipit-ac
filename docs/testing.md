@@ -187,3 +187,85 @@ Keep **one file per AP model** in [docs/reports/](reports/). A different router,
 For E19 keep a wired management path. Test with two spare clients and stable addresses. Compare the allowlist indicator, temporary block count and per-session refusal counts in sanitized lab snapshots with actual association outcomes. Verify a duplicate request after a policy change receives the new decision. Check removal, automatic expiry, reload and restart separately. Restore the original configuration. A refusal counter alone cannot prove AP enforcement. Probe and multi-link requests remain outside this test.
 
 For E20 compare the preview with [the assignment rules](openwrt.md). Verify a busy radio is placed before quieter ones. Remove a channel report or let it age to 120 seconds and check that partial measurements no longer affect ties. The preview should leave UCI unchanged. Offline coverage lives in `tests/view.js`.
+
+## Offline AP feature checks
+
+Run these host commands with Node.js 22 or 24. Keep status, device identifiers, reference files, association streams and captures outside the checkout. None of these checks contacts an AP.
+
+### E21 · Mesh inventory
+
+Run `node tools/lab.js snapshot < status.json` on a saved `pipit-ctl status` response. Look at `indicators` for the report source and individual flags. A missing flag is null, separate from false. Only connected, adopted APs with a join report explicitly declaring mesh count toward `meshInventory`. A dual-band device can appear in both band counts. The inventory cannot tell whether two APs are compatible or paired. `roamingElements` records counts of selected incoming vendor envelopes. No observation is represented by null. These counters do not establish command support.
+
+### E22 · Roaming baseline
+
+Save one continuous local `pipit-ctl watch` session privately, starting with its snapshot. Stop after a complete line. Run `node tools/lab.js moves watch.jsonl` on the saved file (maximum 16 MiB). The tool checks sequence, instance and binding continuity. Discard broken sessions and start from a fresh snapshot. Never join files across reconnects.
+
+* A change of SSID or VLAN counts as a network change and resets the return history.
+* Within one SSID and VLAN, a move can change both AP and band. An A to B to A return within 30 seconds of the first crossing counts once, even after a same-AP refresh. A departure clears that history.
+* The interval is a diagnostic choice. It measures controller observations. A rapid return can be intentional. Compare with the client and independent connectivity measurements before drawing conclusions about steering or handoff time.
+
+### E23 · Local firmware comparison
+
+Use `node tools/lab.js image-check IMAGE REFERENCE.json < status.json`. The private reference is a JSON object with these fields.
+
+| Field | Required value |
+| --- | --- |
+| model | Exact model string including edition |
+| model_id | Positive integer product ID |
+| hardware | Exact revision string such as `"2.0"` |
+| bytes | Positive integer file size |
+| sha256 | 64 hexadecimal digits from an independently trusted source |
+
+The result contains only `sizeMatch`, `digestMatch` and `matchingDevices`. A size mismatch skips hashing. The inventory comparison requires a connected, adopted device, exact model, matching discovery and join revisions and a matching join product ID. Exit 0 means the file matched the supplied reference and exactly one inventory entry matched. Exit 2 indicates a mismatch or ambiguous count. Exit 1 indicates an input or processing error.
+
+This comparison cannot authenticate the reference, inspect an image's internal target or verify vendor signatures, downgrade policy or recovery. Do not derive a trusted reference from the candidate file itself. Use the [manual update procedure](openwrt.md#manual-ap-firmware-updates). The command cannot transfer or install anything.
+
+### E24 · IPTV traffic evidence
+
+Run `node tools/lab.js pcap FILE` on complete Ethernet classic pcap files (up to 64 MiB each) from an isolated receiver and uplink. Include IGMP and multicast UDP. The earlier control-only capture filter omits this traffic. Compare idle, viewing and leave intervals separately.
+
+The `multicast` summary separates untagged frames, one visible tag and stacked tags. It counts IPv4 IGMP queries, reports and leaves using [IGMP message layouts](https://www.rfc-editor.org/rfc/rfc3376.html#section-4) and UDP datagrams to IPv4 multicast destinations. It checks lengths without validating checksums or decoding stream content. VLAN IDs, addresses and packet bodies stay private. Other multicast services also count. Tag stripping, capture placement, IGMP snooping and fragmentation can change the observed counts. These counters cannot prove correct IPTV forwarding or port isolation.
+
+## Offline policy plans
+
+Run `node tools/lab.js COMMAND < input.json` on the host. Use synthetic fixtures or keep real inputs private. The commands below do not contact any device. Read [tests/lab.js](../tests/lab.js) for complete examples and rejection cases.
+
+### Roaming
+
+`roam-plan` compares observations of one client. The candidate index is one-based. Supply the same security profile identifier for compatible services, never a password.
+
+```json
+{
+  "dwellSeconds": 90,
+  "current": {"ap":"02:00:00:00:00:11","ssid":"Lab","security":"lab-a","vlan":0,"online":true,"mapped":true,"age":2,"rssi":-78,"load":55},
+  "candidates": [{"ap":"02:00:00:00:00:22","ssid":"Lab","security":"lab-a","vlan":0,"online":true,"mapped":true,"age":1,"rssi":-62,"load":35,"admitted":true}]
+}
+```
+
+The simulation requires mapped, online observations younger than 15 seconds, a 60-second dwell and a current signal below −70 dBm. It considers another AP only for an admitted client with matching SSID, security and VLAN, load below 90%, signal at least −67 dBm and improvement at least 8 dB. Score is ten times RSSI minus load percentage. A gain of 50 points is required. These experimental defaults are for comparison only. Pipit does not yet collect synchronized neighbor samples or send steering commands.
+
+### IPTV
+
+`iptv-plan` checks a hypothetical one-based port map. Reserve the management and uplink ports, which can be the same, and optionally protect other ports. Each receiver uses a distinct port with one VLAN from 1 through 4094. Output shows group sizes in first-seen VLAN order and unused capacity. No switch programming or management VLAN changes occur.
+
+```json
+{"ports":5,"uplink":1,"management":1,"protectedPorts":[2],"receivers":[{"port":3,"vlan":12},{"port":4,"vlan":12}]}
+```
+
+### Configuration recovery
+
+`reconcile-plan` takes arrays named `desired` and `observed` with slot, SSID, VLAN and numeric security code (1 or 4), plus a `managed` array of owned slot names. Use synthetic values or independent observations. Status networks describe the desired configuration and cannot serve as readback. Only set `complete` to true when absent slots are known to be empty. Unowned observed slots are conflicts. Simulate an interruption after `completed` successful commands. This comparison covers only the listed fields and cannot detect changed keys.
+
+```json
+{"desired":[{"slot":"radio1_wlan1","ssid":"Lab","vlan":0,"security":1}],"observed":[{"slot":"radio1_wlan1","ssid":"Old","vlan":0,"security":1}],"managed":["radio1_wlan1"],"complete":true,"completed":1}
+```
+
+### AP replacement
+
+`replace-plan` expects an object containing `from` and `to` (lowercase AP identities), `config` (standalone section array), `state` (private version 2 native.json) and `status` (private controller snapshot). Use a consistent snapshot with the adopted source offline and a distinct, pending destination of the same model and revision. Existing destination assignments or conflicting product IDs block the plan.
+
+The default is a count-only preview. An explicit `replace-plan NEW_DIR` creates a new private directory containing config.json and native.json. The output contains secrets. Keep it outside the checkout. Compare both files before use and discard incomplete output after any error. No key files are copied. Controller discovery-only mode is enabled, the new AP starts in Probe, and old managed slots, addresses and live session data are excluded. Never overwrite a live state directory with these rehearsal files.
+
+### Regression and hardware checks
+
+Run `PIPIT_TEST_WINDOW=1 make -j1 test` to include a real UTC minute transition in both managed simulations. Allow up to 66 extra seconds per managed driver. The test does not change the system clock. Use E25–E30 in the [checklist](checklist.md) for physical evidence. Observe client connectivity separately from controller replies and preserve the initial configuration.

@@ -117,6 +117,16 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E18 | On an isolated untagged lab network, compare RADIUS and first DHCP timing with one test client. | Record aggregate counts, visibility gaps and signed timing ranges. Leave unobserved if either exchange is missing. | |
 | E19 | On isolated managed APs, compare new single-link requests from a listed and an unlisted client. Temporarily block the listed client. | Record replies, actual reconnects, expiry and removal. Check existing connections and restore empty lists. | |
 | E20 | Preview staggered channels on multiple Modern APs. | Compare tie breaking with complete and partial recent load samples. Check that no setting changes. | |
+| E21 | Compare two isolated APs before and after join. | Record discovery and join mesh flags separately and compare band counts. Record actual parent links independently. | |
+| E22 | Walk between two managed APs on the same test WLAN while recording one watch stream. | Compare AP and band transitions, rapid returns and independent client interruption times. Flag stream gaps. | |
+| E23 | Compare a local image, an independent reference and private status. Try a wrong revision. | Record only size and digest outcomes and match count. Confirm mismatch on the wrong revision. No upload. | |
+| E24 | Observe a receiver joining and leaving on an isolated existing IPTV path. | Compare IGMP and multicast UDP counts at both ends. Check for stripped tags, background traffic and unexpected forwarding. No switch changes. | |
+| E25 | Schedule a spare WLAN across a UTC boundary and test a paired WLAN on Modern. | Compare actual beacon changes, slot stability, busy queue behavior and the next join. Restore continuous availability. | |
+| E26 | Test new single-link associations with conflicting controller and WLAN rules. | Check both slots and a second WLAN, refusal counters, reconnects and actual client access. | |
+| E27 | Review a failure preview and replay simulated incomplete and complete observations. | Compare desired, acknowledged and independently observed slots. Avoid inducing physical failures. | |
+| E28 | Stage assignments to a matching spare AP, then reset the draft. | Check the source and target identities, selected scopes and absence of writes. | |
+| E29 | Inspect client rates during traffic, idle and a polling gap. | Check timestamps, shared scale, stale data handling and clearing after reload. | |
+| E30 | Compare roaming and IPTV simulations with E22 and E24. | Record candidate evidence, management port conflicts and discrepancies without issuing AP commands. | |
 
 ### OpenWrt and LuCI
 

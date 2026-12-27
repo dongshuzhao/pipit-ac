@@ -355,6 +355,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	currentAP.radios=[{radio:1,channel:'6',reported_channel:11,channel_match:false}];
 	currentAP.configured=true;
 	currentAP.declined_requests=2;
+	currentAP.scheduled_off=['radio1_wlan2'];
+	currentAP.recovery={ready:false,set:['radio1_wlan1'],delete:['radio1_wlan2']};
 	currentAP.provision_failure={step:'wireless',completed:1,skipped:2,code:3};
 	currentAP.multi_link_requests=[{mld:'02:00:00:00:00:ab',age:5,links:[
 		{radio:1,wlan:1,peer:'02:00:00:00:00:cd',rssi:-51},
@@ -366,6 +368,9 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(modal.textContent.includes('Reported channel') && modal.textContent.includes('Different'));
 	currentAP.radios=originalRadios;
 	currentAP.configured=priorConfigured;
+	assert(modal.textContent.includes('Recovery preview') && modal.textContent.includes('Outside schedule'));
+	delete currentAP.scheduled_off;
+	delete currentAP.recovery;
 	delete currentAP.provision_failure;
 	delete currentAP.declined_requests;
 	assert(modal.textContent.includes('AP statistics') && modal.textContent.includes('WLAN ID'));
@@ -570,7 +575,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const reportClient = (age,rate,extra={})=>({slot:'radio1_wlan1',ssid:'Lab',metrics_age:age,
 		metrics:{up_kbps:rate,down_kbps:rate*2},...extra});
 	statusOverride={events:[],devices:[
-		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',configured:true,stations:[reportClient(0,30,{mapped:true,evidence:'join',
+		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',configured:true,stations:[reportClient(0,30,{mac:'02:00:00:00:00:ac',mapped:true,evidence:'join',
 			movement:{ap:data.devices[0].identity,slot:'radio2_wlan1',count:1,age:2},alternative_slot:'radio2_wlan1'}),reportClient(119,50),reportClient(120,99),
 			reportClient(null,77),reportClient(5,55,{evidence:'left'}),{slot:'radio1_wlan1'}]},
 		{...data.devices[0],name:'Office',source_ip:'192.0.2.12',connected:false,stations:[reportClient(1,77)]},
@@ -584,6 +589,9 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.deepEqual(rates,[['Lobby','Online','5','2 / 5','80','160'],['Office','Offline','–','–','–','–'],
 		['Study','Online','1','1 / 1','0','0']]);
 	tab('clients').click();
+	panel('clients').button('30 / 60').click();
+	assert.equal(modal.querySelectorAll('meter').length,2);
+	modal.button('Close').click();
 	panel('clients').button('5 GHz candidate').click();
 	assert(modal.textContent.includes('Previous band') && modal.textContent.includes('has not requested a move'));
 	modal.button('Close').click();
@@ -721,7 +729,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const sections = ()=>modal.querySelectorAll('details').map(n=>[n.firstChild.textContent,n.open]);
 	get('Group key interval (seconds)').value='9';
 	keep();
-	assert.deepEqual(sections(),[['Advanced network settings',false],['Advanced security',true]]);
+	assert.deepEqual(sections(),[['Advanced network settings',false],['Advanced security',true],['Availability and admission',false]]);
 	assert(get('Group key interval (seconds)').focused);
 	get('Group key interval (seconds)').value='86400';
 	modal.onchange();
@@ -738,10 +746,25 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert.equal(password.value,'');
 	const bandChoice = value=>[...modal.walk()].find(n=>n.name==='pipit-band' && n.value===value);
 	add('one');
+	get('Weekly schedule (UTC)').checked=true;
+	modal.onchange();
+	const days=get('Start days').querySelectorAll('input');
+	days.forEach((d,i)=>d.checked=i===0 || i===6);
+	get('Start (UTC)').value=get('End (UTC)').value='12:00';
+	keep();
+	assert(modal.textContent.includes('two different UTC times'));
+	get('Start (UTC)').value='22:30';
+	get('End (UTC)').value='04:00';
+	get('Allow only these clients').value='invalid';
+	keep();
+	assert(modal.textContent.includes('distinct unicast'));
+	get('Allow only these clients').value='02:00:00:00:00:AB';
 	bandChoice('both').change();
 	assert(modal.textContent.includes('One SSID and passphrase'));
 	keep();
 	assert.equal(view.editor.lists.rows().wlan[0].slot_5g,'radio2_wlan1');
+	assert.deepEqual(view.editor.lists.rows().wlan[0].allow_mac,['02:00:00:00:00:ab']);
+	assert.equal(view.editor.lists.rows().wlan[0].schedule,'17@22:30-04:00');
 	assert(panel('wireless').textContent.includes('2.4 GHz / 5 GHz'));
 	assert(!networkSearch.hidden);
 	assert(panel('wireless').button('Edit').class.includes('cbi-button-edit'));
@@ -890,6 +913,22 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	edits()[2].click();
 	assert(pick().checked);
 	keep();
+	// Replacing an offline AP moves only explicit assignments, in the draft.
+	const pair=devices.map((a,i)=>({...a,connected:!!i,hardware:'1.0',model:devices[0].model,apply_slots:{}}));
+	statusOverride={...data,devices:pair,events:[]};
+	await live.fn();
+	panel('aps').button('Manage').click();
+	await modal.button('Move assignments').click();
+	get('Replacement AP').value=id2;
+	await keep();
+	assert.deepEqual(config.cfg4.aps,[id]);
+	assert.deepEqual(view.editor.lists.rows().wlan[2].aps,[id2]);
+	pair[0].connected=true;
+	assert(!await view.handleSave());
+	assert.deepEqual(config.cfg4.aps,[id]);
+	await view.handleReset();
+	statusOverride={devices,events:[]};
+	await live.fn();
 	// Delete slot one and save. Slot three remains pinned even after adoption.
 	panel('wireless').button('Remove').click();
 	modal.button('Cancel').click();

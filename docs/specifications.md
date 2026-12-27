@@ -24,12 +24,13 @@ The packaged service defaults to disabled with passive discovery selected. In st
 | Intended bands | 2.4 GHz | 2.4 GHz and 5 GHz |
 | Provisioning | Type 9 | Type 99 and type 118 wireless settings |
 | Personal security | WPA/WPA2 PSK options | PSK options plus experimental WPA2-PSK/WPA3-SAE mixed mode with AES |
+| WLAN schedule | One UTC time range per WLAN, selected weekdays | Same window across paired slots |
 | Per-SSID client limit | 1–16, default 16 | 1–128, default 100 |
 | Radio overrides and country commands | Omitted | Experimental |
 | Wireless modes | Inherited | 2.4 GHz b, g, bg, n, bgn, bgnax and 5 GHz a, n, an, anac, anacax |
 | Relative TX power | Inherited | 1–10 |
 | Channel width | Inherited | Auto, 20, 40, 80 or capability-checked 160 MHz |
-| Single-link association refusals | Controller-wide allow and deny lists plus temporary blocks | Same limit of 256 unicast addresses per list or timer set |
+| Single-link association refusals | Controller-wide and per-WLAN lists plus global temporary blocks | Same limit of 256 unicast addresses per list or timer set |
 
 Both drivers accept SSIDs of 1–32 bytes and enabled network passphrases of 8–63 bytes. VLAN 0 means untagged. Tagged IDs range from 1 to 4094. A client limit of 0 selects the driver default. Per-SSID values do not increase the AP's aggregate capacity. Probe sends no WLAN provisioning commands.
 

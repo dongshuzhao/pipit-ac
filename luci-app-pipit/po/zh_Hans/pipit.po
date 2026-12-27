@@ -1326,3 +1326,72 @@ msgstr "优先分配终端较多的射频。分配权重相同时，若所有选
 
 msgid "Client allowlist active"
 msgstr "终端允许列表已启用"
+
+msgid "Recovery preview"
+msgstr "恢复预览"
+
+msgid "Action"
+msgstr "操作"
+
+msgid "Recovery is waiting for an idle, compatible AP."
+msgstr "正在等待空闲且兼容的接入点以便恢复。"
+
+msgid "Outside schedule"
+msgstr "当前不在开放时段"
+
+msgid "Waiting to apply the WLAN schedule."
+msgstr "正在等待应用无线网络时段设置。"
+
+msgid "Traffic history"
+msgstr "历史流量"
+
+msgid "Up to 30 recent reports in this browser tab. Both bars use the same peak rate."
+msgstr "保留此浏览器标签页中最近的 30 次报告。上下行条形图使用相同的峰值速率。"
+
+msgid "Enter distinct weekdays and two different UTC times."
+msgstr "星期不能重复，两个 UTC 时间必须不同。"
+
+msgid "Weekly schedule (UTC)"
+msgstr "每周开放时段（UTC）"
+
+msgid "Availability and admission"
+msgstr "开放时段与准入规则"
+
+msgid "Comma-separated MAC addresses. Leave empty for no additional restriction. Controller rules still apply."
+msgstr "用英文逗号分隔 MAC 地址。留空表示不额外限制。控制器规则仍然生效。"
+
+msgid "Comma-separated MAC addresses. Declines take priority. Existing connections stay active."
+msgstr "用英文逗号分隔 MAC 地址。拒绝规则优先，现有连接不受影响。"
+
+msgid "Move assignments"
+msgstr "迁移分配规则"
+
+msgid "Choose an offline source with assignments and a matching adopted AP without overrides or explicit assignments."
+msgstr "请选择有分配规则的离线接入点，以及没有覆盖规则和专属分配的同型号、同版本、同配置组的受管接入点。"
+
+msgid "Choose an access point"
+msgstr "选择接入点"
+
+msgid "Check the replacement AP and refresh the preview."
+msgstr "请检查替换接入点并刷新预览。"
+
+msgid "Replacement AP"
+msgstr "替换接入点"
+
+msgid "Moves explicit network assignments and radio overrides in this draft. Names, profiles, adoption and shared settings stay unchanged."
+msgstr "在草稿中迁移专属网络分配和射频覆盖规则。名称、配置组、纳管状态和共享设置保持不变。"
+
+msgid "The replacement pair changed. Reset the draft before retrying."
+msgstr "替换设备状态已变化，请重置草稿后再试。"
+
+msgid "Overnight windows begin on the selected days. Turning off the schedule allows continuous service."
+msgstr "跨夜时段从所选日期开始。关闭时段设置后全天开放。"
+
+msgid "Start days"
+msgstr "开始日期（星期）"
+
+msgid "Start (UTC)"
+msgstr "开始时间（UTC）"
+
+msgid "End (UTC)"
+msgstr "结束时间（UTC）"

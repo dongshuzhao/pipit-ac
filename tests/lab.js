@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer } = require('../tools/lab');
+const { observer, movements } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -13,6 +13,8 @@ const state = {
   instance: secret, discovery_only: false, counters: { discovery_requests: 3, discovery_responses: 1 },
   devices: [{ identity: secret, driver: 'legacy', phase: 'run', connected: true,
     transport: { version: 'DTLSv1.2' }, status: 'adopted', provision_status: 'confirmed',
+    scheduled_off:['radio1_wlan1',secret], schedule_deferred:true,
+    recovery:{set:[secret],delete:['radio2_wlan1'],ready:false},
     declined_requests: 2, provision_failure: {step:'wireless',slot:secret,completed:2,skipped:1,code:3},
     radios:[{radio:1,channel_match:false,channel:secret},{radio:2,channel_match:secret}],
     apply_slots: { radio1_wlan1: { ssid: secret, op: 'set', code: 0, state: 'confirmed' },
@@ -71,6 +73,9 @@ try {
   assert.equal(snapshot.temporary_blocks,1);
   const snapshotDevice = snapshot.devices[0];
   assert.deepEqual(snapshotDevice.channel_checks,[{radio:1,match:false}]);
+  assert.deepEqual(snapshotDevice.scheduled_off,['radio1_wlan1',null]);
+  assert.equal(snapshotDevice.schedule_deferred,true);
+  assert.deepEqual(snapshotDevice.recovery,{set:[null],delete:['radio2_wlan1'],ready:false});
   assert.equal(snapshotDevice.declined_requests,2);
   assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});
   assert.equal(snapshotDevice.stations[0].moves,2);
@@ -87,6 +92,128 @@ try {
   assert.deepEqual(snapshotDevice.multi_link, { requests: 1, links: 2 });
   assert.deepEqual(snapshotDevice.statistics,
     { age: 3, radios: 1, wlans: 1 });
+  const {roam,iptv,replacement,reconcile}=require('../tools/lab-plans');
+  const managed=['radio1_wlan1','radio1_wlan2'];
+  const network={slot:managed[0],ssid:secret,vlan:0,security:1};
+  const fixture={desired:[network],observed:[{...network,vlan:4},{...network,slot:'radio2_wlan1'}],
+    managed,complete:true,completed:1};
+  const simulated=JSON.parse(run(['reconcile-plan'],JSON.stringify(fixture)).stdout);
+  assert.deepEqual(simulated.plan.steps,[{op:'delete',slot:managed[0]},{op:'set',slot:managed[0]}]);
+  assert.deepEqual(simulated.plan.conflict,['radio2_wlan1']);
+  assert.deepEqual(simulated.afterInterruption.steps,[{op:'set',slot:managed[0]}]);
+  assert.deepEqual(reconcile({...fixture,completed:2}).afterInterruption.steps,[]);
+  const partial=reconcile({...fixture,observed:[],complete:false,completed:0});
+  assert.deepEqual(partial.plan.unknown,managed);
+  assert.deepEqual(partial.plan.steps,[]);
+  assert.throws(()=>reconcile({...fixture,completed:3}));
+  assert.throws(()=>reconcile({...fixture,desired:[network,network]}));
+  const from='02:00:00:00:00:11',to='02:00:00:00:00:22';
+  const current={ap:from,ssid:secret,vlan:0,security:secret,rssi:-77,age:0,
+    online:true,mapped:true,load:50};
+  const candidate={...current,ap:to,rssi:-60,admitted:true};
+  const trial={current,candidates:[candidate],dwellSeconds:60};
+  const decision=JSON.parse(run(['roam-plan'],JSON.stringify(trial)).stdout);
+  assert.deepEqual(decision,{decision:'consider',candidate:1,gain:170});
+  assert.equal(roam({...trial,dwellSeconds:59}).decision,'hold');
+  assert.equal(roam({...trial,current:{...current,age:15}}).decision,'insufficient_evidence');
+  assert.equal(roam({...trial,current:{...current,rssi:-68}}).decision,'healthy');
+  for(const bad of [{vlan:10},{security:''},{ssid:'other'},{age:15},{online:false},
+      {mapped:false},{ap:from},{rssi:-71},{admitted:false},{load:90}])
+    assert.equal(roam({...trial,candidates:[{...candidate,...bad}]}).decision,'stay');
+  assert.equal(roam({...trial,candidates:[candidate,{...candidate,ap:'02:00:00:00:00:33',load:25}]}).candidate,2);
+
+  const ports={ports:5,uplink:1,management:1,protectedPorts:[2],receivers:[
+    {port:3,vlan:12},{port:4,vlan:12},{port:5,vlan:14}]};
+  assert.deepEqual(JSON.parse(run(['iptv-plan'],JSON.stringify(ports)).stdout),
+    {receivers:3,groups:[2,1],unused:0});
+  for(const bad of [{port:1},{port:2},{port:4},{port:6},{vlan:0},{vlan:4095}])
+    assert.throws(()=>iptv({...ports,receivers:[{port:3,vlan:12,...bad},ports.receivers[1]]}));
+
+  const source={identity:from,base_mac:from,model:secret,hardware:'1.0',status:'adopted',connected:false};
+  const target={...source,identity:to,base_mac:to,status:'pending'};
+  const moveAP={from,to,status:{devices:[source,target]},
+    config:[{type:'controller',interface:'lo'},{type:'wlan',aps:from,key:secret,deny_mac:[from]},
+      {type:'radio',ap:from}],
+    state:{version:2,devices:{[from]:{profiles:['default'],driver:'modern',info:source,managed_slots:['radio1_wlan1']}}}};
+  assert.deepEqual(replacement(moveAP),{networks:1,radios:1,profiles:1,exported:false});
+  assert.throws(()=>replacement({...moveAP,config:[...moveAP.config,{type:'radio',ap:to}]}));
+  for (const bad of [{model:'other'},{hardware:'2.0'},{connected:true},{status:'adopted'}])
+    assert.throws(()=>replacement({...moveAP,status:{devices:[source,{...target,...bad}]}}));
+  const output=dir+'/new';
+  assert.equal(run(['replace-plan',output],JSON.stringify(moveAP)).status,0);
+  assert.equal(run(['replace-plan',output],JSON.stringify(moveAP)).status,1);
+  assert.equal(fs.statSync(output+'/config.json').mode&0o077,0);
+  const staged=JSON.parse(fs.readFileSync(output+'/config.json'));
+  assert.equal(staged[0].discovery_only,'1');
+  assert.deepEqual(staged[1].aps,[to]);
+  assert.deepEqual(staged[1].deny_mac,[from]);
+  assert.equal(staged[2].ap,to);
+  const migrated=JSON.parse(fs.readFileSync(output+'/native.json')).devices;
+  assert(!migrated[from]);
+  assert.equal(migrated[to].driver,'probe');
+  assert.deepEqual(migrated[to].managed_slots,[]);
+  const caps={source:'join',model_id:7,hardware:'2.0',mesh:true,trunk:false,
+    cloud_upgrade:secret,radios:[{band_ghz:'5'},{band_ghz:'5'},{band_ghz:'2.4'}]};
+  const joined={...state.devices[0],model:secret,hardware:'2.0',capabilities:caps,
+    vendor_elements:{87:2,89:secret,155:1}};
+  const discovery={...joined,identity:'other',capabilities:{...caps,source:'discovery'}};
+  const devices=[joined,discovery,{...joined,identity:'offline',connected:false}];
+  const inv=JSON.parse(run(['snapshot'],JSON.stringify({...state,devices})).stdout);
+  assert.deepEqual(inv.meshInventory,{reported:1,with2GHz:1,with5GHz:1});
+  assert.deepEqual(inv.devices[0].indicators,{source:'join',mesh:true,trunk:false,
+    cloud_upgrade:null,large_fw_upgrade:null});
+  assert.deepEqual(inv.devices[0].roamingElements,{87:2,89:null,155:1,157:null});
+  assert.equal(inv.devices[1].indicators.source,'discovery');
+  assert.equal(snapshotDevice.indicators.mesh,null);
+  const second={...joined,identity:'second'};
+  assert.equal(observer()({...state,devices:[joined,second]}).meshInventory.with5GHz,2);
+
+  // The output contains no paths, manufacturer strings, checksums or identifiers.
+  const image=dir+'/image', reference=dir+'/reference';
+  const ref={model:secret,hardware:'2.0',model_id:7,bytes:3,
+    sha256:require('node:crypto').createHash('sha256').update('abc').digest('hex')};
+  fs.writeFileSync(image,'abc');
+  const compare=(list,overrides={})=>{
+    fs.writeFileSync(reference,JSON.stringify({...ref,...overrides}));
+    return run(['image-check',image,reference],JSON.stringify({devices:list}));
+  };
+  const match=compare(devices);
+  assert.equal(match.status,0);
+  assert.deepEqual(JSON.parse(match.stdout),{sizeMatch:true,digestMatch:true,matchingDevices:1});
+  assert.equal(compare([joined,second]).status,2);
+  assert.equal(compare([discovery]).status,2);
+  assert.equal(compare([joined],{model_id:8}).status,2);
+  assert.equal(compare([joined],{model:secret+' edition'}).status,2);
+  assert.equal(compare([{...joined,hardware:'1.0'}]).status,2);
+  assert.equal(compare([joined],{sha256:'bad'}).status,1);
+  fs.writeFileSync(image,'abd');
+  assert.equal(compare([joined]).status,2);
+  fs.writeFileSync(image,'ab');
+  assert.equal(JSON.parse(compare([joined]).stdout).digestMatch,null);
+
+  const first={mac:secret,ap:'a',generation:10,joined_ms:0,slot:'radio1_wlan1',ssid:secret,vlan:0};
+  const start={type:'snapshot',associations:[first]};
+  const change=(a,ap,slot,joined_ms)=>({...first,type:'move',ap,slot,joined_ms,
+    generation:a.generation+1,previous_generation:a.generation,previous_ap:a.ap,previous_slot:a.slot});
+  const away=change(first,'b','radio2_wlan1',200);
+  const refresh={...away,type:'refresh',generation:12,previous_generation:11,joined_ms:29000};
+  const back=change(refresh,'a',first.slot,30200);
+  const other={...change(back,'b',away.slot,31000),ssid:'guest'};
+  const stream=events=>events.map((e,i)=>JSON.stringify({instance:secret,sequence:i,...e})).join('\n');
+  const trialEvents=[start,away,refresh,back,other];
+  const path=dir+'/moves';
+  fs.writeFileSync(path,stream(trialEvents));
+  assert.deepEqual(JSON.parse(run(['moves',path]).stdout),
+    {apChanges:2,bandChanges:2,networkChanges:1,returnsWithin30s:1});
+  assert.equal(movements(stream([start,away,refresh,{...back,joined_ms:30201}])).returnsWithin30s,0);
+  const leave={...away,type:'leave'};
+  assert.equal(movements(stream([start,away,leave,{...back,type:'join'}])).apChanges,1);
+  assert.equal(movements(stream([start,{type:'heartbeat',sequence:0},{...away,sequence:1}])).apChanges,1);
+  for (const invalid of [{sequence:3},{instance:'restart'},{previous_generation:2},
+    {previous_slot:secret},{previous_ap:secret},{type:'refresh'},{joined_ms:-1}])
+    assert.throws(()=>movements(stream([start,{...away,...invalid}])));
+  fs.writeFileSync(path,stream([start,back]));
+  assert.equal(run(['moves',path]).status,1);
   assert.equal(run(['snapshot'], secret).status, 1);
   assert.equal(run(['watch','-bad', '1']).status, 1);
   fs.writeFileSync(dir + '/ssh', '#!/bin/sh\necho private-fixture >&2\necho \'' + input + '\'\n', { mode: 0o700 });
@@ -131,6 +258,31 @@ try {
     assert.equal(out.toDhcpServer,1);
     assert.equal(out.fromDhcpServer,1);
     assert.deepEqual(JSON.parse(run(['pcap',dir + '/test']).stdout),out);
+  }
+  // Strip or stack the tag on synthetic IPv4 packets.
+  const tags=(f,n)=>Buffer.concat([f.subarray(0,12),Buffer.alloc(4*n),f.subarray(16)]);
+  function groupFrame(tagsCount,kind,extra=0) {
+    const f=tags(frame(1200,1300,Buffer.alloc(extra)),tagsCount);
+    for (let i=0;i<tagsCount;i++) f.writeUInt16BE(i===0 && tagsCount>1?0x88a8:0x8100,12+4*i);
+    const p=14+4*tagsCount;
+    f[p+16]=239;
+    if (kind) {
+      f[p+9]=2;
+      f.fill(0,p+20);
+      f[p+20]=kind;
+      if (kind===0x22) f.writeUInt16BE(1,p+26);
+    }
+    return f;
+  }
+  for (const le of [true,false]) {
+    const out=capture(le,[[groupFrame(0,0x11)],[groupFrame(1,0x16)],[groupFrame(1,0x17)],
+      [groupFrame(2,0x22,8)],[groupFrame(2,0)],[groupFrame(1,0x22)],[groupFrame(2,0x11,2)],
+      [groupFrame(1,0),1],[frame(100,101,Buffer.alloc(0))]]);
+    assert.equal(out.unparsed,2);
+    assert.equal(out.truncated,1);
+    assert.deepEqual(out.multicast,{
+      untagged:{queries:1,reports:0,leaves:0,udp:0},tagged:{queries:0,reports:1,leaves:1,udp:0},
+      stacked:{queries:0,reports:1,leaves:0,udp:1}});
   }
   // Compare Access-Accept and the first DHCP packet without exporting identifiers.
   function radius(code, attrs=Buffer.alloc(0)) {

@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <charconv>
 #include <deque>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <lzma.h>
@@ -172,7 +173,86 @@ string deviceId(string id) {
   require(mac(rawmac(id)) == id, "Invalid MAC");
   return id;
 }
+// Weekly UTC windows. Day 1 is Monday, day 7 is Sunday. Overnight
+// windows belong to the day on which they open.
+struct Window {
+  int days = 0, start = 0, stop = 0;
+  static int current(time_t t) {
+    if (t < 1704067200)
+      return -1;
+    tm utc{};
+    gmtime_r(&t, &utc);
+    return ((utc.tm_wday + 6) % 7 * 24 + utc.tm_hour) * 60 + utc.tm_min;
+  }
+  explicit Window(const string &spec) {
+    if (spec.empty())
+      return;
+    auto at = spec.find('@');
+    require(at >= 1 && at <= 7 && spec.size() == at + 12 &&
+                spec.find_first_not_of("0123456789", at+1) == at+3 &&
+                spec.find_first_not_of("0123456789", at+4) == at+6 &&
+                spec.find_first_not_of("0123456789", at+7) == at+9 &&
+                spec.find_first_not_of("0123456789", at+10) == string::npos &&
+                spec[at+3] == ':' && spec[at+6] == '-' && spec[at+9] == ':',
+            "Use 1234567@HH:MM-HH:MM in UTC");
+    for (size_t i = 0; i < at; ++i) {
+      int day = number(spec.substr(i, 1), 1, 7) - 1;
+      require(!(days & (1 << day)), "Repeated weekday");
+      days |= 1 << day;
+    }
+    auto minute = [&](size_t p) {
+      return 60 * number(spec.substr(p, 2), 0, 23) + number(spec.substr(p+3, 2), 0, 59);
+    };
+    start = minute(at+1);
+    stop = minute(at+7);
+    require(start != stop, "Empty WLAN window");
+  }
+  bool open(int minute) const {
+    if (!days)
+      return true;
+    if (minute < 0)
+      return false;
+    int day = minute / 1440, now = minute % 1440;
+    if (start > stop && now < stop)
+      day = (day+6) % 7;
+    return (days & (1 << day)) && (start < stop ? now >= start && now < stop
+                                               : now >= start || now < stop);
+  }
+};
+
+set<string> admissionList(const J &r, const string &key) {
+  set<string> list;
+  if (!r.contains(key))
+    return list;
+  auto ids = r.at(key);
+  if (ids.is_string())
+    ids = J::array({ids});
+  require(ids.is_array() && ids.size() <= 256, "Invalid admission list");
+  for (auto &entry : ids) {
+    require(entry.is_string(), "Invalid client MAC");
+    auto addr = deviceId(entry.get<string>());
+    const auto bytes = rawmac(addr);
+    require(bytes != string(6, 0) && !(u(bytes, 0) & 1) &&
+                list.insert(addr).second, "Invalid or repeated client MAC");
+  }
+  return list;
+}
+
+struct Rule {
+  Window window;
+  set<string> allow, deny;
+  explicit Rule(const J &row)
+      : window(val(row, "schedule")), allow(admissionList(row,"allow_mac")),
+        deny(admissionList(row,"deny_mac")) {}
+  bool declines(const string &addr, int minute) const {
+    return !window.open(minute) || deny.count(addr) || (!allow.empty() && !allow.count(addr));
+  }
+};
+using Rules = map<string, const Rule *>;
+
 struct Config {
+  map<pair<string,string>, Rule> rules;
+  bool scheduled = false;
   // AP wireless document codes differ from the controller database.
   static bool channelInBand(int radio, int channel) {
     static const set<int> five = {36, 40, 44, 48, 52, 56, 60,
@@ -215,22 +295,8 @@ struct Config {
                 "Invalid controller");
         device = val(r, "interface");
         discoveryOnly = number(val(r, "discovery_only", "0"), 0, 1);
-        for (auto key : {"deny_mac", "allow_mac"}) {
-          if (!r.contains(key))
-            continue;
-          auto &list = string(key) == "deny_mac" ? deny : allow;
-          auto ids = r.at(key);
-          if (ids.is_string())
-            ids = J::array({ids});
-          require(ids.is_array() && ids.size() <= 256, "Invalid admission list");
-          for (auto &entry : ids) {
-            require(entry.is_string(), "Invalid client MAC");
-            auto addr = deviceId(entry.get<string>());
-            const auto bytes = rawmac(addr);
-            require(bytes != string(6, 0) && !(u(bytes, 0) & 1) &&
-                        list.insert(addr).second, "Invalid or repeated client MAC");
-          }
-        }
+        deny = admissionList(r, "deny_mac");
+        allow = admissionList(r, "allow_mac");
         monitor = number(val(r, "monitor", "0"), 0, 1);
         for (int i = 0; i < 2; i++)
           warn[i] = number(
@@ -300,6 +366,13 @@ struct Config {
             {"security", mixed ? 4 : 1},
             {"auth", auth.at(val(r, "auth", "wpa2"))},
             {"cipher", cipher.at(val(r, "cipher", "aes"))}};
+        Rule rule(r);
+        if (rule.window.days || !rule.allow.empty() || !rule.deny.empty()) {
+          scheduled |= rule.window.days != 0;
+          rules.emplace(make_pair(name, s), rule);
+          if (!second.empty())
+            rules.emplace(make_pair(name, second), rule);
+        }
         // Expand before profile merging so targeting, disabled reservations,
         // reload comparisons and recovery work exactly as for individual WLANs.
         if (!second.empty())
@@ -367,7 +440,8 @@ struct Config {
       validateRadio(settings(key.first, key.second));
     require(!device.empty() && device.size() <= 15, "Check interface");
   }
-  Nets merge(const vector<string> &names, const string &ap) const {
+  Nets merge(const vector<string> &names, const string &ap,
+             int minute = -2, Rules *local = nullptr) const {
     Nets n;
     for (auto &name : names) {
       require(groups.count(name), "Unknown profile");
@@ -382,6 +456,14 @@ struct Config {
           k = slot(s[5] - 48, i);
         }
         n[k] = w;
+        // Resolve policy after slot relocation. Keep rules out of wire data.
+        auto rule = rules.find({name,s});
+        if (rule != rules.end() && w.at("enabled").get<bool>()) {
+          if (local)
+            local->emplace(k, &rule->second);
+          if (minute != -2 && !rule->second.window.open(minute))
+            n[k]["enabled"] = false;
+        }
       }
     }
     for (auto it = n.begin(); it != n.end();)
