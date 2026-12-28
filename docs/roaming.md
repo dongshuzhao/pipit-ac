@@ -174,7 +174,7 @@ The page flags identity conflicts and differences between the current Join bits 
 
 After a successful settings notification the XAP subscriber compares each of the first three bytes with its previous value. Only a changed byte starts that feature's traversal of the local BSS list. The callbacks skip missing inputs and BSS entries whose local enable marker is clear. In the ordinary WLAN scan a matching service set to `on` sets this marker. Radio availability remains unknown. The callback skips the setter on a disabled BSS even for an off request.
 
-The callbacks pass the interface and switch to separate setters and continue the traversal without establishing driver success. A repeated requested value produces no new attempt **on this change path**, including after a failed security read. A separate BSS initialization path can issue all three settings when connected to the AC. On both XAP3000GI builds, the subscriber caches the changed r request before the per-BSS calls. An authentication change can reuse that request or request disable. Neither an unchanged byte nor a cached value establishes final state.
+The callbacks pass the interface and switch to separate setters and continue the traversal without establishing driver success. A repeated requested value produces no new attempt **on this change path**, including after a failed security read. A separate BSS initialization path can issue all three settings when the local AC marker is set. On both XAP3000GI builds, the subscriber updates a shared switch on an r change before the per-BSS calls. [Authentication changes](#cached-ft-across-wlan-changes) can consult that switch or request disable. Neither an unchanged byte nor a cached value establishes final state.
 
 | Wired AP build | Static Join writer | k and v changes | r changes |
 | --- | --- | --- | --- |
@@ -220,6 +220,63 @@ Each switch takes 0, 1 or null. Within a BSS entry, `enabled` is the local enabl
 Expect the five r results in order to be `enable`, `forced_disable`, `wpa_read_failed`, `bss_disabled` and null. The first row gives `add_ft_psk`. Changing only `driverAkm` to 66 gives `no_addition`. The first three rows still request both k and v independently. Repeat with `xap1800gi-v1-20211202` to see `no_op` for r on those rows. Set `previous` equal to `switchCodes` to see `unchanged`.
 
 `ifDriverSucceeds` describes only the XAP3000GI builder contributions above. A false value in `neighborBit`, `btmBit` or `mobilityDomain` means the corresponding builder would skip that contribution. Null means no conclusion. `eligibility`, `applied`, `advertisement`, `action` and `outcome` always stay null. Neither command changes AP state or generates control packets.
+
+### Cached FT across WLAN changes
+
+**A WLAN rebuild can change FT while the element 87 request stays on.** On both reviewed XAP3000GI builds, changing from WPA2-PSK to PSK plus SAE can clear the FT suites. Reverting to WPA2-PSK can add FT-PSK again if the shared switch is still on and the independent security checks pass. An identical 87 alone skips the direct retry.
+
+This is static evidence for **TL-XAP3000GI-PoE V1.0 1.0.13 Build 20211209 Rel.59759** and **TL-XAP3000GI-PoE 易展版 V2.0 1.0.3 Build 20230209 Rel.37843** in wired AP mode. The branches below agree across both images. Other builds remain unresolved for this sequence.
+
+**Controller order.** On the reviewed R5010 run transition, the controller visits the WLAN service callback before the intelligent roaming callback. The former can initialize packet types or queue service work through a send callback. The latter has its own conditions for sending 87. This establishes callback order only. The controller does not wait here for proof that the AP finished rebuilding a BSS. A later WLAN edit need not change the roaming settings. The trace supplies no universal arrival order or guarantee of a fresh 87. R488 supplies no assumptions for this replay.
+
+**Three sources of an FT request.** The AP keeps a local roaming record, a shared switch and a radio profile field. A successful subscriber read copies the record and sets a local AC marker. Only a changed r byte updates the shared switch on this path, before visiting enabled BSSes. A failed read can leave both old values intact. A changed radio setting can independently update the shared switch before writing the radio profile and marking allocated slots for FT setup. An unchanged 87 does not reconcile these sources. Join flags tell us none of their current values.
+
+| AP path | Order and limits |
+| --- | --- |
+| Initial creation | Allocating a slot does not call FT. The wireless startup path can mark all groups for allocated slots. For each ordinary client BSS the reload loop processes pending groups in order, clearing each before dispatch. Name precedes authentication, then the separate radio FT group and finally the enable group. The final check for starting the interface comes later. |
+| Existing WLAN | The wired service handler stages changes. Local add and edit callbacks can reach the same WLAN profile setters. A changed encryption type, authentication mode, algorithm or name can queue authentication again. The enable group alone updates identifiers without a direct FT call. |
+| Disable and re-enable | The service-off branch supplies an empty name. Re-enabling can supply the configured name again. When the local name comparison differs, the AP marks **both** name and authentication. Thus an off or on pass can run security setup even with the same security settings. A pure enable flag change is a different case. |
+| Authentication group | For the paired modes below the AP requests a base AKM mask, then WPA mode. The base driver setter replaces the mask, so previous FT bits can already be lost if the next write or read fails. A failed write stops this handler's FT attempt. After successful writes, WPA1-only and PSK plus SAE explicitly request off. Other paired modes reuse the **shared switch**. The authentication-only branch writes the authentication selector and can also consult that switch. It supplies no base AKM/WPA pair. |
+| Radio FT group | When also pending, this later group calls FT with the **radio profile** value and fresh reads, even after a failed authentication attempt. It can counter the earlier request. It does not require the roaming record or shared switch to agree. |
+| Steering service | Start and stop traverse the same BSS callback. Their steering flags differ. With a suitable enabled BSS, valid context and the local AC marker set, both can issue k, v, then r from the **roaming record**. The stop flag does not itself request FT off. The WLAN-ready path has a first-run guard. A separate settings refresh can restart the service. Neither traversal is guaranteed on every WLAN re-enable. |
+
+Every reached FT setter repeats the [security checks](#xap3000gi-ft-constraints), even for off. The driver adjusts the suites before setting its BSS FT flag. A later call can see an already extended mask and add nothing. A failed read gives no flag or suite result for that call. The authentication handler does not propagate the FT setter's failure. No rollback of the earlier mask replacement is evident.
+
+**Readback remains unresolved.** Local AKM and WPA reads describe that instant. The inspected driver diagnostic can print a BSS flag conditionally but returns operation status. No independent post-change comparison of the flag and suites reaching R5010 was identified. Pending groups, coalesced updates, driver resets and actual interface availability on an individual reload remain unobserved. See the [E43 hardware checks](testing.md#ft-after-a-wlan-rebuild).
+
+### Replay a WLAN rebuild
+
+Use the event form of `roam-setup` for one anonymous BSS on either reviewed XAP3000GI build. Supply 1–16 synthetic events in at most 4,096 bytes. This form is separate from the four-build switch comparison. It never sends a command.
+
+```sh
+node tools/lab.js roam-setup r5010 xap3000gi-v1-20211209 <<'JSON'
+{
+  "cachedR":1, "sharedR":1, "acMarker":true,
+  "events":[
+    {"event":"control","r":1},
+    {"event":"reload","security":{"mode":"rsn_psk_sae","akmWrite":true,"wpaWrite":true,
+      "akm":1026,"wpa":2}},
+    {"event":"toggle","enabled":true,"nameChanged":false},
+    {"event":"reload","security":{"mode":"rsn_psk","akmWrite":true,"wpaWrite":true,
+      "akm":2,"wpa":2,"driverAkm":2,"openAuth":false}}
+  ]
+}
+JSON
+```
+
+Expect `unchanged`, a conditional `clear_ft_bits`, `no_direct_ft` and a conditional `add_ft_psk`. Repeat with `xap3000gi-v2-20230209`. The replay carries only the record's `cachedR`, the shared `sharedR` (each 0 or 1) and the boolean `acMarker` across events. Missing initial values start unknown. It never carries an assumed driver result forward.
+
+| Event | Synthetic inputs |
+| --- | --- |
+| `control` | Supply the subscriber's `r` (0 or 1) and the local `enabled` marker if known. Use `"r":"failed"` alone for a failed record read. This models the direct comparison only. |
+| `allocate`, `steeringStart`, `steeringStop` | Allocation takes no other fields. For the two steering callbacks supply the `steerable` and `enabled` checks. The AC marker records local state only. |
+| `radioChange` | Supply `r` at the changed-radio branch that assigns the shared switch. This cannot establish the later profile value. |
+| `reload` | Include the groups reached in one pass. `security` runs first if present. `radio` separately takes the profile's `r` and its own read samples. Never infer a pending group from an edit or a previous failure. |
+| `toggle` | For an isolated on/off change, supply boolean `enabled` and the observed `nameChanged` comparison. Only a change accepts a `security` group. Never supply the name itself. |
+
+The paired `security.mode` labels are `wpa_psk`, `rsn_psk`, `wpa_rsn_psk`, `rsn_psk_sae`, `wpa_8021x`, `rsn_8021x` and `wpa_rsn_8021x`. Supply `akmWrite` and `wpaWrite` as synthetic success booleans. Use `auth_only` with `authWrite` for the single-write branch. These labels describe local setter inputs and carry no compatibility claim. An empty `security` object leaves the mode unknown. The `akm` step requests a replacement mask (1 for 802.1X, 2 for PSK or 1026 for PSK plus SAE). A false or missing write result ends that group with `ok` false or null respectively. True represents only a successful return.
+
+For each FT call supply independent `akm`, `wpa`, `driverAkm` and `openAuth` samples [as above](#rehearse-a-switch-change). Read `steps` in order. `security_off` is an explicit off request. `forced_disable` means a known enable was suppressed by the later reads. Even an unknown request can be suppressed if both reads establish the guard. `ifDriverSucceeds` describes a conditional contribution only. Effective state, application, advertisement and client outcomes stay null. [Synthetic regressions](../tests/lab-ft.js) include divergent requests, partial writes and failed reads.
 
 ### Rehearse exact change and restore
 
@@ -561,5 +618,5 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
 3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab replays XAP station updates and compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
-4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. The [restore rehearsal](#rehearse-exact-change-and-restore) checks byte preservation only. Prioritize independent readback, recovery after WLAN changes, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
+4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. The [restore rehearsal](#rehearse-exact-change-and-restore) checks byte preservation and the [FT replay](#replay-a-wlan-rebuild) traces local setup attempts. Prioritize independent readback, recovery after WLAN changes, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
 5. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Use that evidence to guide opt-in implementation. Test the resulting Pipit build independently against [E41–E44](testing.md#wired-roaming-validation) for the first stable release. Record standard and 易展 results separately.

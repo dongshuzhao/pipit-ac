@@ -175,7 +175,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | --- | --- | --- | --- |
 | E41 | Request an 802.11k Neighbor Report on the test WLAN. | Match request and reply for this client and AP. Verify a candidate for the other AP with the correct BSSID and usable channel. An empty or irrelevant list fails the useful-reply check. | U |
 | E42 | Observe an 802.11v BTM request with a suitable target. Test acceptance and refusal separately. | Match each response to the correct request. Record acceptance, target association and traffic recovery separately. Verify a refusal is respected without a forced disconnect or false success. | U |
-| E43 | Roam to the other AP with an FT-capable client using 802.11r. | Verify a common mobility domain, FT authentication suite, successful FT exchange and successful FT reassociation on the target. Measure service interruption independently. | U |
+| E43 | Test 802.11r with an FT-capable client. On XAP3000GI repeat [after a WLAN rebuild](testing.md#ft-after-a-wlan-rebuild). | Verify a common mobility domain, negotiated FT suite, successful FT exchange and successful FT reassociation on the target. Record rebuild observations and service interruption separately. | U |
 | E44 | Repeat with a client lacking the relevant capabilities using the documented fallback. | Confirm ordinary association and reconnection on the permitted WLAN, expected security and working traffic. Record limited or unsupported combinations. No false k/v/r success. | U |
 
 ### OpenWrt and LuCI

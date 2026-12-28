@@ -138,6 +138,7 @@ screenshots/radio-override.png
 screenshots/wireless-networks.png
 tests/churn.hpp
 tests/lab-air.js
+tests/lab-ft.js
 tests/lab-profiles.js
 tests/lab-restore.js
 tests/lab.js
@@ -156,6 +157,7 @@ tools/build-musl.sh
 tools/check-source.sh
 tools/ci-openwrt.sh
 tools/lab-air.js
+tools/lab-ft.js
 tools/lab-pcap.js
 tools/lab-plans.js
 tools/lab-profiles.js

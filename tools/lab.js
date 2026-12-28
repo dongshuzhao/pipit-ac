@@ -411,7 +411,7 @@ function roamingJoin(input) {
     eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
 }
 
-// Only the changed-switch subscriber on the four reviewed wired builds.
+// The changed-switch subscriber and a separate one-BSS FT event replay.
 // Missing information stays unknown. Do not substitute a WLAN template,
 // the Join flags or the first security read for a later driver read.
 const setupLimit=4096;
@@ -422,6 +422,7 @@ function roamingSetup(input,build) {
   if (!input.length) return {status:'missing'};
   let plan;
   try { plan=JSON.parse(input); } catch { return unsupported; }
+  if (plan?.events!==undefined) return require('./lab-ft').replayFt(plan,build,setup);
   return inspectSetup(plan,build,setup);
 }
 
@@ -434,11 +435,9 @@ function inspectSetup(plan,build,setup) {
       (plan.previous!==undefined && !codes(plan.previous)) ||
       !Array.isArray(plan.bsses) || !plan.bsses.length || plan.bsses.length>16) return unsupported;
   const {previous={},switchCodes}=plan;
-  const mask=x=>x==null || (Number.isInteger(x) && x>=0 && x<=0x1ffffff);
-  const valid=b=>fields(b,['enabled','akm','wpa','driverAkm','openAuth','mainBss']) &&
-    [b.enabled,b.openAuth,b.mainBss].every(x=>x==null || typeof x==='boolean') &&
-    (b.akm==='failed' || mask(b.akm)) && mask(b.driverAkm) &&
-    (b.wpa==null || [0,1,2,3,'failed'].includes(b.wpa));
+  const {validReads,checkFt}=require('./lab-ft');
+  const valid=b=>validReads(b,['enabled','mainBss']) &&
+    [b.enabled,b.mainBss].every(x=>x==null || typeof x==='boolean');
   if (!plan.bsses.every(valid)) return unsupported;
 
   const path=setup.r;
@@ -449,23 +448,9 @@ function inspectSetup(plan,build,setup) {
     if (!b.enabled) return 'bss_disabled';
     return switchCodes[key]?'enable':'disable';
   }
-  function ft(b) {
-    const request=change('r',b);
-    if (request!=='enable' && request!=='disable') return request;
-    if (path==='ft_stub') return 'no_op';
-    if (path!=='ft_checked') return null;
-    // Both reads are required even on disable. A failed read stops
-    // the setter. Neither failure nor an absent sample implies off.
-    if (b.akm==='failed') return 'akm_read_failed';
-    if (b.akm==null) return null;
-    if (b.wpa==='failed') return 'wpa_read_failed';
-    if (b.wpa==null) return null;
-    // An SAE bit (also in a mixed mask) or WPA1 alone suppresses FT.
-    const incompatible=(b.akm&0x400)!==0 || b.wpa===1;
-    return request==='enable' && incompatible ? 'forced_disable' : request;
-  }
   function inspect(b) {
-    const k=change('k',b), v=change('v',b), r=ft(b);
+    const k=change('k',b), v=change('v',b);
+    let r=change('r',b);
     // Conditional contribution of these specific driver paths, never
     // the contents of a transmitted frame or an active security mode.
     const builders={neighborBit:null,btmBit:null,ftSuites:null,mobilityDomain:null};
@@ -474,15 +459,13 @@ function inspectSetup(plan,build,setup) {
       if (v==='disable') builders.btmBit=false;
       if (v==='enable' && b.mainBss!=null) builders.btmBit=b.mainBss;
     }
-    if (path==='ft_checked') {
-      if (r==='disable' || r==='forced_disable') {
-        builders.ftSuites='clear_ft_bits';
-        builders.mobilityDomain=false;
-      } else if (r==='enable') {
-        if (b.driverAkm!=null) builders.ftSuites=b.driverAkm===1?'add_ft_8021x':
-          b.driverAkm===2?'add_ft_psk':'no_addition';
-        if (b.openAuth!=null) builders.mobilityDomain=!b.openAuth;
-      }
+    if (r==='enable' || r==='disable') {
+      if (path==='ft_checked') {
+        const checked=checkFt(switchCodes.r,b);
+        r=checked.r;
+        builders.ftSuites=checked.ftSuites;
+        builders.mobilityDomain=checked.mobilityDomain;
+      } else r=path==='ft_stub'?'no_op':null;
     }
     return {k,v,r,ifDriverSucceeds:builders};
   }

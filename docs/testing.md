@@ -206,11 +206,13 @@ Run `node tools/lab.js snapshot < status.json` on a saved `pipit-ctl status` res
 
 ### E22 · Roaming baseline
 
-For a standalone lab kit include `tools/lab-profiles.js`, `tests/lab-profiles.js`, `tests/lab-restore.js`, the compatibility matrix and both `pipit/roaming.js` and `pipit/roaming-profiles.json` under their original LuCI resource paths.
+For a standalone lab kit include `tools/lab-profiles.js`, `tools/lab-ft.js`, `tests/lab-profiles.js`, `tests/lab-ft.js`, `tests/lab-restore.js`, the compatibility matrix and both `pipit/roaming.js` and `pipit/roaming-profiles.json` under their original LuCI resource paths.
 
 Run `node tests/lab.js` for the [R5010 read-only decoder](roaming.md#read-only-control-decoder), including signed thresholds, omitted fields, malformed inputs and the distinction between unknown and zero. With an explicit target, verify that the same byte at offset 20 gives a conditional path on the reviewed XAPs and remains unknown on AP1200GI. Check each band independently with either removal switch set, both clear and an unrecognized switch code. The XAP station check describes requirements only. The report stays unknown. Use `node tools/lab.js snapshot < status.json` to compare incoming roaming, neighbor and scan envelope counts within one AP session. An absent count is unknown. Keep this evidence separate from any observed movement.
 
 For the [wired setup fixture](roaming.md#rehearse-a-switch-change), compare XAP1800GI with both XAP3000GI builds. Check that an enabled service can skip FT while k and v still change. Verify disabled services, missing state, failed reads even on disable, mixed SAE and different first and second AKM reads. The synthetic suite checks all 128 bit positions in [Join element 50](roaming.md#join-flags-and-control-delivery). Neither the 11r warning flag nor an apparent setup success is a hardware pass.
+
+For both XAP3000GI builds, [replay a WLAN rebuild](roaming.md#replay-a-wlan-rebuild) and run `node tests/lab.js`. Hold the 87 request on through a security change and reversal. Check the effect of clearing and restoring a name separately from the enable flag. When two groups run, verify authentication precedes the radio FT attempt even if the first write or read fails. A synthetic return to FT-PSK leaves [hardware case E43](#ft-after-a-wlan-rebuild) unverified.
 
 Run the [change and restore rehearsal](roaming.md#rehearse-exact-change-and-restore) as part of `node tests/lab.js`. Check both directions for one switch at a time and a fresh no-op. The suite varies every body byte at the current, changed, pre-restore and restored checkpoints, including inactive thresholds, strategy and opaque bytes. Verify the first failing step stops the run for stale or duplicate observations, a failed second BSS, incompatible security on restore and an acknowledgement or local model in place of independent readback. Even a complete synthetic round trip leaves apply and rollback unknown.
 
@@ -282,6 +284,15 @@ Use a suitable client and independent over-the-air or endpoint records showing t
 4. **E44 · Legacy fallback.** With a client lacking the feature, verify ordinary association and reconnection with the intended security and working traffic. Where a shared WLAN cannot safely serve both, document and verify a separate compatible WLAN or a per-WLAN opt-out. Keep any unsupported combination explicit. Never relax the original WLAN's security to obtain a pass.
 
 Record these [checklist results](checklist.md#first-stable-release) as separate hardware cases in each applicable model report. Link both reports for mixed pairs. Keep raw captures, addresses, network names and client logs private. Restore the authorized baseline after the trial.
+
+### FT after a WLAN rebuild
+
+This part of E43 is **untested**. Run it only after independent readback and a safe recovery path exist and the isolated trial is authorized. Keep a second compatible wired AP available. Test each [reviewed XAP3000GI build](roaming.md#cached-ft-across-wlan-changes) separately. A stock R5010 comparison cannot certify Pipit.
+
+1. With a suitable test client, establish the original security and FT baseline on both APs. Observe initial BSS creation and record the order of WLAN setup and any 87 privately. Distinguish an unchanged request, an absent request and a gap in observation.
+2. On an unused lab BSS, keep the FT request fixed. Compare an identical refresh, a disable and re-enable, then a supported WPA2-PSK → PSK plus SAE → WPA2-PSK round trip. Change one variable per run. Check whether the local name changed and which setup groups and steering callbacks ran if observable. Never force a client off.
+3. After each step compare the independently observed BSS FT flag and AKM suites with the advertised RSN and Mobility Domain elements. Check the other BSSes for unintended changes. Stop on partial application or missing confirmation. An unchanged control cannot serve as recovery.
+4. Once both APs again have compatible security, repeat the matched FT exchange, target reassociation and traffic check from E43. Verify legacy fallback separately under E44. Restore and independently confirm the authorized baseline on both APs. Keep missing observations unknown.
 
 ## P5 offline rehearsals
 
