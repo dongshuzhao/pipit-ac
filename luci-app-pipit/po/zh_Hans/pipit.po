@@ -1558,12 +1558,6 @@ msgstr "当前槽位"
 msgid "Client"
 msgstr "客户端"
 
-msgid "Current access point"
-msgstr "当前接入点"
-
-msgid "Current SSID"
-msgstr "当前 SSID"
-
 msgid "Between APs"
 msgstr "跨接入点切换"
 
@@ -1572,12 +1566,6 @@ msgstr "同一接入点内切换"
 
 msgid "Name, MAC, AP or SSID"
 msgstr "名称、MAC、AP 或 SSID"
-
-msgid "No moves recorded for currently mapped clients."
-msgstr "当前已确认关联的客户端暂无切换记录。"
-
-msgid "Latest change per connected client with a confirmed mapping. The count includes slot changes on the same AP."
-msgstr "每个已确认关联的在线客户端仅显示最近一次切换。切换次数包含同一接入点内的槽位变化。"
 
 msgid "802.11k Neighbor Report"
 msgstr "802.11k 邻居报告"
@@ -1605,18 +1593,6 @@ msgstr "无法获取控制器状态。请在“概览”中查看详情。"
 
 msgid "Features to preview"
 msgstr "预览功能"
-
-msgid "Local compatibility preview"
-msgstr "本地兼容性预览"
-
-msgid "Roaming compatibility"
-msgstr "漫游兼容性"
-
-msgid "Select features to check compatibility. This preview runs only on this page. It cannot read or change roaming settings."
-msgstr "选择要检查兼容性的功能。预览仅在本页面运行，无法读取或更改漫游设置。"
-
-msgid "All three checks are shown for reference. Current settings and roaming results are unknown."
-msgstr "以下三项检查仅供参考。当前设置和漫游结果均未知。"
 
 msgid "Untested"
 msgstr "未测试"
@@ -1788,3 +1764,117 @@ msgstr "接入点或 SSID"
 
 msgid "These are confirmed controller assignments. Check that each BSS is enabled on the AP. Driver security and client capabilities are unknown."
 msgstr "以下为已确认的控制器分配。请在接入点上检查各 BSS 是否已启用。驱动的实际安全模式和客户端能力均未知。"
+
+msgid "Just now"
+msgstr "刚刚"
+
+msgid "%d sec ago"
+msgstr "%d 秒前"
+
+msgid "%d min ago"
+msgstr "%d 分钟前"
+
+msgid "%d hr ago"
+msgstr "%d 小时前"
+
+msgid "%d d ago"
+msgstr "%d 天前"
+
+msgid "to"
+msgstr "至"
+
+msgid "Previous AP unknown"
+msgstr "原接入点未知"
+
+msgid "Conflicting information. Check the model and software version in diagnostics."
+msgstr "信息不一致。请在漫游诊断中核对型号和软件版本。"
+
+msgid "Only a different software version was reviewed. Compatibility is unknown."
+msgstr "仅分析过其他软件版本，当前版本的兼容性未知。"
+
+msgid "Compatibility is unknown. See diagnostics for missing information."
+msgstr "兼容性未知。请在漫游诊断中查看缺少哪些信息。"
+
+msgid "No confirmed Wi-Fi networks. Review this device under Access points."
+msgstr "尚未确认 Wi-Fi 网络。请在“接入点”中检查此设备。"
+
+msgid "Only the software version could be checked."
+msgstr "只能核对软件版本。"
+
+msgid "It is unclear whether devices get a list of nearby access points."
+msgstr "尚不清楚设备能否收到附近的接入点列表。"
+
+msgid "Compatibility is unknown."
+msgstr "兼容性未知。"
+
+msgid "Suggestions may work only on the main Wi-Fi network."
+msgstr "可能只有主 Wi-Fi 网络支持切换建议。"
+
+msgid "This software version ignores fast handoff settings."
+msgstr "此软件版本中的快速切换设置不起作用。"
+
+msgid "Fast handoff turns off when WPA3 is active, even in mixed mode."
+msgstr "启用 WPA3 时会关闭快速切换，混合模式也一样。"
+
+msgid "Fast handoff turns off with WPA1-only security."
+msgstr "仅使用 WPA1 时会关闭快速切换。"
+
+msgid "Check the Wi-Fi security mode before relying on fast handoff."
+msgstr "使用快速切换前，请先检查 Wi-Fi 安全模式。"
+
+msgid "Check that the device receives a list that includes the other access point."
+msgstr "请确认设备收到的列表中包含另一个接入点。"
+
+msgid "Check switching suggestions separately on each Wi-Fi network."
+msgstr "请分别检查各 Wi-Fi 网络的切换建议。"
+
+msgid "Both access points and the device need compatible Wi-Fi security."
+msgstr "两个接入点和设备的 Wi-Fi 安全模式必须兼容。"
+
+msgid "Roaming needs a second access point on the same Wi-Fi network."
+msgstr "漫游需要同一 Wi-Fi 网络上有另一个接入点。"
+
+msgid "Help devices find nearby access points."
+msgstr "帮助设备找到附近的接入点。"
+
+msgid "Suggest a better access point. Devices can decline."
+msgstr "建议设备切换到更合适的接入点。设备可以拒绝。"
+
+msgid "Speed up handoffs for compatible devices."
+msgstr "让兼容的设备更快地切换接入点。"
+
+msgid "Roaming diagnostics"
+msgstr "漫游诊断"
+
+msgid "View all in diagnostics"
+msgstr "在诊断中查看全部"
+
+msgid "Compatibility"
+msgstr "兼容性"
+
+msgid "Recent moves"
+msgstr "最近切换"
+
+msgid "Last move"
+msgstr "上次切换"
+
+msgid "When"
+msgstr "时间"
+
+msgid "No moves recorded for connected devices."
+msgstr "尚未记录到已连接设备的切换。"
+
+msgid "The latest change per connected device. A move alone does not confirm fast roaming."
+msgstr "显示每台已连接设备的最近一次切换。仅凭切换记录无法确认是否使用了快速漫游。"
+
+msgid "and %d more"
+msgstr "及另外 %d 项"
+
+msgid "Discovery only. Roaming requires a managed access point."
+msgstr "当前仅发现设备。漫游需要已纳管的接入点。"
+
+msgid "Local preview only. Select features to check compatibility. Pipit cannot read or change roaming settings."
+msgstr "仅在本页预览。请选择功能以检查兼容性。Pipit 无法读取或更改漫游设置。"
+
+msgid "Read-only preview of all three features. Current roaming settings are unknown."
+msgstr "只读预览全部三项功能。当前漫游设置未知。"

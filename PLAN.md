@@ -171,9 +171,21 @@ Next offline, verify the remaining 87 settings and preservation of unrelated fie
 
 ## LuCI roaming and radio planning
 
-**Roaming** follows **Wireless networks** in LuCI. Its [local compatibility preview](docs/openwrt.md#roaming) lets an administrator check 802.11k, v and r independently. Keep the selection in the current page across polls, separate from UCI and live settings. The read-only view shows the checks without switches. Preserve AP details, separate 88 and 93 reports and the latest confirmed mapping change.
+**Roaming** follows **Wireless networks** in LuCI. Start with three independent native options. Explain the benefit beside each name. **802.11k** helps devices find nearby access points. **802.11v** lets an AP suggest a switch that the client can refuse. **802.11r** can shorten handoff for compatible devices. A change of AP alone proves none of these features.
 
-Keep [firmware evidence](docs/roaming.md#compare-wired-builds) separate from the AP’s current Join report and from hardware results. Use exact product, revision and build comparisons. Related builds provide hints only. A wider survey can extend the records one build at a time. Keep all writes off until the transaction and rollback are verified. Add band thresholds, timing and exclusions only with evidence for each setting. Existing signal warnings and per-radio settings cannot establish a roaming policy. Require [E41–E44](docs/checklist.md#first-stable-release) for k/v/r.
+**Available now.** Show one [local preview](docs/openwrt.md#roaming) notice. Selecting an option checks the connected APs and their confirmed WLAN assignments. Surface problems and next steps in plain language. Group shared guidance and name affected networks when security matters. Show recent client moves separately. Keep [technical evidence](docs/roaming.md#compare-wired-builds), build comparisons, hardware results and the two kinds of AP reports behind diagnostics. Keep search and pagination for busy networks. Preserve choices across polls and tabs until reload. An empty selection means no checks requested. Read-only users can inspect all checks without inputs. No UCI drafts or apply actions in preview.
+
+**TODO for live settings.** Use the R5010 wired interface as the design reference. The survey establishes input ranges only. Defaults and AP limits remain unknown. Keep R488 compatibility evidence separate. Only expose settings with verified semantics and recovery.
+
+| Group | Intended controls | Still to verify |
+| --- | --- | --- |
+| Basic | Independent 802.11k, v and r requests. Show the affected APs, bands and WLANs before applying. | Confirm the current state, target scope, security requirements, AP and client dependencies for each feature. |
+| 2.4 GHz and 5 GHz | Choose signal strength (−95 to −60 dBm) or rate (1–40%) separately per band. Show only the active threshold. | Verify the selector, rate reference, precedence and handling of inactive values. Keep the separate forced removal settings out of scope. |
+| Advanced | Check interval (1–10 s), signal difference (5–15 dB), temporary access exclusion (0–10 s), probe reporting switch and its interval (10–60 s). | Verify units and effects, especially exclusion, reporting scope and interval encoding. Never infer probe reporting from a trigger or AP measurement. |
+
+1. **Validate before saving.** Check ranges, combinations and exact AP and WLAN eligibility against fresh data in LuCI and the controller. Explain unsupported targets, security conflicts and unknown state individually. Block ambiguous or unsafe changes. Related firmware is a hint only.
+2. **Separate requested and applied.** Once verified, use native Save to stage requested policy and Save & Apply to initiate delivery. Distinguish pending, applied, unsupported, failed and unknown for each target. Require verified readback for applied. An acknowledgement alone cannot show client behavior.
+3. **Recover safely.** Verify the full reversible settings transaction, preserving unrelated fields. Keep the previous confirmed settings per target. Exercise partial failure, rollback, lost replies, restart and rejoin. Reconcile before retrying and show unresolved targets explicitly. Require [E41–E44](docs/checklist.md#first-stable-release) before claiming working roaming.
 
 Keep the `plan` tab ID and **Channel planner** label for channel previews and [manual TX trials](docs/openwrt.md#tx-power-trials). Rename it to **Radio optimization** (射频调优 / 射頻調校) when automatic power management is implemented. Update the label, translations, documentation and tests together.
 

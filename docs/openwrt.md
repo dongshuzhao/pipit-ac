@@ -145,7 +145,7 @@ When available, **Access points → Details → Traffic → AP statistics** show
 
 The matrix uses one row per adopted AP. Matching SSIDs share one heading with separate band columns. CH shows the configured channel on Modern APs, which may differ from the live operating channel. Legacy and Probe omit this value. Columns distinguish enabled assignments by effective slot, SSID, VLAN and security code. A network moved to another slot by profile merging can appear in two columns. Counts use connected client reports for each slot. Green highlights any positive count. The client limit applies to the whole radio and may span multiple SSIDs. A dash means unassigned. An offline AP retains its assignments without a live count. Assignments describe controller intent and do not confirm what an AP broadcasts.
 
-LuCI opens Overview on the first visit and remembers the active tab on reload. In Controller, choosing a network shows its resolved device in a disabled field. **Use direct device** restores the manual setting. An unavailable network stays selected until you change it. LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. After 30 seconds without fresh data, LuCI clears the live Roaming tables and expires the channel preview.
+LuCI opens Overview on the first visit and remembers the active tab on reload. In Controller, choosing a network shows its resolved device in a disabled field. **Use direct device** restores the manual setting. An unavailable network stays selected until you change it. LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. After 30 seconds without fresh data, LuCI clears live roaming data and expires the channel preview.
 
 In **Details → Overview**, AP-reported capabilities appear above the hardware catalog reference. The Features table compares support by band. A dash means the AP omitted a value. A feature is hidden if no radio reported it. Diagnostics, Traffic and Multi-link requests appear only when the AP has corresponding data.
 
@@ -163,15 +163,27 @@ Wireless networks, Radio overrides and Controller share a draft. **Save** in the
 
 ## Roaming
 
-Open **Network → AP Controller → Roaming** with either read or write access. The page uses the existing status poll. The [AP report tables](roaming.md#inspect-ap-reports) separate station triggers (88) from radio neighbor measurements (93). Select **Details** on a report to inspect that AP’s snapshot and any association checks. A dash indicates missing data. An empty report can contain measured zeros.
+Open **Network → AP Controller → Roaming**. Select any combination to check the connected access points and their confirmed Wi-Fi networks.
 
-**Client movement** shows the latest recorded change for each connected client with a confirmed mapping, newest first. Filter by **Between APs** or **Within one AP**. The age is the time since the last change at refresh. The SSID belongs to the current slot. The previous SSID is unknown. Select **Details** to compare slots. This list can include changes between WLANs, so its counts can differ from the [offline same-network analysis](testing.md#e22--roaming-baseline).
+| Option | What a compatible device can do |
+| --- | --- |
+| **802.11k** | Find nearby access points using a neighbor list. |
+| **802.11v** | Receive a suggestion to switch. The device can decline. |
+| **802.11r** | Switch faster when the device and both access points support fast handoff with the chosen security mode. |
 
-**Local compatibility preview** checks the features an administrator selects. Each checkbox adds a WLAN column. Clearing one removes it from the comparison. The initial empty selection says nothing about which features are enabled. Selections survive polls and tab changes until the page reloads. They never enter UCI or Save & Apply. Read-only users see all three checks without switches. No role can read or change live roaming settings here.
+This is a local preview. Pipit cannot read or change live roaming settings. An unchecked option skips its check. Choices survive polls and tab changes until reload and never enter Save & Apply. Read-only users see advice for all three features without switches. See the [plan for live settings](../PLAN.md#luci-roaming-and-radio-planning).
 
-- **AP compatibility** separates Join flags, [firmware comparisons](roaming.md#compare-wired-builds) and hardware tests. Verify the inventory build on the AP. A related build is a hint only. A mismatch requires investigation. No flag or firmware match proves operation.
-- **WLAN compatibility** uses the controller’s confirmed assignments for connected managed APs. Probe, pending changes, failed provisioning and deferred schedules cannot supply a confirmed layout. Each band and slot remains separate even for identical SSIDs. The table shows configured security. The AP’s actual BSS role, active security and client support remain unknown.
-- **Channel planner** is the sole location reserved for network mode status and control. Both await verification. The local strategy only affects the planner preview. The name will change to **Radio optimization** when automatic power management is implemented. The current TX trial is manual.
+**Reading the advice.** Check the names beside each option. An exception can apply to one network and band, such as a guest network using mixed WPA2/WPA3. Keep your network secure. A missing warning cannot establish compatibility. If an AP reports conflicting information or only a related software version has been reviewed, check the exact version on the AP. A second wired AP on the same network is needed to test handoff.
+
+**Recent moves** shows the latest confirmed change for each connected client, newest first. The name below the client is its current Wi-Fi network. The previous network name is unknown. A change may be between bands or networks on one AP. Open **Details** for the previous and current assignments, move count and age in seconds. A move alone cannot confirm fast roaming. Counts can differ from the [offline same-network analysis](testing.md#e22--roaming-baseline).
+
+**Roaming diagnostics** expands on demand. Large groups link here using **View all in diagnostics**. Lists with more than ten entries include search and paging. For a long movement list use **Between APs** or **Within one AP** to filter the changes.
+
+- **AP compatibility** separates Join flags, [firmware comparisons](roaming.md#compare-wired-builds) and hardware tests. A related build is a hint only.
+- **WLAN compatibility** shows the selected checks for confirmed assignments. Probe, pending changes, failed provisioning and deferred schedules cannot supply a confirmed layout. Each band and slot remains separate even for identical network names. The AP’s actual primary network, active security and client support remain unknown.
+- The [AP report tables](roaming.md#inspect-ap-reports) separate station triggers (88) from radio neighbor measurements (93). Select **Details** on a report to inspect the AP snapshot. A dash indicates missing data. An empty report can contain measured zeros.
+
+**Channel planner** is the sole location reserved for network mode status and control. Both await verification. The local strategy only affects the planner preview. The name will change to **Radio optimization** when automatic power management is implemented. The current TX trial is manual.
 
 ## Client movement
 

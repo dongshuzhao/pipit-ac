@@ -65,8 +65,75 @@
 	margin-block-start: 1.5rem;
 }
 
-.pipit-roaming .pipit-options {
-	column-gap: 1.5rem;
+.pipit-roam-options {
+	margin-block-start: 1.25rem;
+}
+
+.pipit-roam-options span.cbi-value-title {
+	flex: 0 0 180px;
+	text-align: end;
+}
+
+.pipit-roam-options .cbi-value {
+	align-items: baseline;
+	margin-block-end: 1rem;
+}
+
+.pipit-roam-options .cbi-value label.cbi-value-title,
+.pipit-roam-options .pipit-choice > label {
+	padding-block: 0;
+	margin-block: 0;
+}
+
+.pipit-roam-options .cbi-value-field {
+	min-inline-size: 0;
+}
+
+.pipit-roam-options .pipit-choice {
+	gap: .65rem;
+}
+
+.pipit-advice,
+.pipit-moves td {
+	overflow-wrap: anywhere;
+}
+
+.pipit-advice:not([hidden]) + .cbi-button {
+	margin-block-start: .65rem;
+}
+
+.pipit-advice > div + div {
+	margin-block-start: .25rem;
+}
+
+.pipit-roaming > details {
+	margin-block-start: 1.25rem;
+}
+
+.pipit-roaming summary {
+	cursor: pointer;
+}
+
+.pipit-roam-reports > * {
+	margin-block-start: 1.5rem;
+}
+
+@media (max-width: 600px) {
+	.pipit-roam-options .cbi-value {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: .75rem;
+	}
+	.pipit-roam-options .cbi-value :is(.cbi-value-title,.cbi-value-field) {
+		width: auto;
+		margin: 0;
+	}
+	.pipit-moves .pipit-index {
+		display: none;
+	}
+	.pipit-moves .table :is(th,td) {
+		padding-inline: .35rem;
+	}
 }
 
 /* Keep long guidance readable inside the existing scroll region. */

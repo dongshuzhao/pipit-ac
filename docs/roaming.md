@@ -424,7 +424,7 @@ The input starts with big-endian subtype 88 and a 16-bit body length. The [recor
 
 ### Inspect AP reports
 
-Use [Roaming](openwrt.md#roaming) to see observations across connected managed APs. At each refresh, LuCI shows the latest trigger (88) per AP and radio and the latest measurement (93) per AP, radio and type code. Reports must be less than 120 seconds old in that snapshot. Rows can refer to the same station. Do not sum them as unique clients or match them to movements, other report types or a stock selection (89) by time.
+Expand [Roaming → Roaming diagnostics](openwrt.md#roaming) to see observations across connected managed APs. Opening the disclosure uses the existing status snapshot. Search and paging appear above ten rows. At each refresh, LuCI shows the latest trigger (88) per AP and radio and the latest measurement (93) per AP, radio and type code. Reports must be less than 120 seconds old in that snapshot. Rows can refer to the same station. Do not sum them as unique clients or match them to movements, other report types or a stock selection (89) by time.
 
 Select **Details** in either table or open **Access points → Details → Radio observations** on a connected AP. The tab shows the fresh samples available when you open the dialog. Reopen it for a new snapshot. The tables show separate station and RRM ranges. RSSI and noise are signed wire values, including any device-specific sentinel values. The type code has no assigned band or channel meaning in Pipit. A zero count comes from a complete report. A missing table, null range or expired sample cannot establish that there are no neighbors.
 

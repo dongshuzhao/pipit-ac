@@ -633,25 +633,27 @@ const triggerTitle = _('Roaming triggers (88)');
 const rrmTitle = _('RRM neighbor measurements (93)');
 const reportHelp = _('Latest AP reports from the last two minutes. RSSI and noise are signed values as reported. These reports cannot confirm a steering decision or a client move.');
 
-// The consolidated tables link to the full per-AP snapshot and source check.
-function observationTable(items, names) {
-	const trigger = items[0].r.element === 88;
-	const headers = trigger ?
+// AP Details includes the radio's load and noise. The cross-AP list
+// links to the same snapshot and paginates before creating row controls.
+function observationHeaders(trigger,detail=false) {
+	return trigger ?
 		[_('Radio ID'),_('Station rows'),_('With neighbors'),_('Neighbor entries'),_('Station RSSI'),
-			...(names ? [] : [_('Load (%)'),_('Noise floor')]),_('Age (s)')] :
+			...(detail ? [_('Load (%)'),_('Noise floor')] : []),_('Age (s)')] :
 		[_('Radio ID'),_('Type code'),_('Neighbor rows'),_('With samples'),_('Samples'),_('Sample RSSI'),_('Age (s)')];
-	function range(r) {
-		if (!Number.isInteger(r.rssi_min) || !Number.isInteger(r.rssi_max)) return null;
-		return r.rssi_min === r.rssi_max ? r.rssi_min : r.rssi_min+' … '+r.rssi_max;
-	}
-	const rows = items.map(({ap,r})=>{
-		const cells = trigger ?
-			[r.radio,r.station_rows,r.with_neighbors,r.observations,range(r),...(names ? [] : [r.load_pct,r.noise_floor]),r.age] :
-			[r.radio,r.neighbor_type,r.neighbor_rows,r.with_samples,r.samples,range(r),r.age];
-		return names ? [names(ap),...cells,button(_('Details'),()=>showDetails(ap,'observations'))] : cells;
-	});
-	return table(names ? [_('Access point'),...headers,''] : headers,rows,trigger ? triggerTitle : rrmTitle,
-		items.map(item=>item.ap.identity+'/'+item.key));
+}
+
+function observationCells(r,detail=false) {
+	const range = !Number.isInteger(r.rssi_min) || !Number.isInteger(r.rssi_max) ? null :
+		r.rssi_min === r.rssi_max ? r.rssi_min : r.rssi_min+' … '+r.rssi_max;
+	return r.element===88 ?
+		[r.radio,r.station_rows,r.with_neighbors,r.observations,range,...(detail ? [r.load_pct,r.noise_floor] : []),r.age] :
+		[r.radio,r.neighbor_type,r.neighbor_rows,r.with_samples,r.samples,range,r.age];
+}
+
+function observationTable(items) {
+	const trigger = items[0].r.element===88;
+	return table(observationHeaders(trigger,true),items.map(({r})=>observationCells(r,true)),
+		trigger ? triggerTitle : rrmTitle,items.map(item=>item.ap.identity+'/'+item.key));
 }
 
 function radioObservations(ap) {
@@ -955,13 +957,13 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 	const hints = searchHints(search,id);
 	const filter = select([['', _('All')], ...filters], '');
 	filter.setAttribute('aria-label', _('Filter') + ' · ' + title);
-	const count = E(caption ? 'h4' : 'h3', {}, [text(title)]);
+	const count = E(caption!=null ? 'h4' : 'h3', {}, [text(title)]);
 	const body = E('div', {}, [text(_('Loading…'))]);
 	const previous = button(_('Previous'), () => { page--; draw(); });
 	const next = button(_('Next'), () => { page++; draw(); });
 	const position = E('span',{'aria-live':'polite'});
 	const pager = E('div', {class:'pipit-toolbar'},[previous,position,next]);
-	const tools = E('div', {class:'pipit-toolbar'}, [search,hints.list, widgets.get(filter).node, ...(extra ? [extra] : [])]);
+	const tools = E('div', {class:'pipit-toolbar'}, [search,hints.list, ...(filters.length ? [widgets.get(filter).node] : []), ...(extra ? [extra] : [])]);
 	let page = 0, data;
 	function draw(updateHints=false) {
 		if (!data) return;
@@ -994,7 +996,7 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 		if (position.textContent!==label) dom.content(position,text(label));
 	}
 	search.oninput = filter.onchange = () => { page = 0; draw(); };
-	const node = caption ? E('section',{},[count,E('p',{class:'description'},[text(caption)]),tools,body,pager])
+	const node = caption!=null ? E('section',{},[count,...(caption ? [E('p',{class:'description'},[text(caption)])] : []),tools,body,pager])
 		: E('div',{class:'cbi-section'},[count,tools,body,pager]);
 	return {node,
 		find(value) { search.value=value; filter.value=''; search.oninput(); search.focus(); },
@@ -1081,14 +1083,20 @@ function showMovement(data,a,s) {
 
 // Movement is a property of a current binding. Never build a second event
 // history from repeated polls, log text or neighbor report row counts.
+function moveAge(seconds) {
+	if (seconds < 10) return _('Just now');
+	const [unit, scale] = seconds < 60 ? [_('%d sec ago'),1] :
+		seconds < 3600 ? [_('%d min ago'),60] :
+		seconds < 86400 ? [_('%d hr ago'),3600] : [_('%d d ago'),86400];
+	return unit.replace('%d',Math.floor(seconds / scale));
+}
+
 function movementRows(data) {
 	const names = apNames(data.devices);
 	const previous = new Map(data.devices.map(a=>[a.identity,names(a)]));
 	const moves = [];
-	function location(name,slot) {
-		const label = band(slot)+' · '+_('Slot')+' '+slot.split('_wlan')[1];
-		return E('div',{},[text(name),E('br'),E('small',{},[text(label)])]);
-	}
+	const to = (from,next)=>from+' '+_('to')+' '+next;
+	const pair = (first,second)=>E('div',{},[text(first),...(second ? [E('br'),E('small',{},[text(second)])] : [])]);
 	for (const a of data.devices) {
 		if (!a.connected || a.status!=='adopted') continue;
 		for (const s of a.stations) {
@@ -1097,39 +1105,85 @@ function movementRows(data) {
 			    !policy.slotBand(m?.slot) || typeof m.ap!=='string' || !m.ap ||
 			    !Number.isSafeInteger(m.age) || m.age < 0 || !Number.isSafeInteger(m.count) || m.count < 1 ||
 			    (m.ap===a.identity && m.slot===s.slot)) continue;
-			const from = previous.get(m.ap) || m.ap;
-			moves.push({key:s.mac,age:m.age,tags:[m.ap===a.identity ? 'slot' : 'ap'],
+			const from = previous.get(m.ap), within = m.ap===a.identity;
+			moves.push({key:s.mac,age:m.age,tags:[within ? 'slot' : 'ap'],
 				search:[s.name,s.mac,s.ssid,from,m.ap,a.name,a.identity],
-				cells:()=>[s.name || s.mac,location(from,m.slot),location(names(a),s.slot),
-					s.ssid || null,m.count,m.age,button(_('Details'),()=>showMovement(data,a,s))]});
+				cells:()=>{
+					const where = within ? names(a) : to(from || _('Previous AP unknown'),names(a));
+					const bands = band(m.slot)!==band(s.slot) ? to(band(m.slot),band(s.slot)) :
+						within ? band(s.slot)+' · '+_('Within one AP') : band(s.slot);
+					return [pair(s.name || s.mac,s.ssid),pair(where,bands),moveAge(m.age),
+						button(_('Details'),()=>showMovement(data,a,s))];
+				}});
 		}
 	}
 	return moves.sort((a,b)=>a.age-b.age);
 }
 
-// Local comparison only. Never read a UCI draft, request provisioning or
-// interpret an unchecked box as a setting on the controller or the AP.
-function roamingPreview(admin) {
-	const features = {k:_('802.11k Neighbor Report'),v:_('802.11v BSS Transition Management'),r:_('802.11r Fast Transition')};
-	const checks = new Map();
-	const choices = E('div',{class:'pipit-options',role:'group','aria-label':_('Features to preview')});
-	if (admin) for (const [key,label] of Object.entries(features)) {
-		const input = widgetInput(new ui.Checkbox('0'));
-		input.setAttribute('aria-label',label);
-		input.addEventListener('change',draw);
-		checks.set(key,input);
-		choices.append(E('div',{class:'pipit-choice'},[
-			widgets.get(input).node,E('label',{for:input.id},[text(label)])
-		]));
+// Summarize shared limits once and put security exceptions beside the
+// affected network. The diagnostic lists retain all APs and assignments.
+function roamingAdvice(peers, selected) {
+	const notes = {k:new Map(),v:new Map(),r:new Map(),other:new Map()};
+	function add(group, message, target) {
+		if (!group.has(message)) group.set(message,{names:[],count:0});
+		const row = group.get(message);
+		if (++row.count<=3) row.names.push(target);
 	}
-	const intro = E('section',{},[
-		E('h4',{},[text(admin ? _('Local compatibility preview') : _('Roaming compatibility'))]),
-		E('p',{class:'description'},[text(admin ?
-			_('Select features to check compatibility. This preview runs only on this page. It cannot read or change roaming settings.') :
-			_('All three checks are shown for reference. Current settings and roaming results are unknown.'))]),
-		...(admin ? [choices] : [])
-	]);
+	const {k,v,r,other} = notes;
+	let checkK = false, checkV = false, checkR = false;
+	for (const {name,wlan,result} of peers) {
+		const {kind,profile,flags,differences,reviewFT} = result;
+		if (kind==='conflict' || differences?.length) {
+			add(other,_('Conflicting information. Check the model and software version in diagnostics.'),name);
+			continue;
+		}
+		const setup = profile?.setup;
+		if (!setup) {
+			add(other,kind==='related' ? _('Only a different software version was reviewed. Compatibility is unknown.') :
+				_('Compatibility is unknown. See diagnostics for missing information.'),name);
+			continue;
+		}
+		if (!wlan.length) add(other,_('No confirmed Wi-Fi networks. Review this device under Access points.'),name);
+		else if (!flags) add(other,_('Only the software version could be checked.'),name);
+		if (selected.k) {
+			if (setup.k==='neighbor_bit') checkK = true;
+			else add(k,setup.k==='rrm' ? _('It is unclear whether devices get a list of nearby access points.') : _('Compatibility is unknown.'),name);
+		}
+		if (selected.v) {
+			if (setup.v==='interface_btm') checkV = true;
+			else add(v,setup.v==='main_bss' ? _('Suggestions may work only on the main Wi-Fi network.') :
+				_('Compatibility is unknown.'),name);
+		}
+		if (!selected.r) continue;
+		if (reviewFT) {
+			add(r,_('Conflicting information. Check the model and software version in diagnostics.'),name);
+			continue;
+		}
+		if (setup.r!=='ft_checked') {
+			add(r,setup.r==='ft_stub' ? _('This software version ignores fast handoff settings.') :
+				_('Compatibility is unknown.'),name);
+			continue;
+		}
+		for (const network of wlan) {
+			const mode = profiles.security(network);
+			const target = name+' · '+network.ssid+' ('+band(network.slot)+')';
+			if (mode==='sae-mixed') add(r,_('Fast handoff turns off when WPA3 is active, even in mixed mode.'),target);
+			else if (mode==='wpa') add(r,_('Fast handoff turns off with WPA1-only security.'),target);
+			else if (!mode) add(r,_('Check the Wi-Fi security mode before relying on fast handoff.'),target);
+			else checkR = true;
+		}
+	}
+	// When no specific limitation is known, offer a check, never a pass.
+	if (!k.size && checkK) k.set(_('Check that the device receives a list that includes the other access point.'));
+	if (!v.size && checkV) v.set(_('Check switching suggestions separately on each Wi-Fi network.'));
+	if (!r.size && checkR) r.set(_('Both access points and the device need compatible Wi-Fi security.'));
+	if (peers.length===1) other.set(_('Roaming needs a second access point on the same Wi-Fi network.'));
+	return notes;
+}
 
+// Build the detailed comparisons only while the native disclosure is open.
+function roamingDiagnostics(loading) {
+	const features = ['k','v','r'];
 	function lines(values) {
 		return E('div',{},values.filter(Boolean).map(value=>E('div',{},[text(value)])));
 	}
@@ -1137,7 +1191,7 @@ function roamingPreview(admin) {
 		const tests = profile?.hardware;
 		if (!tests) return _('Unknown');
 		if (!Object.values(tests).some(Boolean)) return _('Untested');
-		return lines(Object.keys(features).map(k=>'11'+k+' · '+(tests[k] ?
+		return lines(features.map(k=>'11'+k+' · '+(tests[k] ?
 			tests[k].test+' '+(tests[k].result==='passed'?_('Passed'):_('Failed')) : _('Untested'))));
 	}
 	function joinCell({flags,differences}) {
@@ -1148,7 +1202,7 @@ function roamingPreview(admin) {
 	}
 	function firmwareCell({kind,profile,hint},ap) {
 		const labels = {
-			unavailable:index===undefined ? _('Loading…') : _('Firmware profiles unavailable'),
+			unavailable:loading() ? _('Loading…') : _('Firmware profiles unavailable'),
 			missing:_('Join product or revision missing'),incomplete:_('Incomplete firmware version'),
 			conflict:_('Product or revision mismatch'),unknown:_('No reviewed build'),
 			related:_('Related build only'),exact:profile?.setup ? _('Exact inventory match') : _('Build listed, setup unknown')
@@ -1217,69 +1271,155 @@ function roamingPreview(admin) {
 
 	aps.node.classList.add('pipit-builds');
 	wlans.node.classList.add('pipit-wlan-checks');
-	let index, requestStarted = false, current = [];
-	function draw() {
-		const selected = Object.fromEntries(Object.keys(features).map(k=>[k,admin ? checks.get(k).checked : true]));
-		const peers = current.map(({ap,name})=>({ap,name,result:profiles.compare(index,ap),wlan:profiles.networks(ap)}));
-		const columns = Object.keys(selected).filter(k=>selected[k]);
+
+	const notice = E('p',{class:'description'});
+	function reportList(element) {
+		const trigger = element===88;
+		return listing('roaming-'+element,trigger ? triggerTitle : rrmTitle,
+			[_('Access point'),...observationHeaders(trigger),''],[],_('AP or model'),_('No matching entries'),
+			items=>items.map(({ap,name,key,r})=>({
+				key:ap.identity+'/'+key,search:[name,ap.model,ap.identity],
+				cells:()=>[name,...observationCells(r),button(_('Details'),()=>showDetails(ap,'observations'))]
+			})),null,'',true);
+	}
+	const triggers = reportList(88), neighbors = reportList(93);
+	return {nodes:[aps.node,wlans.node,notice,triggers.node,neighbors.node], update(peers,selected) {
+		const columns = features.filter(k=>selected[k]);
 		const show = columns.length && peers.some(p=>p.wlan.length);
-		intro.hidden = aps.node.hidden = !peers.length;
 		wlans.node.hidden = !show;
 		aps.update({peers,selected});
 		wlans.update({peers:show?peers:[],columns});
-	}
-	return {nodes:[intro,aps.node,wlans.node],update(online,names) {
-		current = online.map(ap=>({ap,name:names(ap)}));
-		if (current.length && !requestStarted) {
-			requestStarted = true;
-			profiles.load().then(value=>{ index=value; draw(); });
+		const items = peers.flatMap(p=>freshReports(p.ap).map(i=>({...i,name:p.name})));
+		dom.content(notice,text(items.length ?
+			_('At the last refresh, these reports were under two minutes old. Station rows can repeat. Open Details for the association check on each trigger report.') :
+			_('No recent roaming triggers or radio measurements available.')));
+		for (const [list,type] of [[triggers,88],[neighbors,93]]) {
+			const rows = items.filter(i=>i.r.element===type);
+			list.node.hidden = !rows.length;
+			list.update(rows);
 		}
-		draw();
 	}};
 }
 
+// These choices only select checks. They have no UCI fields or draft values.
 function roaming(admin) {
-	const notice = E('p',{class:'cbi-section-descr',role:'status'});
-	const triggers = E('section'), neighbors = E('section');
-	const moves = listing('movement',_('Client movement'),
-		[_('Client'),_('Previous access point'),_('Current access point'),_('Current SSID'),_('Observed moves'),_('Age (s)'),''],
-		[['ap',_('Between APs')],['slot',_('Within one AP')]],_('Name, MAC, AP or SSID'),
-		_('No moves recorded for currently mapped clients.'),movementRows,null,
-		_('Latest change per connected client with a confirmed mapping. The count includes slot changes on the same AP.'));
-	const preview = roamingPreview(admin);
-	function reports(node,title,items,names) {
-		node.hidden = !items.length;
-		preserve(node,()=>dom.content(node,items.length ? [
-			E('h4',{},[text(title)]),observationTable(items,names)
-		] : []));
+	const options = [
+		['k',_('802.11k Neighbor Report'),_('Help devices find nearby access points.')],
+		['v',_('802.11v BSS Transition Management'),_('Suggest a better access point. Devices can decline.')],
+		['r',_('802.11r Fast Transition'),_('Speed up handoffs for compatible devices.')]
+	];
+	const checks = new Map(), hints = {};
+	function hint(key) {
+		hints[key] = E('div',{id:'pipit-advice-'+key,class:'cbi-value-description pipit-advice'});
+		return hints[key];
 	}
-	// A hidden tab only needs the latest snapshot. Invalidate immediately on
-	// loss of status so returning after a pause cannot revive old rows.
-	let active = false, pending;
+	const notice = E('p',{class:'cbi-section-descr',role:'status'});
+	const choices = E('div',{class:'cbi-section-node pipit-roam-options',role:'group','aria-label':_('Features to preview')});
+	for (const [key,title,benefit] of options) {
+		const input = admin ? widgetInput(new ui.Checkbox('0')) : null;
+		if (input) {
+			input.setAttribute('aria-label',title);
+			input.setAttribute('aria-describedby','pipit-roam-'+key+' pipit-advice-'+key);
+			input.addEventListener('change',draw);
+			checks.set(key,input);
+		}
+		const label = admin ? 'label' : 'span';
+		choices.append(E('div',{class:'cbi-value'},[
+			E(label,{class:'cbi-value-title',for:input?.id,title},[text('802.11'+key)]),
+			E('div',{class:'cbi-value-field'},[
+				E('div',{class:'pipit-choice'},[
+					...(input ? [widgets.get(input).node] : []),
+					E(label,{id:'pipit-roam-'+key,for:input?.id},[text(benefit)])
+				]),hint(key)
+			])
+		]));
+	}
+	const summary = E('summary',{},[text(_('Roaming diagnostics'))]);
+	const reports = E('div',{class:'pipit-roam-reports'});
+	const details = E('details',{},[summary,reports]);
+	details.addEventListener('toggle',draw);
+	const more = button(_('View all in diagnostics'),()=>{
+		details.open = true;
+		summary.focus();
+	});
+	const shared = hint('other');
+	const feedback = E('div',{class:'cbi-value'},[
+		E('span',{class:'cbi-value-title'},[text(_('Compatibility'))]),
+		E('div',{class:'cbi-value-field'},[shared,more])
+	]);
+	choices.append(feedback);
+	const moves = listing('movement',_('Recent moves'),[_('Client'),_('Last move'),_('When'),''],
+		[['ap',_('Between APs')],['slot',_('Within one AP')]],_('Name, MAC, AP or SSID'),
+		_('No moves recorded for connected devices.'),movementRows,null,
+		_('The latest change per connected device. A move alone does not confirm fast roaming.'),true);
+	moves.node.classList.add('pipit-moves');
+
+	let active = false, pending, online = [], names, index, requestStarted = false, diagnostics;
+	function draw() {
+		const selected = Object.fromEntries(options.map(([k])=>[k,!admin || checks.get(k).checked]));
+		const show = online.length && Object.values(selected).some(Boolean);
+		const inspect = online.length && details.open;
+		const peers = show || inspect ? online.map(ap=>({
+			ap,name:names(ap),result:profiles.compare(index,ap),wlan:profiles.networks(ap)
+		})) : [];
+		const advice = show && index!==undefined ? roamingAdvice(peers,selected) : {};
+		let shortened = false;
+		for (const [key,node] of Object.entries(hints)) {
+			const entries = advice[key] || new Map();
+			if (key==='other' && show && index===undefined) entries.set(_('Loading…'));
+			const rows = Array.from(entries,([message,row])=>{
+				if (!row) return E('div',{},[text(message)]);
+				const {names,count} = row;
+				if (count>names.length) shortened = true;
+				const label = count>names.length ? names[0]+' '+_('and %d more').replace('%d',count-1) : names.join(', ');
+				return E('div',{},[E('strong',{},[text(label)]),text(' — '+message)]);
+			});
+			node.hidden = !rows.length;
+			dom.content(node,rows);
+		}
+		more.hidden = !shortened;
+		feedback.hidden = shared.hidden && more.hidden;
+		if (inspect) {
+			if (!diagnostics) {
+				diagnostics = roamingDiagnostics(()=>index===undefined);
+				dom.content(reports,diagnostics.nodes);
+			}
+			diagnostics.update(peers,selected);
+		}
+		else if (diagnostics) {
+			diagnostics = null;
+			dom.content(reports,[]);
+		}
+	}
+
+	// Keep the controls mounted. Replace only the latest observations and
+	// invalidate them even on a hidden tab when status expires.
 	function update(data) {
 		if (!active && !data.error && !data.stale) {
 			pending = data;
 			return;
 		}
 		pending = null;
-		const online = data.discovery_only ? [] : data.devices.filter(a=>a.connected===true && a.status==='adopted');
-		const names = apNames(data.devices);
-		preview.update(data.discovery_only===false ? online : [],names);
-		const items = online.flatMap(freshReports);
+		online = data.discovery_only===false ? data.devices.filter(a=>a.connected===true && a.status==='adopted') : [];
+		names = apNames(data.devices);
 		const message = data.stale ? _('Resume LuCI polling to refresh roaming data.') :
 			data.error ? (stoppedService(data.error) ? _('Live data will appear here when the controller is running.') :
 				_('Controller status unavailable. See Overview for details.')) :
+			data.discovery_only ? _('Discovery only. Roaming requires a managed access point.') :
 			!online.length ? _('Waiting for a managed access point to connect.') :
-			items.length ? _('At the last refresh, these reports were under two minutes old. Station rows can repeat. Open Details for the association check on each trigger report.') :
-			_('No recent roaming triggers or radio measurements available.');
-		if (notice.textContent !== message) dom.content(notice,text(message));
-		reports(triggers,triggerTitle,items.filter(i=>i.r.element===88),names);
-		reports(neighbors,rrmTitle,items.filter(i=>i.r.element===93),names);
-		moves.node.hidden = !online.length;
+			admin ? _('Local preview only. Select features to check compatibility. Pipit cannot read or change roaming settings.') :
+				_('Read-only preview of all three features. Current roaming settings are unknown.');
+		if (notice.textContent!==message) dom.content(notice,text(message));
+		choices.hidden = moves.node.hidden = details.hidden = !online.length;
+		if (online.length && !requestStarted) {
+			requestStarted = true;
+			profiles.load().then(value=>{ index=value; draw(); });
+		}
+		draw();
 		moves.update(online.length ? data : {devices:[]});
 	}
 	return {node:E('div',{class:'cbi-section pipit-roaming'},[
-		E('h3',{},[text(_('Roaming'))]),...preview.nodes,E('section',{},[notice]),triggers,neighbors,moves.node
+		E('h3',{},[text(_('Roaming'))]),notice,choices,moves.node,details
 	]),update,setActive(visible) {
 		active = visible;
 		if (active && pending) update(pending);

@@ -1558,12 +1558,6 @@ msgstr "目前槽位"
 msgid "Client"
 msgstr "用戶端"
 
-msgid "Current access point"
-msgstr "目前存取點"
-
-msgid "Current SSID"
-msgstr "目前 SSID"
-
 msgid "Between APs"
 msgstr "跨存取點切換"
 
@@ -1572,12 +1566,6 @@ msgstr "同一存取點內切換"
 
 msgid "Name, MAC, AP or SSID"
 msgstr "名稱、MAC、AP 或 SSID"
-
-msgid "No moves recorded for currently mapped clients."
-msgstr "目前已確認關聯的用戶端尚無切換紀錄。"
-
-msgid "Latest change per connected client with a confirmed mapping. The count includes slot changes on the same AP."
-msgstr "每個已確認關聯的線上用戶端僅顯示最近一次切換。切換次數包含同一存取點內的槽位變化。"
 
 msgid "802.11k Neighbor Report"
 msgstr "802.11k 鄰居報告"
@@ -1605,18 +1593,6 @@ msgstr "無法取得控制器狀態。請在「概覽」中查看詳細資訊。
 
 msgid "Features to preview"
 msgstr "預覽功能"
-
-msgid "Local compatibility preview"
-msgstr "本機相容性預覽"
-
-msgid "Roaming compatibility"
-msgstr "漫遊相容性"
-
-msgid "Select features to check compatibility. This preview runs only on this page. It cannot read or change roaming settings."
-msgstr "選擇要檢查相容性的功能。預覽僅在本頁面執行，無法讀取或變更漫遊設定。"
-
-msgid "All three checks are shown for reference. Current settings and roaming results are unknown."
-msgstr "以下三項檢查僅供參考。目前設定和漫遊結果均未知。"
 
 msgid "Untested"
 msgstr "未測試"
@@ -1788,3 +1764,117 @@ msgstr "存取點或 SSID"
 
 msgid "These are confirmed controller assignments. Check that each BSS is enabled on the AP. Driver security and client capabilities are unknown."
 msgstr "以下為已確認的控制器指派。請在存取點上檢查各 BSS 是否已啟用。驅動程式的實際安全模式和用戶端能力均未知。"
+
+msgid "Just now"
+msgstr "剛剛"
+
+msgid "%d sec ago"
+msgstr "%d 秒前"
+
+msgid "%d min ago"
+msgstr "%d 分鐘前"
+
+msgid "%d hr ago"
+msgstr "%d 小時前"
+
+msgid "%d d ago"
+msgstr "%d 天前"
+
+msgid "to"
+msgstr "至"
+
+msgid "Previous AP unknown"
+msgstr "原存取點不明"
+
+msgid "Conflicting information. Check the model and software version in diagnostics."
+msgstr "資訊不一致。請在漫遊診斷中核對型號及軟體版本。"
+
+msgid "Only a different software version was reviewed. Compatibility is unknown."
+msgstr "僅分析過其他軟體版本，目前版本的相容性不明。"
+
+msgid "Compatibility is unknown. See diagnostics for missing information."
+msgstr "相容性不明。請在漫遊診斷中查看缺少哪些資訊。"
+
+msgid "No confirmed Wi-Fi networks. Review this device under Access points."
+msgstr "尚未確認 Wi-Fi 網路。請在「存取點」中檢查此裝置。"
+
+msgid "Only the software version could be checked."
+msgstr "只能核對軟體版本。"
+
+msgid "It is unclear whether devices get a list of nearby access points."
+msgstr "尚不確定裝置能否收到附近的存取點清單。"
+
+msgid "Compatibility is unknown."
+msgstr "相容性不明。"
+
+msgid "Suggestions may work only on the main Wi-Fi network."
+msgstr "可能只有主要 Wi-Fi 網路支援切換建議。"
+
+msgid "This software version ignores fast handoff settings."
+msgstr "這個軟體版本的快速切換設定不會生效。"
+
+msgid "Fast handoff turns off when WPA3 is active, even in mixed mode."
+msgstr "啟用 WPA3 時會關閉快速切換，混合模式也一樣。"
+
+msgid "Fast handoff turns off with WPA1-only security."
+msgstr "僅使用 WPA1 時會關閉快速切換。"
+
+msgid "Check the Wi-Fi security mode before relying on fast handoff."
+msgstr "使用快速切換前，請先檢查 Wi-Fi 安全模式。"
+
+msgid "Check that the device receives a list that includes the other access point."
+msgstr "請確認裝置收到的清單中包含另一個存取點。"
+
+msgid "Check switching suggestions separately on each Wi-Fi network."
+msgstr "請分別檢查各 Wi-Fi 網路的切換建議。"
+
+msgid "Both access points and the device need compatible Wi-Fi security."
+msgstr "兩個存取點與裝置的 Wi-Fi 安全模式必須相容。"
+
+msgid "Roaming needs a second access point on the same Wi-Fi network."
+msgstr "漫遊需要同一 Wi-Fi 網路上有另一個存取點。"
+
+msgid "Help devices find nearby access points."
+msgstr "協助裝置找到附近的存取點。"
+
+msgid "Suggest a better access point. Devices can decline."
+msgstr "建議裝置切換到更合適的存取點。裝置可以拒絕。"
+
+msgid "Speed up handoffs for compatible devices."
+msgstr "讓相容的裝置更快切換存取點。"
+
+msgid "Roaming diagnostics"
+msgstr "漫遊診斷"
+
+msgid "View all in diagnostics"
+msgstr "在診斷中檢視全部"
+
+msgid "Compatibility"
+msgstr "相容性"
+
+msgid "Recent moves"
+msgstr "最近切換"
+
+msgid "Last move"
+msgstr "上次切換"
+
+msgid "When"
+msgstr "時間"
+
+msgid "No moves recorded for connected devices."
+msgstr "尚未記錄到已連線裝置的切換。"
+
+msgid "The latest change per connected device. A move alone does not confirm fast roaming."
+msgstr "顯示每台已連線裝置的最近一次切換。僅憑切換記錄無法確認是否使用了快速漫遊。"
+
+msgid "and %d more"
+msgstr "及其他 %d 項"
+
+msgid "Discovery only. Roaming requires a managed access point."
+msgstr "目前僅探索裝置。漫遊需要已納管的存取點。"
+
+msgid "Local preview only. Select features to check compatibility. Pipit cannot read or change roaming settings."
+msgstr "僅在本頁預覽。請選擇功能以檢查相容性。Pipit 無法讀取或變更漫遊設定。"
+
+msgid "Read-only preview of all three features. Current roaming settings are unknown."
+msgstr "唯讀預覽全部三項功能。目前的漫遊設定不明。"
