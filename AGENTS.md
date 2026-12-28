@@ -21,6 +21,10 @@ Start at the repository root. For testing, read [Testing Pipit](docs/testing.md)
 - Distinguish physical AP observations, host checks, simulations and examples. Record only observed results. An acknowledgement alone cannot prove RF behavior. A missing sample cannot prove a failure. Preserve failed attempts and explicitly mark blocked and untested cases.
 - End with case IDs, results, evidence gaps, remaining device state and the next reproducible step. For a requested contribution, append the run to the AP model file under `docs/reports/` per [Submit a run](docs/testing.md#submit-a-run). Keep host details inside the run. Put package checks without an AP in the matrix’s host validation section. Draft locally unless publication is requested.
 
+## First stable release
+
+Prioritize working 802.11k Neighbor Reports, 802.11v BSS Transition Management and 802.11r Fast Transition on Ethernet-connected stock APs over further telemetry. All three are required for the first stable release. Keep 0.x releases as prereleases. Follow the [release criteria](docs/releases.md#first-stable-release) and [hardware cases E41–E44](docs/checklist.md#first-stable-release). Require independent hardware evidence for each feature under Pipit with two compatible wired APs and a suitable client. Record client refusal, legacy fallback and model limits. Switches, simulation, advertisements and ordinary movement cannot establish readiness.
+
 ## Code changes
 
 Keep the controller portable C++17 and OpenWrt integration separate. Use native LuCI components, update both Chinese catalogs for UI changes and add synthetic regressions for fixes. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for source inclusion, checks and privacy review. Report skipped checks and why.

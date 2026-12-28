@@ -23,6 +23,20 @@ A version tag push uploads artifacts and publishes a release only when the tag m
 
 The OpenWrt artifacts target `qualcommax/ipq60xx` and `ath79/nand`. For these builds the SDK compiles OpenSSL with DTLS and links libssl into the controller, retaining dynamic system libcrypto and liblzma. Regular SDK builds keep system libssl by default. Rebuild bundled code when OpenSSL receives fixes. The CI packages have no trusted feed signature. Check target ABI and package dependencies before installing on any router, especially ImmortalWrt snapshots. See the [build guide](build.md) for other targets and [compatibility matrix](compatibility.md) for hardware validation.
 
+## First stable release
+
+**The first stable release (1.0.0) is blocked until all three roaming mechanisms work under Pipit.** Keep the 0.x prerelease scheme below. This is a hardware sign-off in addition to CI. Before proposing a stable release, link sanitized [E41–E44 results](checklist.md#first-stable-release) from the [compatibility matrix](compatibility.md). Require two compatible wired APs managed by the candidate build, a suitable client, and independent radio or endpoint evidence for each feature.
+
+| Required feature | Hardware evidence |
+| --- | --- |
+| 802.11k Neighbor Report | A matched request and response containing a usable entry for the other AP. An empty reply leaves the requirement unmet. |
+| 802.11v BSS Transition Management | An AP request and matching client acceptance, plus a separate matched refusal that Pipit respects. Record whether the client actually moved to the proposed target independently of the response. |
+| 802.11r Fast Transition | Successful FT authentication or FT over the distribution system followed by successful FT reassociation at the target on the same mobility domain. |
+
+Verify a documented fallback for legacy clients without weakening the configured security. Identify each supported model, hardware revision, firmware, band, WLAN security mode and client limitation. A limited AP may retain ordinary WLAN support. It cannot stand in for a pair that demonstrates all three mechanisms. Do not extend a pass to another edition or firmware without evidence.
+
+Configuration switches, successful callbacks, advertisements, ordinary roaming, simulations and stock-controller trials alone cannot pass this review. Missing independent evidence leaves the requirement open. A green workflow does not grant release approval.
+
 ## Versioning and publication
 
 The first planned public release is `v0.1.0`. The controller and LuCI ship together as `vMAJOR.MINOR.PATCH`. During 0.x, use a minor bump for features or breaking changes and a patch bump for fixes. GitHub marks every 0.x release as a prerelease. Starting at 1.0.0 follow semantic versioning for the public configuration and control interfaces. Package revisions (`PKG_RELEASE`) track packaging changes within a version. Reset them to 1 on a new upstream version.

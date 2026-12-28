@@ -59,9 +59,11 @@ The XAP1800GI and XAP1807GC use a MIPS userspace AP service with a built-in radi
 
 | AP build | Station IP (77) | Security (99) | Private template envelope (118) | Roaming observations |
 | --- | --- | --- | --- | --- |
-| XAP1800GI V1 and XAP1807GC V1 | Listed | Listed | Entry absent | [XAP strategy and row preparation](roaming.md#how-wired-xaps-prepare-element-88) |
-| XAP3000GI V1 and 易展 V2 | Listed | Listed | Listed | Same XAP path. Only V2 of this pair lists scan start (155) and silence (157). |
+| XAP1800GI V1 and XAP1807GC V1 | Listed | Listed | Entry absent | [XAP reporting](roaming.md#how-wired-xaps-prepare-element-88). Join flag 18 clear and [direct FT setter](roaming.md#per-bss-setup) has no effect. |
+| XAP3000GI V1 and 易展 V2 | Listed | Listed | Listed | Same XAP reporting. Join flag 18 set and [FT setup depends on security](roaming.md#xap3000gi-ft-constraints). Only V2 of this pair lists scan start (155) and silence (157). |
 | AP1200GI V3 | Entry absent | Listed | Entry absent | [Different control layout and row preparation](roaming.md#wi-fi-5-ap1200gi) |
+
+The Join and setup observations describe static code paths only. Working k/v/r requires separate [hardware evidence](testing.md#wired-roaming-validation) for each exact combination. [E41–E44](checklist.md#first-stable-release) remain untested on all models.
 
 All five builds in this comparison register 81, 85, 87, 89, 92 and 93 and have a dedicated writer for 88. The AP1200GI and AP306I share a storage format but differ in radio declarations and control handlers. A shared CPU architecture, Wi-Fi generation or model prefix cannot select a Pipit driver.
 

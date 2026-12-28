@@ -8,6 +8,16 @@ Prioritize Ethernet-connected stock Chinese TP-Link APs, both standard and 易�
 
 Use TL-R5010PE-EN (R5010) as the primary stock controller reference for roaming policy, simulations and implementation defaults. Keep R488 findings separate for compatibility. Where R5010 behavior is unknown, leave it unresolved. Preserve evidence specific to each AP and build.
 
+## First stable release
+
+**Blocked pending implementation and hardware validation.** The [first stable release](docs/releases.md#first-stable-release) requires all three features working end to end under Pipit on supported wired APs. Keep the 0.x series as prereleases. Prioritize the verified configuration and client paths over additional counters.
+
+- **802.11k Neighbor Reports** need a matched reply with a usable neighbor on the second AP.
+- **802.11v BSS Transition Management** needs a matched request and response, client acceptance and a separate refusal trial. Record movement to the proposed target independently.
+- **802.11r Fast Transition** needs successful FT reassociation to the other AP using an FT authentication suite.
+
+Require [E41–E44](docs/checklist.md#first-stable-release) on two compatible Ethernet-connected APs with a suitable client, independent evidence for each feature, and a legacy fallback check. Limit claims to verified model, revision, firmware and WLAN combinations. E22 movement, switch values, advertisements and simulations alone cannot pass this milestone.
+
 ## Validate the controller
 
 1. Verify discovery, DTLS negotiation and session recovery on a spare AP. Record model family, firmware revision, protocol phase and result using synthetic identifiers.
@@ -17,7 +27,7 @@ Use TL-R5010PE-EN (R5010) as the primary stock controller reference for roaming 
 
 ## Extend the driver
 
-Prioritize checking element 81 reports against AP hardware, configuration readback and recovery after a partially applied update. Investigate roaming telemetry, radio tuning and wired port features independently. Require hardware evidence before enabling settings that affect management connectivity.
+Check element 81 reports against AP hardware, configuration readback and recovery after a partially applied update. Prioritize verified k/v/r configuration and client behavior over further roaming telemetry. Investigate radio tuning and wired port features independently. Require hardware evidence before enabling settings that affect management connectivity.
 
 ## P4 implementation and validation
 
@@ -47,7 +57,7 @@ The [offline lab tools](docs/testing.md#offline-ap-feature-checks) collect evide
 
 | Priority | Feature | Work possible without hardware | Evidence needed before enabling writes |
 | --- | --- | --- | --- |
-| 1 | Active roaming optimization | Replay movement traces and evaluate the offline scorer with varying load, signal and dwell time. Suppress decisions on missing neighbor reports, unstable mappings or incompatible WLANs. | Two managed APs and a mobile client. Correlate reports, AP acknowledgements, client decisions, interruption time and return moves. Validate each k/v/r mechanism separately. |
+| 1 | Wired roaming | Verify configuration, rollback and client exchanges for k, v and r by build. Use the [setup fixture](docs/roaming.md#rehearse-a-switch-change) to test incompatible and unknown conditions. | Establish stock behavior on two compatible wired APs before enabling writes. Verify Pipit separately with [E41–E44](docs/checklist.md#first-stable-release). |
 | 2 | IPTV switching | Compare the dry-run port checker against port inventories per hardware revision. Replay multicast captures on each side. | Start with an isolated AP306I. Identify physical port numbering, preserve the management link and verify joining, leaving, forwarding isolation, reboot persistence and recovery. |
 | 3 | Manual firmware installation | Check a local reference and AP inventory. Compare the synthetic transfer model with independently documented block and offset rules. Reject model and revision conflicts. | A spare AP with a documented recovery method. Verify vendor image checks, the transfer state machine, storage limits, rejoin and actual post-update version. Do not assume rollback support. |
 
@@ -153,6 +163,12 @@ The [roaming evidence matrix and roadmap](docs/roaming.md) separate Neighbor Rep
 
 The [offline analyzer](docs/roaming.md#passive-management-frame-analyzer) separates k/v/r advertisements, actions, matched exchanges and observed reassociation outcomes. Synthetic tests cover raw 802.11 and radiotap captures. The [frequency checks](docs/roaming.md#capture-frequency-evidence) reject contradictory pairs within a BSSID while preserving cross-channel A→B→A trials. Raw or missing channel metadata leaves frequency coverage unknown. Reused dialogs can undercount repeated moves. Independent coverage and service measurements remain necessary. Do not infer service continuity or enable steering from these counts.
 
+## Wired roaming configuration
+
+The [R5010 configuration trace](docs/roaming.md#wired-xap-configuration-path) distinguishes the flag used to select recipients from the 11r model warning. XAP1800GI V1 1.0.9 and XAP1807GC V1 1.0.7 have direct RRM and BTM setters but their FT setters return without changing state. Both reviewed XAP3000GI builds have security-dependent FT setup. The [offline checks](docs/roaming.md#rehearse-a-switch-change) cover these paths. No build has passed the hardware cases.
+
+Next offline, verify the remaining 87 settings and preservation of unrelated fields, initial setup versus later WLAN security changes, and the rollback path. Trace how eligible neighbors reach a client's 11k reply, how the AP initiates BTM and respects refusal, and what both APs need for compatible FT. Keep live controls off until their complete transaction and safe recovery are evidenced. Prioritize these paths over studying 88 retries.
+
 ## Stock neighbor selection and read-only telemetry
 
 The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neighbors) separates station triggers (88), candidate lists (89) and RRM measurements (93). Bounded AP summaries, the [local source check for 88](docs/roaming.md#local-source-check-for-element-88) and offline result inspection are simulation tested. The check separates matching, elsewhere and unknown rows before event processing. It cannot establish stock admission or k/v/r outcomes.
@@ -163,7 +179,7 @@ The [wired XAP preparation trace](docs/roaming.md#how-wired-xaps-prepare-element
 
 The [XAP station lifetime trace](docs/roaming.md#xap-station-capability-lifetime) and synthetic replay cover local copies, same-BSS repeats, failed refreshes, detachment and reuse on those four builds. A probe can postpone maintenance without updating RRM or BTM. The conditional sweep does not establish a mask lifetime or a default wired schedule. Keep station flags separate from the RCPI method cache and probe upload.
 
-Next offline, trace whether an XAP report can be retried after collection. Check the AP1200GI's independent conditions for clearing observations and including a station with no neighbors. Keep a missing report distinct from an empty row. Require direct evidence before attributing either to a switch or linking it to an AC decision.
+Deferred work includes XAP report retries after collection and the AP1200GI's independent conditions for clearing observations and including a station with no neighbors. Keep a missing report distinct from an empty row. Require direct evidence before attributing either to a switch or linking it to an AC decision.
 
 On authorized hardware, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
 

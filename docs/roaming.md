@@ -1,6 +1,6 @@
 # Stock multi-AP roaming
 
-Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock controller settings, trigger arithmetic and candidate lists. It cannot yet configure or verify 802.11k, 802.11v or 802.11r on an AP. Keep these claims separate for each AP revision, WLAN, band and client.
+Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock settings and [rehearse per-BSS changes](#rehearse-a-switch-change). Pipit still needs end-to-end implementation of 802.11k, 802.11v and 802.11r and [independent hardware evidence](testing.md#wired-roaming-validation) for all three. Keep these claims separate for each AP revision, WLAN, band and client.
 
 ## Evidence matrix
 
@@ -10,7 +10,7 @@ This is a summary of static firmware inspection, the stock Smart Roaming page an
 | --- | --- | --- | --- |
 | 802.11k Neighbor Report | Separate k switch. XAP neighbor request handling and response routines. Beacon measurement requests also exist. | Check the specific Neighbor Report capability and a matching Neighbor Report request and response. A generic radio measurement capability or beacon report is insufficient. | Match the response to the request and check candidate entries separately. A response with no candidates does not demonstrate useful neighbor selection. A client can stay on the same AP. |
 | 802.11v BSS Transition Management (BTM) | Separate v switch. XAP BTM request and response handling. Diagnostics distinguish clients without v from weak-client removal. | Check BSS Transition capability and distinguish query, request and matching response, including rejection. | Record acceptance separately from subsequent association at the proposed target and recovery of client traffic. A forced disconnect or later move alone cannot establish BTM. |
-| 802.11r Fast Transition (FT) | Separate r switch. XAP setup routines. The stock UI has a model-exclusion check. | Check Mobility Domain and FT authentication suite advertisements across both APs. Look for FT authentication or over-the-DS FT exchange and the corresponding reassociation. | Verify successful FT reassociation on the target and measure independent service continuity. A shared SSID, short outage or ordinary reassociation is insufficient. |
+| 802.11r Fast Transition (FT) | Separate r switch. The [XAP setup paths](#per-bss-setup) include a no-op and a security-dependent setter. R5010 warns about models missing a Join flag. | Check Mobility Domain and FT authentication suite advertisements across both APs. Look for FT authentication or over-the-DS FT exchange and the corresponding reassociation. | Verify successful FT reassociation on the target and measure independent service continuity. A shared SSID, short outage or ordinary reassociation is insufficient. |
 
 Use the [E22 movement baseline](testing.md#e22--roaming-baseline) for AP and band changes. A mesh link describes backhaul. 易展 pairing and its automatic roaming setting do not establish client k/v/r behavior. A mirrored Ethernet CAPWAP capture can show transport activity but cannot supply over-the-air management frames. Missing, protected, off-channel or truncated evidence leaves the result unknown.
 
@@ -29,7 +29,7 @@ Scope is limited to the [listed firmware revisions](compatibility.md). An export
 | 7AP5100HI V1 易展版 | Existing analysis confirms 155 and 157. | Scan and silence support cannot establish k/v/r or multi-link FT. No verified per-feature report here. |
 | AP306I V3 | The inspected Legacy registration list did not establish the XAP roaming path. | Unknown. Synthetic Legacy tests exercise the event parser only. No AP306I emission or absence is established. |
 
-[Element 81](protocol.md#ap-capability-reports) reports selected device and radio properties. Pipit has no verified k/v/r support fields in that report. Model icons, mesh flags, WPA3 support and PHY generation are unsuitable substitutes. A stock check for models excluded from 11r does not provide Pipit with a positive support list.
+[Element 81](protocol.md#ap-capability-reports) reports selected device and radio properties. Pipit has no verified k/v/r support fields in that report. Model icons, mesh flags, WPA3 support and PHY generation are unsuitable substitutes. R5010's [11r warning](#join-flags-and-control-delivery) uses a separate Join flag. It cannot establish working FT.
 
 The stock 智能漫游 page separates three feature switches, per-band RSSI and percentage criteria, removal thresholds, timing and probe reporting. The survey could not confirm active switch states or criterion precedence. The stock explanation conditions forced removal on both a roaming condition and a low signal or rate. Keep this distinct from Pipit's existing WLAN thresholds. RF tuning is separate.
 
@@ -44,11 +44,11 @@ node tools/lab.js roam-control r5010 < inner.tlv
 
 The lab input contract is one big-endian subtype 87 and length 36 followed by exactly 36 body bytes. A length and type match cannot authenticate the source. No outer element 37, capture, encryption layer, headerless body, multiple records or other controller variant is supported. The CLI returns exit 2 with `missing` for empty input or `unsupported` for a shape mismatch. Incorrect arguments return exit 1. Exit 0 means the layout was decoded.
 
-R5010's serializer writes 21 individual bytes then copies a 15-byte block. Its diagnostic formatter confirms field order and signed RSSI loads. Offsets below start at the body. Numeric ranges are display filters from the surveyed UI, not protocol validation rules or recommended defaults.
+R5010's serializer writes 21 individual bytes then copies a 15-byte block. Its diagnostic formatter confirms field order and signed RSSI loads. Offsets below start at the body. Numeric ranges are display filters from the surveyed UI. Protocol validation and defaults remain separate questions.
 
 | Body offsets | Summary |
 | --- | --- |
-| 0–2 | k, v and r switch codes. Only 0 and 1 are retained. Polarity is unverified. |
+| 0–2 | R5010 k, v and r requests in order. Off is 0 and on is 1. Other values remain unknown. |
 | 3–9 and 10–16 | 2.4 and 5 GHz respectively. Omit trigger type, then read signed trigger RSSI, removal switch code, signed removal RSSI, trigger rate, removal switch code and removal rate. Keep −95 to −60 dBm, 1–40% trigger and 1–20% removal. |
 | 17–19 | Check interval (1–10 seconds), signal difference (5–15 dB), exclusion (0–10 seconds). |
 | 20 | Omitted by default. With a [reviewed XAP target](#control-and-report-readiness) retain only strategy codes 1 and 2. |
@@ -98,6 +98,75 @@ For code 2 the AP derives the flag from its runtime count of remote devices. A f
 The handoff sets a per-station readiness marker. A separate timer callback checks station state, readiness, report phase, radio eligibility and space before collecting a row. Collection clears the marker for that row. A control alone cannot establish completion, delivery or controller selection. The lab leaves `target.report` null.
 
 The [snapshot tool](testing.md#e21--mesh-inventory) also summarizes incoming vendor envelope counts for 87–89, 92–93, 123–124, 135–136 and 155–157 (including scan report 156). These are session observations from events and echoes, not outbound control bodies. Missing or invalid counts are null. A nonzero count cannot establish a decoded payload, feature support or a successful move.
+
+## Wired XAP configuration path
+
+These findings come from the supplied binaries and the stock settings page. They describe a conditional path through R5010 and four specific AP builds. R488 remains a separate compatibility reference. Pipit has no live roaming configuration writer. All [stable-release cases](checklist.md#first-stable-release) remain untested.
+
+### Join flags and control delivery
+
+R5010 maps the three settings independently from `off` to 0 and `on` to 1. Its settings update compares the old and new configuration, stores the new values and can send element 87. The builder copies k, v and r into body bytes 0–2 in that order. The inspected path uses one shared settings record across recipients. A switch can therefore reach APs that handle it differently.
+
+The capabilities used here come from **outer Join element 50**. Its body has four big-endian 32-bit words. Count bits from zero at the least significant bit of each decoded word, adding 32 for each preceding word. The AP Join writers initialize these words, populate selected bits and serialize all four. R5010 reads them into the AP record. A Join branch can also intersect flags with an existing record. Keep the received flags distinct from the final database state.
+
+| Flag | Verified R5010 use |
+| --- | --- |
+| `ft18` | The 11r warning requests online models missing function 18. The database filter checks bit 18 of the first word. The warning allows confirmation. A set bit cannot establish FT on a particular WLAN. |
+| `control25` | The individual recipient lookup and the ordinary settings change broadcast require bit 25. They do not require bit 18. Other AP state filters also apply. |
+| `extra53` | A second broadcast branch requires both 25 and 53. The ordinary settings change uses the first branch. No k/v/r feature meaning is assigned to 53. |
+
+For a **previously isolated** outer Join TLV in this context, `node tools/lab.js roam-join r5010 < outer.tlv` reads at most 21 bytes. It requires type 50, length 16 and exactly 16 body bytes. Only these three flags are returned. Missing input is distinct from a valid record with all three clear. It does not process a full packet, infer a model or validate a sender. Element 81, station capability masks and mesh indicators are separate.
+
+### Per-BSS setup
+
+After a successful settings notification the XAP subscriber compares each of the first three bytes with its previous value. Only a changed byte starts that feature's traversal of the local BSS list. The callbacks skip missing inputs and BSS entries whose local enable marker is clear. In the ordinary WLAN scan a matching service set to `on` sets this marker. Radio availability remains unknown. The callback skips the setter on a disabled BSS even for an off request.
+
+The callbacks pass the interface and switch to separate setters and continue the traversal without establishing driver success. A repeated requested value produces no new attempt **on this change path**, including after a failed security read. A separate BSS initialization path can issue all three settings when connected to the AC. On both XAP3000GI builds, the subscriber caches the changed r request before the per-BSS calls. An authentication change can reuse that request or request disable. Neither an unchanged byte nor a cached value establishes final state.
+
+| Wired AP build | Static Join writer | k and v changes | r changes |
+| --- | --- | --- | --- |
+| XAP1800GI V1 1.0.9 | 25 and 53 set, 18 clear | Built-in driver receives separate RRM and BTM settings. | The registered setter returns success immediately for both values. No FT change through this path. |
+| XAP1807GC-PoE/DC V1 1.0.7 | 25 and 53 set, 18 clear | Same two settings and driver branches. | Same no-op on enable and disable. |
+| XAP3000GI standard V1 1.0.13 | 18, 25 and 53 set | Separate virtual AP flags and beacon update requests. | Reads security, then conditionally requests an FT change. |
+| XAP3000GI 易展 V2 1.0.3 | 18, 25 and 53 set | Same reviewed wired branches. | Same read checks and FT suite handling as V1. |
+
+These are static writer paths, with no on-device confirmation. The XAP1800GI 1.0.11 transport observation does not extend the older result. A no-op here cannot rule out unrelated firmware paths. No behavior is assigned to the AP1200GI, AP306I, 7AP or other revisions by analogy.
+
+On the first two builds, 1 sets and 0 clears RRM state and the corresponding capability bit. The BTM setter writes a separate enable value using an interface-derived driver context. Independent per-WLAN BTM storage remains unverified. Both handlers request updates.
+
+On both XAP3000GI builds the setters require a valid virtual AP and steering context. With successful setup, the k flag controls an RRM element builder that includes the Neighbor Report bit. The v flag can contribute the BTM bit in Extended Capabilities only after a separate main-BSS check. This check requires a driver context, the AP operating mode and a local role value of zero. A slot number or an edition name cannot determine it. These paths do not demonstrate that a frame was transmitted or that a client received a usable neighbor list or BTM request.
+
+### XAP3000GI FT constraints
+
+1. **Read the current security state.** The AP checks the authentication and key management (AKM) mask, then the WPA mode. Either failed read stops this setter, even on disable. The WPA read combines two mode flags. Bit 0 corresponds to the WPA element builder and bit 1 to the RSN builder. An SAE bit in the AKM mask (`0x400`, including PSK plus SAE) or WPA mode exactly 1 (WPA1 only) changes an enable request to disable. Mixed WPA1/WPA2 mode 3 passes the WPA comparison. This alone cannot establish a supported mode.
+2. **Adjust the FT suites.** For a wired client BSS with a valid FT context the driver reads the AKM mask again. On enable, exactly 1 adds the FT-802.1X bit and exactly 2 adds FT-PSK. Other masks, including masks already containing an FT bit, add nothing through this helper. Disable clears the FT-802.1X, FT-PSK and FT-SAE bits. The helper can succeed without adding a suite. Do not copy the earlier mask into the second read.
+3. **Check the advertisement path separately.** The driver can update the BSS FT flag even when no suite was added. The probe response builder calls the Mobility Domain element writer only with the FT flag set and the open-authentication check clear. That check is independent of the first WPA comparison. No transmitted advertisement, compatible domain across APs, client negotiation or FT reassociation follows from this static path alone.
+
+### Rehearse a switch change
+
+Use `roam-setup r5010` with one of the four explicit [XAP build names](#control-and-report-readiness). It accepts at most 4,096 bytes of synthetic JSON and 1–16 anonymous BSS entries. These are lab limits. Use the same `switchCodes` shape as the control decoder. Supply the **previous locally cached** switch codes separately. Never input network names, credentials, identifiers or captures.
+
+```sh
+node tools/lab.js roam-setup r5010 xap3000gi-v1-20211209 <<'JSON'
+{
+  "previous": {"k":0,"v":0,"r":0},
+  "switchCodes": {"k":1,"v":1,"r":1},
+  "bsses": [
+    {"enabled":true,"akm":2,"wpa":2,"driverAkm":2,"mainBss":true,"openAuth":false},
+    {"enabled":true,"akm":1026,"wpa":2},
+    {"enabled":true,"akm":2,"wpa":"failed"},
+    {"enabled":false},
+    {}
+  ]
+}
+JSON
+```
+
+Each switch takes 0, 1 or null. Within a BSS entry, `enabled` is the local enable marker, `mainBss` is the result of the driver role check and `openAuth` is the result of the open-authentication check. Each is independently true, false or unknown. The two masks `akm` and `driverAkm` are unsigned integers limited to the low 25 bits in this fixture. `wpa` takes 0–3. These are synthetic read results, independent of Pipit's configuration enums. Use `"failed"` for an explicit failure of either initial read (`akm` or `wpa`). Omitted observations or null mean unknown. Invalid fields, extra fields or excessive input reject the entire fixture.
+
+Expect the five r results in order to be `enable`, `forced_disable`, `wpa_read_failed`, `bss_disabled` and null. The first row gives `add_ft_psk`. Changing only `driverAkm` to 66 gives `no_addition`. The first three rows still request both k and v independently. Repeat with `xap1800gi-v1-20211202` to see `no_op` for r on those rows. Set `previous` equal to `switchCodes` to see `unchanged`.
+
+`ifDriverSucceeds` describes only the XAP3000GI builder contributions above. A false value in `neighborBit`, `btmBit` or `mobilityDomain` means the corresponding builder would skip that contribution. Null means no conclusion. `eligibility`, `applied`, `advertisement`, `action` and `outcome` always stay null. Neither command changes AP state or generates control packets.
 
 ## XAP station capability lifetime
 
@@ -409,5 +478,5 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
 3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab replays XAP station updates and compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
-4. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
-5. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.
+4. **Configuration and client behavior.** The [setup fixture](#rehearse-a-switch-change) covers the direct switch path. Prioritize verifying the complete reversible settings transaction, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
+5. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Use that evidence to guide opt-in implementation. Test the resulting Pipit build independently against [E41–E44](testing.md#wired-roaming-validation) for the first stable release. Record standard and 易展 results separately.

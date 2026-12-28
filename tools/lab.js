@@ -317,12 +317,14 @@ async function watch(host, seconds) {
   if (!samples || state.unavailable) process.exitCode = 1;
 }
 
-// Only the wired report paths in these particular images were compared.
-// Never infer a target from the AP name or the length of element 87.
+// Only the reviewed wired builds. The setup path cannot be inferred
+// from the AP name, CPU architecture or length of element 87.
 const wifi5Build='ap1200gi-v3-20200812';
-const wiredXaps=new Set(['xap1800gi-v1-20211202','xap1807gc-v1-20211202',
-  'xap3000gi-v1-20211209','xap3000gi-v2-20230209']);
-const reviewedBuilds=new Set([wifi5Build,...wiredXaps]);
+const wiredXaps=new Map([
+  ['xap1800gi-v1-20211202','ft_stub'], ['xap1807gc-v1-20211202','ft_stub'],
+  ['xap3000gi-v1-20211209','ft_checked'], ['xap3000gi-v2-20230209','ft_checked']
+]);
+const reviewedBuilds=new Set([wifi5Build,...wiredXaps.keys()]);
 
 // Describe only the dependencies of the XAP station check if the
 // settings actually reached it. Do not infer the local station mask
@@ -344,8 +346,8 @@ function roamingControl(input, target) {
   if (input.length!==40 || input.readUInt16BE(0)!==87 || input.readUInt16BE(2)!==36)
     return {status:'unsupported'};
   const b=input.subarray(4);
-  // Restrict output to the surveyed UI ranges. Switch polarity, trigger
-  // bit assignments and the actual AP state remain unverified.
+  // Restrict output to the surveyed UI ranges. R5010 encodes the k/v/r
+  // switches as off=0 and on=1. Actual AP state remains unknown.
   const range=(n,min,max)=>n>=min && n<=max ? n : null;
   const flag=i=>range(b[i],0,1);
   const rssi=i=>range(b.readInt8(i),-95,-60);
@@ -372,6 +374,89 @@ function roamingControl(input, target) {
       stationCheck:xap?stationCheck(summary):null,report:null};
   }
   return summary;
+}
+
+// One isolated outer element from a Join Request. R5010 uses different
+// flags for the 11r warning and for selecting control recipients.
+function roamingJoin(input) {
+  if (!input.length) return {status:'missing'};
+  if (input.length!==20 || input.readUInt16BE(0)!==50 || input.readUInt16BE(2)!==16)
+    return {status:'unsupported'};
+  const flag=i=>!!(input.readUInt32BE(4+4*(i>>5)) & (1<<(i&31)));
+  return {status:'decoded',evidence:'r5010_join_flags_only',
+    ft18:flag(18),control25:flag(25),extra53:flag(53),
+    eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
+}
+
+// Only the changed-switch subscriber on the four reviewed wired builds.
+// Missing information stays unknown. Do not substitute a WLAN template,
+// the Join flags or the first security read for a later driver read.
+const setupLimit=4096;
+function roamingSetup(input,build) {
+  const unsupported={status:'unsupported'};
+  if (!wiredXaps.has(build) || input.length>setupLimit) return unsupported;
+  if (!input.length) return {status:'missing'};
+  let plan;
+  try { plan=JSON.parse(input); } catch { return unsupported; }
+  const fields=(obj,keys)=>obj!==null && typeof obj==='object' && !Array.isArray(obj) &&
+    Object.keys(obj).every(k=>keys.includes(k));
+  const codes=obj=>fields(obj,['k','v','r']) && Object.values(obj).every(x=>[0,1,null].includes(x));
+  if (!fields(plan,['previous','switchCodes','bsses']) || !codes(plan.switchCodes) ||
+      (plan.previous!==undefined && !codes(plan.previous)) ||
+      !Array.isArray(plan.bsses) || !plan.bsses.length || plan.bsses.length>16) return unsupported;
+  const {previous={},switchCodes}=plan;
+  const mask=x=>x==null || (Number.isInteger(x) && x>=0 && x<=0x1ffffff);
+  const valid=b=>fields(b,['enabled','akm','wpa','driverAkm','openAuth','mainBss']) &&
+    [b.enabled,b.openAuth,b.mainBss].every(x=>x==null || typeof x==='boolean') &&
+    (b.akm==='failed' || mask(b.akm)) && mask(b.driverAkm) &&
+    (b.wpa==null || [0,1,2,3,'failed'].includes(b.wpa));
+  if (!plan.bsses.every(valid)) return unsupported;
+
+  const path=wiredXaps.get(build);
+  function change(key,b) {
+    if (previous[key]==null || switchCodes[key]==null) return null;
+    if (previous[key]===switchCodes[key]) return 'unchanged';
+    if (b.enabled==null) return null;
+    if (!b.enabled) return 'bss_disabled';
+    return switchCodes[key]?'enable':'disable';
+  }
+  function ft(b) {
+    const request=change('r',b);
+    if (request!=='enable' && request!=='disable') return request;
+    if (path==='ft_stub') return 'no_op';
+    if (path!=='ft_checked') return null;
+    // Both reads are required even on disable. A failed read stops
+    // the setter. Neither failure nor an absent sample implies off.
+    if (b.akm==='failed') return 'akm_read_failed';
+    if (b.akm==null) return null;
+    if (b.wpa==='failed') return 'wpa_read_failed';
+    if (b.wpa==null) return null;
+    // An SAE bit (also in a mixed mask) or WPA1 alone suppresses FT.
+    const incompatible=(b.akm&0x400)!==0 || b.wpa===1;
+    return request==='enable' && incompatible ? 'forced_disable' : request;
+  }
+  function inspect(b) {
+    const k=change('k',b), v=change('v',b), r=ft(b);
+    // Conditional contribution of these specific driver paths, never
+    // the contents of a transmitted frame or an active security mode.
+    const builders={neighborBit:null,btmBit:null,ftSuites:null,mobilityDomain:null};
+    if (path==='ft_checked') {
+      if (k==='enable' || k==='disable') builders.neighborBit=k==='enable';
+      if (v==='disable') builders.btmBit=false;
+      if (v==='enable' && b.mainBss!=null) builders.btmBit=b.mainBss;
+      if (r==='disable' || r==='forced_disable') {
+        builders.ftSuites='clear_ft_bits';
+        builders.mobilityDomain=false;
+      } else if (r==='enable') {
+        if (b.driverAkm!=null) builders.ftSuites=b.driverAkm===1?'add_ft_8021x':
+          b.driverAkm===2?'add_ft_psk':'no_addition';
+        if (b.openAuth!=null) builders.mobilityDomain=!b.openAuth;
+      }
+    }
+    return {k,v,r,ifDriverSucceeds:builders};
+  }
+  return {status:'simulated',evidence:'synthetic_switch_change_only',build,
+    bsses:plan.bsses.map(inspect),eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
 }
 
 // One wired XAP and anonymous synthetic events. The station timestamp
@@ -751,11 +836,13 @@ async function main([cmd, arg, option, ...extra]) {
   const optionalBuild=name=>name===undefined || reviewedBuilds.has(name);
   const reader=cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
     [roamingControl,40,option] :
+    cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
+    cmd==='roam-setup' && arg==='r5010' && wiredXaps.has(option) ? [roamingSetup,setupLimit,option] :
     cmd==='roam-station' && wiredXaps.has(arg) ? [replayStations,stationLimit,arg] :
     cmd==='roam-prepare' && optionalBuild(arg) ? [prepareTrigger,preparationLimit,arg] :
     cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit,arg] :
     cmd==='roam-result' && knownController ? [roamingResult,resultLimit,arg] : null;
-  if (reader && (option===undefined || cmd==='roam-control')) {
+  if (reader && (option===undefined || cmd==='roam-control' || cmd==='roam-setup')) {
     const [decode,limit,model]=reader;
     // One extra byte distinguishes an exact record from a long input.
     const input=Buffer.alloc(limit+1);
@@ -811,8 +898,8 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-setup r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements, prepareTrigger, replayStations, roamingControl, roamingTrigger, roamingResult };
+module.exports = { observer, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingTrigger, roamingResult };

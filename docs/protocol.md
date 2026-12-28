@@ -44,6 +44,8 @@ Each radio needs four 16-bit limits (SSID count, station count, maximum and mini
 
 Read `devices[].capabilities` in status or expand **Reported capabilities** in the LuCI AP list. A current DTLS join report takes precedence over unverified discovery data. Reports stay in memory. Preview can flag conflicts with a single reported radio per band. Warnings never select drivers, change configuration or authorize higher limits. A missing report says nothing about support. Compare each report with the applicable firmware revision during isolated testing.
 
+Outer Join element 50 contains four network-order capability words. The [offline R5010 flag check](roaming.md#join-flags-and-control-delivery) distinguishes the 11r warning from roaming control recipient selection. These flags are separate from the vendor element 81 report and from radio advertisements.
+
 ## Wire behavior
 
 | Vendor elements | Meaning | Handling |
@@ -58,6 +60,7 @@ Read `devices[].capabilities` in status or expand **Reported capabilities** in t
 | 81 | AP database report | Registered in all seven AP and both AC images. Decode [reported capabilities](compatibility.md#ap-database-evidence) during discovery and join. Synthetic tests only. |
 | 82 | Station statistics | Decode RSSI, negotiated rate, retry, loss, throughput and traffic deltas. |
 | 84 | AP statistics | Read interval counters and per-radio and per-WLAN measurements from events and echoes. |
+| 87 | Stock roaming settings | [R5010 offline decoder and per-BSS simulation](roaming.md#wired-xap-configuration-path). No live configuration. |
 | 88 | Station roaming trigger | Summarize AP event rows and neighbor counts without associating clients. |
 | 89 | AC candidate selection | [Offline inspection only](roaming.md#inspect-a-stock-candidate-list). No encoder or result reply. |
 | 93 | RRM neighbor measurements | Summarize AP event rows and RSSI samples separately. |

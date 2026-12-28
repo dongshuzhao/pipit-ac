@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer, movements, prepareTrigger, replayStations, roamingControl, roamingTrigger, roamingResult } = require('../tools/lab');
+const { observer, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingTrigger, roamingResult } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -139,6 +139,136 @@ function stationLifetimes() {
   }
   assert.equal(run(['roam-station',wifi5Build],json(example)).status,1);
   assert.equal(run([...args,secret],json(example)).status,1);
+}
+
+function setupChanges(control) {
+  const unknown={eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
+  const bad={status:'unsupported'}, missing={status:'missing'};
+  // Join flags use four network-order words. Bit 18 and the two
+  // recipient filters must not be taken from each other or from 81.
+  const join=Buffer.alloc(20);
+  join.set([0,50,0,16]);
+  const joinResult={status:'decoded',evidence:'r5010_join_flags_only',
+    ft18:false,control25:false,extra53:false,...unknown};
+  for (let i=0;i<128;i++) {
+    const flag=Buffer.from(join);
+    flag[4+4*Math.floor(i/32)+3-Math.floor(i%32/8)]=1<<(i%8);
+    assert.deepEqual(roamingJoin(flag),{...joinResult,ft18:i===18,control25:i===25,extra53:i===53});
+  }
+  assert.deepEqual(roamingJoin(join),joinResult);
+  const combined=Buffer.from(join);
+  combined[4]=0x02; // word zero, bit 25
+  combined[8+1]=0x20; // word one, bit 21
+  assert.deepEqual(roamingJoin(combined),{...joinResult,control25:true,extra53:true});
+  combined[5]=0x04;
+  assert.deepEqual(roamingJoin(combined),{...joinResult,ft18:true,control25:true,extra53:true});
+  assert.deepEqual(roamingJoin(Buffer.alloc(0)),missing);
+  for (const input of [join.subarray(4),join.subarray(0,19),Buffer.concat([join,join]),
+       Buffer.from(join).fill(81,1,2),Buffer.from(join).fill(15,3,4),control])
+    assert.deepEqual(roamingJoin(input),bad);
+  const joinArgs=['roam-join','r5010'];
+  join.write(secret,4);
+  const flags=run(joinArgs,join);
+  assert.equal(flags.status,0);
+  assert.deepEqual(JSON.parse(flags.stdout),roamingJoin(join));
+  assert.equal(run(joinArgs,Buffer.concat([join,Buffer.alloc(1)])).status,2);
+  assert.equal(run([...joinArgs,secret],join).status,1);
+  assert.equal(run(['roam-join','r488'],join).status,1);
+
+  // Feed the real 87 decoder's three codes to a notification with
+  // several independent BSS contexts. The opaque tail never enters it.
+  const read=(k,v,r)=>{
+    const input=Buffer.from(control);
+    input.set([k,v,r],4);
+    return roamingControl(input).switchCodes;
+  };
+  const off=read(0,0,0), on=read(1,1,1), absent=read(255,255,255);
+  const enabled={enabled:true,akm:2,wpa:2,driverAkm:2,openAuth:false,mainBss:true};
+  const example={previous:off,switchCodes:on,bsses:[enabled,{enabled:false},{}]};
+  const encode=x=>Buffer.from(JSON.stringify(x));
+  const check=(build,plan)=>roamingSetup(encode(plan),build);
+  const empty={neighborBit:null,btmBit:null,ftSuites:null,mobilityDomain:null};
+  const row=(k=null,v=null,r=null,ifDriverSucceeds=empty)=>({k,v,r,ifDriverSucceeds});
+  const same=x=>row(x,x,x);
+  const add={neighborBit:true,btmBit:true,ftSuites:'add_ft_psk',mobilityDomain:true};
+  const clear={neighborBit:false,btmBit:false,ftSuites:'clear_ft_bits',mobilityDomain:false};
+  for (const build of xapBuilds) {
+    const stub=build===xapBuilds[0] || build===xapBuilds[1];
+    const up=stub?row('enable','enable','no_op'):row('enable','enable','enable',add);
+    const down=stub?row('disable','disable','no_op'):row('disable','disable','disable',clear);
+    const expected={status:'simulated',evidence:'synthetic_switch_change_only',build,
+      bsses:[up,same('bss_disabled'),row()],...unknown};
+    assert.deepEqual(check(build,example),expected);
+    const entries=(switchCodes,previous,bsses=[enabled])=>check(build,{switchCodes,previous,bsses}).bsses;
+    assert.deepEqual(entries(off,on),[down]);
+    assert.deepEqual(entries(on,on),[same('unchanged')]);
+    assert.deepEqual(entries(on,undefined),[row()]);
+    assert.deepEqual(entries(absent,off),[row()]);
+    assert.deepEqual(entries(read(1,255,0),off),[
+      row('enable',null,'unchanged',stub?empty:{...empty,neighborBit:true})]);
+    assert.deepEqual(entries(read(1,0,1),read(0,1,1)),[
+      row('enable','disable','unchanged',stub?empty:{...empty,neighborBit:true,btmBit:false})]);
+    const withFt=(r,ftSuites=null,mobilityDomain=null)=>
+      row('enable','enable',r,{...add,ftSuites,mobilityDomain});
+    const suppressed=withFt('forced_disable','clear_ft_bits',false);
+    const enterprise=withFt('enable','add_ft_8021x',true);
+    const noAdd=withFt('enable','no_addition',true);
+    // Exercise the input bound in one mixed report. The second AKM
+    // read can differ from the first or already include an FT suite.
+    const cases=[
+      [{akm:'failed'},withFt('akm_read_failed')],
+      [{wpa:'failed'},withFt('wpa_read_failed')],
+      [{akm:null},withFt(null)],
+      [{wpa:null},withFt(null)],
+      [{akm:1026,wpa:'failed'},withFt('wpa_read_failed')],
+      [{akm:1024},suppressed],
+      [{akm:1026},suppressed],
+      [{wpa:1},suppressed],
+      [{akm:1,driverAkm:1},enterprise],
+      [{wpa:3},up],
+      [{driverAkm:3},noAdd],
+      [{driverAkm:66},noAdd],
+      [{driverAkm:1},enterprise],
+      [{driverAkm:null,openAuth:null},withFt('enable')],
+      [{wpa:0,akm:0,driverAkm:0,openAuth:true},withFt('enable','no_addition',false)],
+      [{mainBss:false},row('enable','enable','enable',{...add,btmBit:false})]
+    ];
+    const inputs=cases.map(([changes])=>({...enabled,...changes}));
+    assert.deepEqual(entries(on,off,inputs),cases.map(([,result])=>stub?up:result));
+    if (stub) {
+      assert.deepEqual(entries(off,on,inputs),Array(16).fill(down));
+      continue;
+    }
+    assert.deepEqual(entries(on,off,[{...enabled,mainBss:null},enabled]),
+      [row('enable','enable','enable',{...add,btmBit:null}),up]);
+    assert.deepEqual(entries(off,on,inputs.slice(0,8)).map(b=>b.r),
+      ['akm_read_failed','wpa_read_failed',null,null,'wpa_read_failed','disable','disable','disable']);
+    // The subscriber compares cached requests. It cannot establish that
+    // the previous write worked or automatically retry a failed read.
+    assert.deepEqual(entries(on,on,[inputs[0],enabled]),[same('unchanged'),same('unchanged')]);
+  }
+
+  const build=xapBuilds[2],args=['roam-setup','r5010',build];
+  const padded=JSON.stringify(example).padEnd(4096);
+  const result=run(args,padded);
+  assert.equal(result.status,0);
+  assert.deepEqual(JSON.parse(result.stdout),check(build,example));
+  assert.deepEqual(roamingSetup(Buffer.alloc(0),build),missing);
+  for (const invalid of ['{',padded+' ',JSON.stringify({...example,name:secret})]) {
+    const r=run(args,invalid);
+    assert.equal(r.status,2);
+    assert.deepEqual(JSON.parse(r.stdout),bad);
+    assert.equal(r.stderr,'');
+  }
+  assert.equal(run(['roam-setup','r488',build],padded).status,1);
+  assert.equal(run(['roam-setup','r5010'],padded).status,1);
+  assert.equal(run(['roam-setup','r5010',wifi5Build],padded).status,1);
+  assert.deepEqual(check('xap1800gi-v1-20220704',example),bad);
+  for (const x of [null,[],{},true,{...example,previous:[]},{...example,switchCodes:{r:2}},
+       {...example,previous:{k:'1'}},{...example,bsses:[]},{...example,bsses:Array(17).fill({})},
+       ...[null,[],{ssid:secret},{enabled:0},{mainBss:1},{openAuth:'on'},{wpa:4},{akm:-1},
+         {akm:0.5},{driverAkm:0x2000000},{driverAkm:'2'}].map(b=>({...example,bsses:[enabled,b]}))])
+    assert.deepEqual(check(build,x),bad);
 }
 
 function buildControls(control,expected) {
@@ -668,6 +798,7 @@ try {
   };
   assert.deepEqual(decode(control),expectedControl);
   buildControls(control,expectedControl);
+  setupChanges(control);
   stationLifetimes();
   const opaque=Buffer.from(control);
   opaque[7]=opaque[14]=255;
