@@ -66,6 +66,7 @@ function capture(le, frames) {
   return summarize(dir + '/test');
 }
 try {
+  require("./lab-air")(dir,run);
   state.devices[0].dtls = {attempts: 2, failures: 1, timeouts: 0,
     current: {state:'established',stage:'finished',client_version:'DTLSv1.2',elapsed_ms:30},
     last_failure: {attempt:1,state:'failed',stage:'certificate',reason:'certificate',

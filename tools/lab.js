@@ -350,12 +350,20 @@ async function main([cmd, arg, duration, ...extra]) {
   }
   if (cmd === 'snapshot' && !arg && !duration)
     return console.log(JSON.stringify(observer()(JSON.parse(fs.readFileSync(0)))));
+  if (cmd==='roam-air' && arg && duration===undefined) {
+    try {
+      return console.log(JSON.stringify(require('./lab-air').summarizeAir(arg),null,2));
+    } catch {
+      process.exitCode=2;
+      return console.log(JSON.stringify({status:'unreadable_or_unsupported'}));
+    }
+  }
   if (cmd === 'pcap' && arg && !duration)
     return console.log(JSON.stringify(summarize(arg), null, 2));
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

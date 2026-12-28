@@ -208,6 +208,10 @@ Save one continuous local `pipit-ctl watch` session privately, starting with its
 * Within one SSID and VLAN, a move can change both AP and band. An A to B to A return within 30 seconds of the first crossing counts once, even after a same-AP refresh. A departure clears that history.
 * The interval is a diagnostic choice. It measures controller observations. A rapid return can be intentional. Compare with the client and independent connectivity measurements before drawing conclusions about steering or handoff time.
 
+Run `node tools/lab.js roam-air "$PRIVATE_PCAP"` on an existing private raw 802.11 or radiotap classic pcap. See [supported frames and matching limits](roaming.md#passive-management-frame-analyzer). Run `node tests/lab.js` for synthetic positive, negative, privacy and limit checks. Keep this separate from Ethernet `pcap` counts.
+
+For an authorized isolated trial, compare standard and 易展 models in wired AP mode separately. Record channel coverage and known gaps, client compatibility, security mode, band and whether the tested feature was advertised. Compare each action and response with the client log and observe target reassociation independently. Measure traffic interruption separately. Retain missing evidence as unknown and keep raw identifiers and captures private.
+
 ### E23 · Local firmware comparison
 
 Use `node tools/lab.js image-check IMAGE REFERENCE.json < status.json`. The private reference is a JSON object with these fields.

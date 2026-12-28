@@ -2,6 +2,10 @@
 
 See [feature status](docs/features.md) for current behavior and gaps. Track hardware results in the [compatibility matrix](docs/compatibility.md).
 
+## Priority: wired AC–AP management and roaming
+
+Prioritize Ethernet-connected stock Chinese TP-Link APs, both standard and 易展 models operating in wired AP mode. Establish AC management and client roaming on wired uplinks first. Defer mesh pairing, mesh topology, parent selection and wireless backhaul. Existing inventory views and simulations do not establish mesh or roaming support.
+
 ## Validate the controller
 
 1. Verify discovery, DTLS negotiation and session recovery on a spare AP. Record model family, firmware revision, protocol phase and result using synthetic identifiers.
@@ -37,14 +41,13 @@ Next, compare event sequences with independent observations in E31–E35. Resolv
 
 ## Planned AP features
 
-All four features are in scope. The [offline lab tools](docs/testing.md#offline-ap-feature-checks) collect evidence without changing an AP. None of these commands pairs a device, steers a client, installs an image or changes a port. Track device results separately under [E21–E24](docs/checklist.md).
+The [offline lab tools](docs/testing.md#offline-ap-feature-checks) collect evidence without changing an AP. None of these commands pairs a device, steers a client, installs an image or changes a port. Track device results separately under [E21–E24](docs/checklist.md).
 
 | Priority | Feature | Work possible without hardware | Evidence needed before enabling writes |
 | --- | --- | --- | --- |
 | 1 | Active roaming optimization | Replay movement traces and evaluate the offline scorer with varying load, signal and dwell time. Suppress decisions on missing neighbor reports, unstable mappings or incompatible WLANs. | Two managed APs and a mobile client. Correlate reports, AP acknowledgements, client decisions, interruption time and return moves. Validate each k/v/r mechanism separately. |
 | 2 | IPTV switching | Compare the dry-run port checker against port inventories per hardware revision. Replay multicast captures on each side. | Start with an isolated AP306I. Identify physical port numbering, preserve the management link and verify joining, leaving, forwarding isolation, reboot persistence and recovery. |
-| 3 | Mesh pairing | Extend the pairing simulator with multi-hop link changes and simultaneous attempts. Keep reported mesh capability, pairing state and observed parent links separate. | Two compatible units with independent recovery access. Verify role negotiation, pairing consent, parent selection, loop prevention, wired fallback and unpairing. |
-| 4 | Manual firmware installation | Check a local reference and AP inventory. Compare the synthetic transfer model with independently documented block and offset rules. Reject model and revision conflicts. | A spare AP with a documented recovery method. Verify vendor image checks, the transfer state machine, storage limits, rejoin and actual post-update version. Do not assume rollback support. |
+| 3 | Manual firmware installation | Check a local reference and AP inventory. Compare the synthetic transfer model with independently documented block and offset rules. Reject model and revision conflicts. | A spare AP with a documented recovery method. Verify vendor image checks, the transfer state machine, storage limits, rejoin and actual post-update version. Do not assume rollback support. |
 
 Start with reversible diagnostics. Keep active commands opt-in per verified driver and revision. Require an explicit target and a recovery procedure for disruptive operations. Keep local image checks on the host and avoid storing images on router flash. Automatic online image lookup remains out of scope.
 
@@ -142,7 +145,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P9.1 Stock multi-AP roaming
 
-The [roaming evidence matrix and roadmap](docs/roaming.md) separate Neighbor Report, BSS Transition Management and Fast Transition. The first stage provides a read-only R5010 control decoder and expanded incoming envelope counts. Next prioritize independent passive management-frame evidence. Keep steering, forced removal and FT configuration disabled. Interleaved fragment tests remain deferred.
+The [roaming evidence matrix and roadmap](docs/roaming.md) separate Neighbor Report, BSS Transition Management and Fast Transition. The first stage provides a read-only R5010 control decoder and expanded incoming envelope counts. Keep steering, forced removal and FT configuration disabled. Interleaved fragment tests remain deferred.
+
+## P9.2 Passive management-frame evidence
+
+The [offline analyzer](docs/roaming.md#passive-management-frame-analyzer) separates k/v/r advertisements, actions, matched exchanges and observed reassociation outcomes. Synthetic tests cover raw 802.11 and radiotap captures. Next extend offline evidence checks for channel gaps and ambiguous repeated moves before independent hardware validation. Do not infer service continuity or enable steering from these counts.
 
 ## Keep integrations separate
 

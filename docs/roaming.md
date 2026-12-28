@@ -55,9 +55,38 @@ Out-of-range fields become null. Disabled settings can retain values. `advertise
 
 The [snapshot tool](testing.md#e21--mesh-inventory) also summarizes incoming vendor envelope counts for 87–89, 92–93, 123–124, 135–136 and 155–157 (including scan report 156). These are session observations from events and echoes, not outbound control bodies. Missing or invalid counts are null. A nonzero count cannot establish a decoded payload, feature support or a successful move.
 
+## Passive management-frame analyzer
+
+Use a private, already collected management-frame capture from an isolated wired AP trial. The tool cannot identify an installation, vendor, model, SSID, wired uplink or capture channel coverage. Scope the input locally to the intended APs and client before interpreting aggregate counts. Standard and 易展 APs are both in scope when connected by Ethernet. Mesh operation remains deferred.
+
+```sh
+node tools/lab.js roam-air "$PRIVATE_PCAP"
+```
+
+The separate `pcap` command still expects Ethernet. Neither Ethernet CAPWAP nor its DTLS records substitute for radio frames. The reader accepts classic pcap 2.4, either byte order and microsecond or nanosecond timestamps. Use link type 105 (raw 802.11 without FCS) or 127 (radiotap v0). Radiotap support covers one presence word through VHT except bit 18. Frames marked bad are skipped. A declared FCS requires Node's CRC32 function and a valid checksum. Extended radiotap formats are unsupported. Unreadable files, invalid containers, pcapng, unsupported link types and file or record limit violations return exit 2 with a generic status. No frame data or file names are printed.
+
+### Reading the counters
+
+All values are observations in one input, never unique AP or client counts. Zero means no qualifying observation. Missing, protected or off-channel traffic can hide an entire exchange. Service continuity always remains null. The analyzer does not authenticate messages, extract keys, transmit traffic or infer a controller command from a management frame.
+
+| Group | Advertisements in beacons or probe responses | Actions and supported outcomes |
+| --- | --- | --- |
+| `neighborReport` | Specific Neighbor Report bit in the RRM Enabled Capabilities element | Separate requests and responses. Only matched responses contribute to `empty` or `withCandidates`. Candidate presence says nothing about a client move. |
+| `btm` | BSS Transition bit in Extended Capabilities | Queries, requests and response statuses are counted independently. `accepted` and `rejected` require matching requests. `targetReassociations` additionally requires the client to name the old AP in a reassociation request to the accepted target and a successful response from that target. This does not establish causation or traffic recovery. |
+| `ft` | Mobility Domain and an FT AKM in the same frame. Separate counts show either alone. | FT authentication and over-the-DS actions are separate. An accepted exchange needs matching single FT AKM, mobility domain and structurally present FT elements. `successful` requires these again in a matched target reassociation and success response. Over-the-DS also checks the original AP. Explicit failure statuses are counted separately at exchange and reassociation stages. |
+
+The top-level `reassociations` counts successful matched reassociations including ordinary ones. A client moving between two BSSIDs does not demonstrate FT. Outstanding requests and accepted exchanges without a subsequent observed outcome stay unresolved. An unsupported layout or missing evidence can prevent a match even when a real handoff succeeded.
+
+### Correlation limits
+
+- Match by direction, client, BSSID, action family and dialog token where present. FT over the DS also checks the embedded station and target. Use at most three seconds per request/response or FT follow-up and five seconds from BTM acceptance to the target request. These are conservative lab choices.
+- Ignore retry-marked frames. Keep one pending request per client and exchange family. Retire the matching identity for the capture after first use, including orphan responses. Repeated tokens for the same pair or repeated tokenless exchanges for the same pair and path can therefore undercount. Use short independent trials. Ambiguous reuse cannot prove a second outcome.
+- A time reversal, truncation, malformed frame, protected management frame or unsupported frame layout breaks pending correlations across the capture. Other traffic may also interrupt a chain. No cross-file matching. Inspect the quality counters before comparing results. The reader cannot detect all losses or channel gaps.
+- Limit input to 16 MiB, 100,000 records and 8,192 bytes per analyzed 802.11 frame. At most 4,096 tracking entries hold transient matching information. If `trackingLimited` becomes true, all further matching stops. Frame counts continue. Keep raw input private and share only the aggregate JSON.
+
 ## Roadmap
 
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
-2. **P9.2, passive radio evidence.** Add bounded offline management-frame summaries for k, v and r. Test malformed, protected and incomplete exchanges, retries and missing channels. Report aggregate counts without addresses, mobility domain IDs, SSIDs or key material.
+2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
 3. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
 4. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.

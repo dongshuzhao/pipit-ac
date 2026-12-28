@@ -134,6 +134,7 @@ screenshots/overview.png
 screenshots/radio-override.png
 screenshots/wireless-networks.png
 tests/churn.hpp
+tests/lab-air.js
 tests/lab.js
 tests/memory-peer.hpp
 tests/metrics.cpp
@@ -149,6 +150,7 @@ tools/build-apk.sh
 tools/build-musl.sh
 tools/check-source.sh
 tools/ci-openwrt.sh
+tools/lab-air.js
 tools/lab-pcap.js
 tools/lab-plans.js
 tools/lab-sim.js
