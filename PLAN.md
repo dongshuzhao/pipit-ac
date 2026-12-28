@@ -155,7 +155,9 @@ The [offline analyzer](docs/roaming.md#passive-management-frame-analyzer) separa
 
 The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neighbors) separates station triggers (88), candidate lists (89) and RRM measurements (93). Bounded AP summaries, the [local source check for 88](docs/roaming.md#local-source-check-for-element-88) and offline result inspection are simulation tested. The check separates matching, elsewhere and unknown rows before event processing. It cannot establish stock admission or k/v/r outcomes.
 
-Next, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
+The [offline 88 reader](docs/roaming.md#inspect-a-stock-trigger) reproduces R5010 and R488 row method selection, signed conversion and candidate adjustment on synthetic reports. The [downstream signal checks](docs/roaming.md#signal-comparisons-by-build) differ. An isolated trigger leaves band penalties, candidate eligibility and outcomes unknown.
+
+Next offline, trace the source of the station observations before the XAP writers, particularly zero and 255 codes and any conversion before serialization. Keep AP-local processing separate from wired reporting. On authorized hardware, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
 
 ## Keep integrations separate
 

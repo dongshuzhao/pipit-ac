@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer, movements, roamingResult } = require('../tools/lab');
+const { observer, movements, roamingTrigger, roamingResult } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -38,6 +38,118 @@ function run(args, input) {
   assert(!(r.stdout + r.stderr).includes(secret));
   return r;
 }
+function triggerReports() {
+  const address=i=>[2,0,0,0,0,i];
+  function packet(rows) {
+    const bytes=[0,88,0,0, 1,37,-96,0,0,0,rows.length];
+    for (const [i,[serving,...neighbors]] of rows.entries()) {
+      bytes.push(...address(i+1),1,serving,3,neighbors.length);
+      for (const [j,[rcpi,rsni]] of neighbors.entries())
+        bytes.push(...address(j+201),rcpi,rsni,36);
+    }
+    const input=Buffer.from(bytes);
+    input.writeUInt16BE(input.length-4,2);
+    return input;
+  }
+  const cli=(input,code=0,model='r5010')=>{
+    const r=run(['roam-trigger',model],input);
+    assert.equal(r.status,code);
+    assert.equal(r.stderr,'');
+    return JSON.parse(r.stdout);
+  };
+  const input=packet([[-69,[100,60],[102,0],[104,0]],[-59,[208,60],[211,255]],
+    [-80,[128,61],[219,61],[42,1]],[-128]]);
+  const expected={status:'decoded',evidence:'r5010_trigger_arithmetic_only',stationRows:4,
+    rowMethods:{empty:1,unknown:1,halfStep:1,signedByte:1},observations:8,unresolved:3,
+    raw:{rcpi0:0,rcpi1To127:4,rcpi128To219:4,rcpi220To254:0,rcpi255:0,rsni255:1},
+    servingRssi:{min:-128,max:-59},arithmetic:{converted:{min:-60,max:-45},adjusted:{min:-70,max:-55},
+      unpenalizedVsServing:{below:1,equal:1,above:3}},
+    margin:null,selection:null,advertisement:null,action:null,outcome:null};
+  assert.deepEqual(cli(input),expected);
+  assert.deepEqual(cli(input,0,'r488'),{...expected,evidence:'r488_trigger_arithmetic_only',
+    arithmetic:{...expected.arithmetic,unpenalizedVsServing:null}});
+
+  // Station and neighbor addresses, WLAN, band mode, channel, load and noise
+  // must neither leak nor determine the row method or serving comparison.
+  const opaque=Buffer.from(input);
+  opaque.fill(255,4,7);
+  for (let pos=11;pos<opaque.length;) {
+    opaque.fill(0,pos,pos+7);
+    opaque[pos+8]=255;
+    const count=opaque[pos+9];
+    pos+=10;
+    for (let j=0;j<count;j++,pos+=9) {
+      opaque.fill(255,pos,pos+6);
+      opaque[pos+8]=0;
+    }
+  }
+  assert.deepEqual(cli(opaque),expected);
+  const single=(...neighbors)=>roamingTrigger(packet([[-70,...neighbors]]),'r5010');
+  // Fixed boundary vectors independent of the implementation. These are
+  // numeric results, including edge codes, never a claim of usable signal.
+  const half='halfStep', signed='signedByte';
+  for (const [code,rsni,method,converted,adjusted] of [
+    [0,0,half,-110,-95],[1,255,half,-110,-95],[49,1,half,-86,-95],
+    [50,1,half,-85,-95],[51,1,half,-85,-95],[52,1,half,-84,-94],
+    [127,0,half,-47,-57],[128,60,signed,-128,-95],[128,61,half,-46,-56],
+    [129,255,signed,-127,-95],[170,60,signed,-86,-95],[171,61,signed,-85,-95],
+    [172,60,signed,-84,-94],[218,255,half,-1,-11],[219,61,signed,-37,-47],
+    [220,61,signed,-36,-46],[221,0,signed,-35,-45],[254,255,signed,-2,-12],
+    [255,255,signed,-1,-11]
+  ]) {
+    const bytes=packet([[-70,[code,rsni]]]);
+    for (const model of ['r5010','r488']) {
+      const row=roamingTrigger(bytes,model);
+      assert.equal(row.rowMethods[method],1);
+      assert.deepEqual(row.arithmetic.converted,{min:converted,max:converted});
+      assert.deepEqual(row.arithmetic.adjusted,{min:adjusted,max:adjusted});
+    }
+  }
+  // First decisive code overrides earlier votes and applies even to entries
+  // after it. A conflict before that point leaves the entire row unresolved.
+  assert.deepEqual(single([128,60],[127,0],[255,0]).arithmetic.converted,{min:-47,max:17});
+  assert.deepEqual(single([128,61],[220,0],[127,0]).arithmetic.converted,{min:-128,max:127});
+  assert.deepEqual(single([0,0],[255,255],[220,0]).raw,
+    {rcpi0:1,rcpi1To127:0,rcpi128To219:0,rcpi220To254:1,rcpi255:1,rsni255:1});
+  assert.equal(single([128,61],[218,61]).rowMethods.halfStep,1);
+  assert.equal(single([128,61],[0,0],[129,0]).rowMethods.halfStep,1);
+  assert.equal(single([128,61],[255,0],[129,0]).rowMethods.signedByte,1);
+  for (const row of [single([128,61],[128,60]),single([129,255],[128,61],[220,61])]) {
+    assert.equal(row.rowMethods.unknown,1);
+    assert.equal(row.unresolved,row.observations);
+    assert.equal(row.arithmetic,null);
+  }
+  assert.equal(single().rowMethods.empty,1);
+  assert.equal(single().arithmetic,null);
+  const empty=cli(packet([]));
+  assert.equal(empty.servingRssi,null);
+  assert.equal(empty.arithmetic,null);
+  assert.equal(empty.observations,0);
+  assert.deepEqual(cli(Buffer.alloc(0),2),{status:'missing'});
+
+  const invalid={status:'unsupported'};
+  assert.equal(run(['roam-trigger','unknown'],input).status,1);
+  assert.deepEqual(roamingTrigger(input,'unknown'),invalid);
+  // Repair lengths to reach all nested truncation checks, including the
+  // last row. Never return a partial summary for an invalid report.
+  for (let len=1;len<input.length;len++) {
+    const b=Buffer.from(input.subarray(0,len));
+    if (len>=4) b.writeUInt16BE(len-4,2);
+    assert.deepEqual(roamingTrigger(b,'r5010'),invalid);
+  }
+  const changed=(pos,value)=>Buffer.from(input).fill(value,pos,pos+1);
+  for (const b of [changed(0,1),changed(1,93),changed(1,89),changed(3,0),changed(7,1),
+       changed(10,3),changed(20,13),packet(Array(201).fill([-60])),
+       packet([[-60,...Array(13).fill([99,60])]])])
+    assert.deepEqual(roamingTrigger(b,'r488'),invalid);
+  const full=packet(Array(200).fill([-60,...Array(12).fill([99,60])]));
+  assert.equal(full.length,23611);
+  assert.equal(cli(full).observations,2400);
+  assert.deepEqual(cli(Buffer.concat([full,Buffer.alloc(65536)]),2),invalid);
+  assert.deepEqual(cli(Buffer.concat([input,input]),2),invalid);
+  assert.deepEqual(cli(changed(1,93),2),invalid);
+}
+
 function candidateLists() {
   const address=i=>[2,0,0,0,0,i+1];
   function packet(aps,lists) {
@@ -235,6 +347,7 @@ try {
        Buffer.from(control).fill(1,0,1),Buffer.alloc(65536)])
     assert.deepEqual(decode(bad,2),{status:'unsupported'});
   assert.equal(run(['roam-control','r488'],control).status,1);
+  triggerReports();
   candidateLists();
 
   const {roam,iptv,replacement,reconcile}=require('../tools/lab-plans');

@@ -1,6 +1,6 @@
 # Stock multi-AP roaming
 
-Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock controller settings and candidate lists. It cannot yet configure or verify 802.11k, 802.11v or 802.11r on an AP. Keep these claims separate for each AP revision, WLAN, band and client.
+Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock controller settings, trigger arithmetic and candidate lists. It cannot yet configure or verify 802.11k, 802.11v or 802.11r on an AP. Keep these claims separate for each AP revision, WLAN, band and client.
 
 ## Evidence matrix
 
@@ -63,7 +63,7 @@ The standard and 易展 XAP3000GI builds and the standard XAP1807GC-PoE/DC have 
 
 | Element | Direction and purpose | What Pipit can observe |
 | --- | --- | --- |
-| 88 | AP → AC, roaming trigger on a radio | Load, noise floor, station rows, local source counts, rows with neighbors, observation count and station RSSI range. Each row may have zero neighbors. |
+| 88 | AP → AC, roaming trigger on a radio | Load, noise floor, station rows, local source counts, rows with neighbors, observation count and station RSSI range. Each row may have zero neighbors. [Offline arithmetic](#inspect-a-stock-trigger) is available separately. |
 | 89 | AC → AP, calculated candidate list | The [offline result reader](#inspect-a-stock-candidate-list) counts explicit radio selections and distinguishes current and other APs. There is no live sender. |
 | 93 | AP → AC, radio resource management (RRM) neighbor measurements | Neighbor type code, rows, rows with samples, total samples and sample RSSI range. These are separate from station triggers. |
 
@@ -77,7 +77,65 @@ The standard and 易展 XAP3000GI builds and the standard XAP1807GC-PoE/DC have 
 
 The 93 listener follows a separate RRM path. It considers radio and AP eligibility and updates neighbor information for channel and power work. Its presence does not establish that the selector used a measurement for any specific station. No verified transaction ID ties 88, 89 and 93 together. Do not correlate them by arrival time alone.
 
-These steps explain the observed control flow. Exact rate estimation, signal conversion, runtime thresholds, mode mapping, tie breaking, AP execution and client response remain unverified. Pipit's [offline scoring exercise](testing.md#roaming) is independent of this algorithm.
+These steps explain the observed control flow. Exact rate estimation, runtime thresholds, mode mapping, tie breaking, AP execution and client response remain unverified. Pipit's [offline scoring exercise](testing.md#roaming) is independent of this algorithm.
+
+### Element 88 signal arithmetic
+
+These findings come from static inspection of R5010 V1 build 250528 and R488 V3 build 240311. They apply to the **reported neighbor list** path. Both readers keep the station's signed serving RSSI separate from each neighbor's unsigned RCPI and RSNI bytes. A station without observations may take a stored-data path. The isolated report cannot reconstruct it.
+
+The three XAP writers (XAP3000GI standard V1, XAP3000GI 易展 V2 and XAP1807GC-PoE/DC standard V1) copy RCPI, RSNI and channel in that order with no conversion or sentinel check in the serializer. A separate AP-local method check skips zero RCPI. Its relationship to the input of the wired AP writer is unverified. These findings establish neither the original measurement units nor which codes each AP will actually send.
+
+Both ACs choose **one method per station row**. Start afresh for each row and inspect neighbors in wire order. The row's band mode and the neighbor's channel do not select the method.
+
+| Unsigned RCPI | Method check |
+| --- | --- |
+| 0–127 | Stop with `halfStep`. |
+| 128–219 | Vote `halfStep` only for an even code with unsigned RSNI above 60. Otherwise vote `signedByte`. Stop with `unknown` on the first disagreement between votes. |
+| 220–255 | Stop with `signedByte`. |
+
+A decisive code overrides earlier compatible votes. A conflict ends the scan even if a decisive code follows. If the scan reaches the end, use the agreed vote. An empty list has no method. Apply a resolved method to the whole row, including entries beyond the stopping point.
+
+- `halfStep` gives `floor(RCPI / 2) − 110`. The unsigned shift discards the low bit before subtraction.
+- `signedByte` interprets the original octet as a signed byte. For example, 200 becomes −56.
+- Both builds pass the converted value to rate estimation and store `max(−95, converted − 10)` as the adjusted signal on the candidate path. At −85 the subtraction gives exactly −95. At −84 it gives −94. Serving RSSI receives neither adjustment.
+
+For example, code 128 with RSNI 60 alone gives −128 and then −95. Changing RSNI to 61 gives −46 and then −56. Putting those two observations in one row leaves both unresolved.
+
+**Availability is unknown.** Neither AC method check screens out 0 or 255. Alone, 0 gives −110 then −95 and 255 gives −1 then −11. After an initial code of 127, the same 255 gives 17 then 7. RSNI 255 also participates numerically. These are arithmetic results, including possible unavailable or exceptional codes. Do not label them measured dBm, infer a usable candidate or substitute element 93 RSSI.
+
+#### Signal comparisons by build
+
+R5010 compares the signed adjusted candidate value `A` with the signed serving RSSI `S` after resolving the AP and radio. Let `D` be the unsigned configured roaming difference, `F` the unsigned extra 5-to-2.4 GHz correction, and `s8` the low byte interpreted as signed. The filter accepts equality in the following comparisons.
+
+| Serving → target | R5010 signal condition |
+| --- | --- |
+| 2.4 → 5 GHz | `A >= S` |
+| Same band | `s8(A − D) >= S` |
+| 5 → 2.4 GHz | `s8(A − D − F) >= S` |
+
+Network mode code 2 adds a **strict** lower bound on `A` and an inclusive upper bound on target load. The low bit of the target trigger type selects its signed trigger threshold when set. Otherwise the fallback is −75 for 2.4 GHz or −80 for 5 GHz. The image initializes `F` to 5 and the load limits to 70 and 85 respectively. Runtime values and the mode's UI mapping remain unknown.
+
+A separate comparison between two candidates with only one rate available tests whether the signal difference strictly exceeds `D`. A failed rate estimate can already exclude a reported neighbor before sorting.
+
+R488 builds the same adjusted byte but calls a different selector from the 88 handler. Its main pass orders by estimated rate, then band and adjusted signal. It checks load and an inclusive signal floor (−85 on 2.4 GHz or −87 on 5 GHz with the low trigger bit set, otherwise −75). For current estimate `R` (low 16 bits), the candidate rate must meet both `R + floor(R / 5)` and `R + 20` in the selector's units. A separate fallback checks weak serving signal if the main pass selects nothing.
+
+R488 also contains a band-margin filter similar to R5010's. The traced 88 call path bypasses it. The trigger alone cannot establish the current estimate, fallback state or final list.
+
+### Inspect a stock trigger
+
+Use one private, already isolated **inbound** binary inner TLV. Specify the known destination controller. The shared layout cannot identify it. Run only the applicable command, or use `node tests/lab.js` for synthetic coverage.
+
+```sh
+node tools/lab.js roam-trigger r5010 < inner.tlv
+node tools/lab.js roam-trigger r488 < inner.tlv
+```
+
+The input starts with big-endian subtype 88 and a 16-bit body length. The [record layout](protocol.md#neighbor-telemetry) allows 200 rows with 12 observations each. The tool reads at most 23,612 bytes including one overflow byte. It requires exactly one complete TLV. A missing input or unsupported shape returns exit 2 with `missing` or `unsupported`. Incorrect arguments return exit 1. Exit 0 means the layout was decoded.
+
+- `rowMethods` partitions the station rows. `empty` means zero observations. `unknown` means conflicting votes. `unresolved` counts observations in those conflicting rows. The five RCPI counters in `raw` sum to `observations`, including unresolved rows. `rsni255` counts a separate field.
+- `servingRssi` covers all station rows, even empty ones. `arithmetic` gives converted and adjusted ranges only for rows with a method. A range without input is null. With no resolved observations the entire arithmetic block is null.
+- R5010 `unpenalizedVsServing` counts adjusted values below, equal to or above their own row's serving value before any band penalty. R488 leaves this null. Neither profile applies AP or client lookups, validates addresses, supplies missing settings or assumes a band from the channel. The summary counts reported observations, including repeats and entries the stock AC might skip.
+- `margin`, `selection`, `advertisement`, `action` and `outcome` stay null. Only aggregates leave the tool. Keep raw inputs private. Live telemetry, admission, planning and AP commands are unchanged.
 
 ### Inspect AP reports
 
@@ -164,6 +222,6 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
-3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The offline reader counts stock AC selections. Test each direction separately before comparing them with radio evidence.
+3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
 4. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
 5. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.

@@ -344,6 +344,85 @@ function roamingControl(input) {
   };
 }
 
+// A method applies to a whole station row. Both reviewed controllers stop
+// at the first decisive code or conflicting pair of middle-range votes.
+function rcpiMethod(input, start, end) {
+  let method='empty';
+  for (let pos=start;pos<end;pos+=9) {
+    const rcpi=input[pos+6], rsni=input[pos+7];
+    if (rcpi<128) return 'halfStep';
+    if (rcpi>=220) return 'signedByte';
+    const vote=rcpi%2===0 && rsni>60 ? 'halfStep' : 'signedByte';
+    if (method!=='empty' && vote!==method) return 'unknown';
+    method=vote;
+  }
+  return method;
+}
+
+// One AP-to-AC inner TLV. Model the arithmetic on reported bytes only.
+// No station or BSSID lookup, band inference, admission or candidate ranking.
+const triggerLimit=4+7+200*(10+12*9);
+function roamingTrigger(input, model) {
+  const unsupported={status:'unsupported'};
+  if (!input.length) return {status:'missing'};
+  if (!['r488','r5010'].includes(model) || input.length<11 || input.length>triggerLimit ||
+      input.readUInt16BE(0)!==88 || input.readUInt16BE(2)!==input.length-4) return unsupported;
+  const stationRows=input.readUInt32BE(7);
+  if (stationRows>200) return unsupported;
+
+  const rowMethods={empty:0,unknown:0,halfStep:0,signedByte:0};
+  const raw={rcpi0:0,rcpi1To127:0,rcpi128To219:0,rcpi220To254:0,rcpi255:0,rsni255:0};
+  const unpenalizedVsServing=model==='r5010'?{below:0,equal:0,above:0}:null;
+  function extend(range,n) {
+    if (!range) return {min:n,max:n};
+    range.min=Math.min(range.min,n);
+    range.max=Math.max(range.max,n);
+    return range;
+  }
+  let servingRssi=null, converted=null, adjusted=null;
+  let pos=11, observations=0, unresolved=0;
+  for (let i=0;i<stationRows;i++) {
+    if (pos+10>input.length) return unsupported;
+    const serving=input.readInt8(pos+7), count=input[pos+9];
+    pos+=10;
+    const end=pos+count*9;
+    if (count>12 || end>input.length) return unsupported;
+    servingRssi=extend(servingRssi,serving);
+    const method=rcpiMethod(input,pos,end);
+    rowMethods[method]++;
+    observations+=count;
+    // Even bytes after an early stop use the same method. Count edge
+    // codes separately since arithmetic cannot establish RF validity.
+    for (;pos<end;pos+=9) {
+      const rcpi=input[pos+6];
+      if (rcpi===0) raw.rcpi0++;
+      else if (rcpi<128) raw.rcpi1To127++;
+      else if (rcpi<220) raw.rcpi128To219++;
+      else if (rcpi<255) raw.rcpi220To254++;
+      else raw.rcpi255++;
+      if (input[pos+7]===255) raw.rsni255++;
+      if (method==='unknown') {
+        unresolved++;
+        continue;
+      }
+      const value=method==='halfStep' ? Math.floor(rcpi/2)-110 : input.readInt8(pos+6);
+      const signal=Math.max(-95,value-10);
+      converted=extend(converted,value);
+      adjusted=extend(adjusted,signal);
+      if (unpenalizedVsServing) {
+        if (signal<serving) unpenalizedVsServing.below++;
+        else if (signal===serving) unpenalizedVsServing.equal++;
+        else unpenalizedVsServing.above++;
+      }
+    }
+  }
+  if (pos!==input.length) return unsupported;
+  return {status:'decoded',evidence:model+'_trigger_arithmetic_only',stationRows,rowMethods,
+    observations,unresolved,raw,servingRssi,
+    arithmetic:converted?{converted,adjusted,unpenalizedVsServing}:null,
+    margin:null,selection:null,advertisement:null,action:null,outcome:null};
+}
+
 // One R488 or R5010 outbound inner TLV. The bitmap can include the current AP
 // and unselected neighbors. Only the explicit radio list counts as selected.
 const resultLimit=4+10+128*6+128*(23+6*10);
@@ -392,19 +471,21 @@ function roamingResult(input, model) {
 
 async function main([cmd, arg, duration, ...extra]) {
   if (extra.length) throw Error();
-  const control=cmd==='roam-control' && arg==='r5010';
-  const result=cmd==='roam-result' && ['r488','r5010'].includes(arg);
-  if ((control || result) && duration===undefined) {
+  const knownController=['r488','r5010'].includes(arg);
+  const reader=cmd==='roam-control' && arg==='r5010' ? [roamingControl,40] :
+    cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit] :
+    cmd==='roam-result' && knownController ? [roamingResult,resultLimit] : null;
+  if (reader && duration===undefined) {
+    const [decode,limit]=reader;
     // One extra byte distinguishes an exact record from a long input.
-    const input=Buffer.alloc((control?40:resultLimit)+1);
+    const input=Buffer.alloc(limit+1);
     let size=0;
     while (size<input.length) {
       const n=fs.readSync(0,input,size,input.length-size,null);
       if (!n) break;
       size+=n;
     }
-    const bytes=input.subarray(0,size);
-    const summary=control?roamingControl(bytes):roamingResult(bytes,arg);
+    const summary=decode(input.subarray(0,size),arg);
     if (summary.status!=='decoded') process.exitCode=2;
     return console.log(JSON.stringify(summary));
   }
@@ -449,8 +530,8 @@ async function main([cmd, arg, duration, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements, roamingResult };
+module.exports = { observer, movements, roamingTrigger, roamingResult };
