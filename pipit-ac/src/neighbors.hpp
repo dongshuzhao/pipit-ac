@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "protocol.hpp"
+#include <functional>
 
 // R5010 WTP Event inputs. The AP's station observations (88) and radio
 // measurements (93) are separate from the AC's candidate selection (89).
 // Retain only counts and signed wire values, never addresses or station state.
 class NeighborReports {
+public:
+  enum class Source { Match, Elsewhere, Unknown };
+  using SourceCheck = function<Source(const string &, unsigned, unsigned)>;
+
+private:
   struct Sample {
     unsigned element, radio;
     long at = 0;
     unsigned rows = 0, populated = 0, entries = 0;
+    unsigned sourceMatch = 0, sourceElsewhere = 0;
     unsigned load = 0, kind = 0;
     int noise = 0, low = 128, high = -129;
 
@@ -18,7 +25,7 @@ class NeighborReports {
       high = max(high, int(value));
     }
 
-    bool trigger(const string &v) {
+    bool trigger(const string &v, const SourceCheck &check) {
       if (v.size() < 7 || wide(v, 3) > 200)
         return false;
       load = u(v, 1);
@@ -31,6 +38,13 @@ class NeighborReports {
         unsigned n = u(v, pos + 9);
         if (n > 12 || pos + 10 + 9 * n > v.size())
           return false;
+        // Compare the station and its WLAN, never an observed BSSID. Invalid
+        // station addresses still count as rows with an unknown source.
+        if (check && !(u(v, pos) & 1) && v.compare(pos, 6, string(6, 0)) != 0) {
+          auto source = check(mac(v.substr(pos, 6)), radio, u(v, pos + 6));
+          sourceMatch += source == Source::Match;
+          sourceElsewhere += source == Source::Elsewhere;
+        }
         signal(v[pos + 7]); // Station RSSI, never the neighbor RCPI.
         populated += n != 0;
         entries += n;
@@ -68,6 +82,9 @@ class NeighborReports {
         row["load_pct"] = load <= 100 ? J(load) : J(nullptr);
         row["noise_floor"] = noise;
         row["station_rows"] = rows;
+        row["source_match"] = sourceMatch;
+        row["source_elsewhere"] = sourceElsewhere;
+        row["source_unknown"] = rows - sourceMatch - sourceElsewhere;
         row["with_neighbors"] = populated;
         row["observations"] = entries;
       } else {
@@ -100,11 +117,11 @@ class NeighborReports {
   }
 
 public:
-  bool read(unsigned element, const string &v) {
+  bool read(unsigned element, const string &v, const SourceCheck &check = {}) {
     if (v.empty() || (element != 88 && element != 93))
       return false;
     Sample sample{element, u(v, 0)};
-    if (!(element == 88 ? sample.trigger(v) : sample.rrm(v)))
+    if (!(element == 88 ? sample.trigger(v, check) : sample.rrm(v)))
       return false;
     remember(sample);
     return true;

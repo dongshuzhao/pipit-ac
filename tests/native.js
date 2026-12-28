@@ -550,7 +550,19 @@ async function exercise(){
      const ack=Buffer.from('00104300000000000033dd0200000b000021000400000000','hex');
      ack[12]=frame[12];client.stdin.write(ack);
      const old='01010200000000cc',next='01030200000000cc';
-     await stationEvent(2,old+'ffffffb000000000');
+     const delayed=neighborFrame(88,'0110a2000000010200000000cc01b40200',211);
+     const counts=async()=>{
+      const row=(await device()).neighbor_reports.find(r=>r.element===88 && r.radio===1);
+      return [row.source_match,row.source_elsewhere,row.source_unknown];
+     };
+     // A join just before a trigger in the same event is still unconfirmed
+     // at receipt. Compare the full reply with a standalone join below.
+     const mixed=Buffer.concat([eventFrame(2,old+'ffffffb000000000',210),delayed.subarray(16)]);
+     mixed.writeUInt16BE(mixed.length-13,13);
+     tls.stdin.write(mixed);
+     const mixedReply=await take();
+     assert.equal(mixedReply[12],210);
+     assert.deepEqual(await counts(),[0,0,1]);
      const bindings=async()=> (await call('associations')).associations.map(b=>b.ap);
      assert.deepEqual(await bindings(),[id]);
      const join=eventFrame(2,next+'ffffffb000000000',90);
@@ -558,9 +570,33 @@ async function exercise(){
      const answer=await readPeer();
      assert.equal(answer[11],10);
      assert.deepEqual(await bindings(),[other]);
+     // A delayed trigger from A describes the old slot. B's confirmed
+     // binding wins, even though the two APs use different slot numbers.
+     const moved=await call('associations'), saved=readState();
+     const compare=async(frame,expected)=>{
+      tls.stdin.write(frame);
+      const generic=Buffer.from('00104300000000000000000a00000b000021000400000000','hex');
+      generic[12]=frame[12];
+      assert.deepEqual(await take(),generic);
+      assert.deepEqual(await counts(),expected);
+     };
+     await compare(delayed,[0,1,0]);
+     assert.equal((await call('associations')).sequence,moved.sequence);
+     assert.deepEqual(await bindings(),[other]);
+     assert.equal(readState(),saved);
      await stationEvent(3,old);
      assert.deepEqual(await bindings(),[other]);
-     await stationEvent(2,old+'ffffffb000000000');
+     const standalone=await stationEvent(2,old+'ffffffb000000000');
+     mixedReply[12]=standalone[12];
+     assert.deepEqual(mixedReply,standalone);
+     // Even after B → A, an exact retry keeps the first receipt's result.
+     const back=await call('associations');
+     await compare(delayed,[0,1,0]);
+     const current=Buffer.from(delayed);
+     current[12]++;
+     await compare(current,[1,0,0]);
+     assert.equal((await call('associations')).sequence,back.sequence);
+     assert.equal(readState(),saved);
      client.stdin.write(join);
      assert.deepEqual(await readPeer(),answer);
      client.stdin.write(eventFrame(3,next,91));
@@ -902,8 +938,10 @@ async function exercise(){
  }
  async function neighborReports(){
   const before=await call('associations'), prior=await device(), saved=readState();
-  const trigger='0128a200000002'+'02000000000301b40202'+
-    '0200000000f11e4006'+'0200000000f2ff0095'+'0200000000f302d30100';
+  // The first row matches the relocated Guest slot. The second client
+  // is confirmed on slot 1, and the last has never associated.
+  const trigger='0128a200000003'+'02000000000302b40202'+
+    '0200000000f11e4006'+'0200000000f2ff0095'+'02000000000402c30100'+'0200000000f302d30100';
   const rrm='01050002'+'0200000000f18002'+'0102bf'+'f0ffa1'+'0200000000f20b00';
   const echo=neighborFrame(93,rrm,201);
   echo[11]=13;
@@ -929,8 +967,9 @@ async function exercise(){
   combined.writeUInt16BE(combined.length-13,13);
   await send(combined);
   const rows=[
-    {element:88,radio:1,load_pct:40,noise_floor:-94,station_rows:2,with_neighbors:1,
-     observations:2,rssi_min:-76,rssi_max:-45},
+    {element:88,radio:1,load_pct:40,noise_floor:-94,station_rows:3,with_neighbors:1,
+     source_match:driver==='probe'?0:1,source_elsewhere:driver==='probe'?0:1,
+     source_unknown:driver==='probe'?3:1,observations:2,rssi_min:-76,rssi_max:-45},
     {element:93,radio:1,neighbor_type:5,neighbor_rows:2,with_samples:1,samples:2,
      rssi_min:-95,rssi_max:-65}
   ];
@@ -951,6 +990,7 @@ async function exercise(){
   await send(combined);
   const after=await device();
   check(after,[rows[1],{element:88,radio:1,load_pct:null,noise_floor:-94,station_rows:0,
+   source_match:0,source_elsewhere:0,source_unknown:0,
    with_neighbors:0,observations:0,rssi_min:null,rssi_max:null}]);
   assert.equal(after.rejected,prior.rejected+2);
   assert.equal(after.duplicates,prior.duplicates+1);

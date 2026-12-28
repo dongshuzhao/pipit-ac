@@ -89,6 +89,15 @@ struct Peer {
   }
 };
 
+// A trigger with no neighbor entries still carries station rows.
+using TriggerRows = vector<pair<string, unsigned>>;
+string trigger(unsigned radio, const TriggerRows &rows) {
+  string body = byte1(radio) + hexbin("28a2") + word(rows.size());
+  for (const auto &[addr, wlan] : rows)
+    body += rawmac(addr) + byte1(wlan) + hexbin("bf0100");
+  return tlv(37, word(0x12345678) + be(0) + tlv(88, body));
+}
+
 // Exercise the same poll handlers as the daemon, without relying on sleeps.
 void pressure(Controller &ac, const string &owner, const string &station) {
   Subscribers streams;
@@ -174,6 +183,13 @@ void pressure(Controller &ac, const string &owner, const string &station) {
   auto &reader = streams.readers.at(0);
   auto &pending = reader.pending;
   size_t bytes = pending.size();
+  // Maximal station count against a full client map and a backed-up watch.
+  // Only two rows have confirmed bindings. The other 198 are samples.
+  TriggerRows stations{{station,1},{addr(4159),1}};
+  for (int i = 0; i < 198; ++i) stations.emplace_back(addr(i),1);
+  ac.control(owner,msg(9,55,trigger(1,stations)));
+  require(ac.sequence == current+129 && pending.size() == bytes && !history.dirty &&
+          ac.clients.at(station).generation == generation, "trigger changed watch or history");
   streams.flush(ac);
   require(reader.offset && reader.offset < bytes, "watch did not back up");
   char chunk[16384];
@@ -220,7 +236,16 @@ void pressure(Controller &ac, const string &owner, const string &station) {
   require(!n && reply.size() == length && reply.back() == '\n', "short status");
   size_t rows = 0;
   auto status = J::parse(reply);
-  for (auto &ap : status.at("devices")) rows += ap.at("stations").size();
+  bool observed = false;
+  for (auto &ap : status.at("devices")) {
+    rows += ap.at("stations").size();
+    if (ap.at("identity") == owner) {
+      const auto &report = ap.at("neighbor_reports").at(0);
+      observed = report.at("source_match") == 2 && report.at("source_elsewhere") == 0 &&
+                 report.at("source_unknown") == 198;
+    }
+  }
+  require(observed, "missing trigger counts under backpressure");
   require(rows == 4096 && ac.events.size() <= 40, "incomplete status rows");
   for (auto &p : rpc.peers) p.deadline = 0;
   pump();

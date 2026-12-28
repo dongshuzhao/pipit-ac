@@ -461,12 +461,13 @@ try {
   assert.deepEqual(migrated[to].managed_slots,[]);
   const caps={source:'join',model_id:7,hardware:'2.0',mesh:true,trunk:false,
     cloud_upgrade:secret,radios:[{band_ghz:'5'},{band_ghz:'5'},{band_ghz:'2.4'}]};
-  const trigger={element:88,radio:1,age:119,station_rows:1,with_neighbors:1,observations:2,
+  const legacyTrigger={element:88,radio:1,age:119,station_rows:1,with_neighbors:1,observations:2,
     rssi_min:-72,rssi_max:-72,noise_floor:-96,load_pct:0};
+  const trigger={...legacyTrigger,source_match:0,source_elsewhere:1,source_unknown:0};
   const rrm={element:93,radio:1,age:0,neighbor_rows:1,with_samples:0,samples:0,
     rssi_min:null,rssi_max:null,neighbor_type:0};
   const joined={...state.devices[0],model:secret,hardware:'2.0',capabilities:caps,
-    neighbor_reports:[{...trigger,station:secret,bssid:secret},{...rrm,rssi_min:secret},
+    neighbor_reports:[{...trigger,station:secret,bssid:secret},{...rrm,rssi_min:secret,source_match:secret},
       null,{...trigger,age:120},{...rrm,radio:32},{...trigger,observations:13},
       {...rrm,samples:1},{...rrm,element:89},{...trigger,station_rows:secret}],
     vendor_elements:{87:2,88:0,89:secret,93:5,123:1,135:-1,136:2,155:1,156:7,999:secret}};
@@ -479,6 +480,16 @@ try {
   assert.deepEqual(inv.devices[0].roamingElements,{
     87:2,88:0,89:null,92:null,93:5,123:1,124:null,135:null,136:2,155:1,156:7,157:null});
   assert.deepEqual(inv.devices[0].neighborReports,[trigger,rrm]);
+  const samples=reports=>observer()({...state,devices:[{...joined,neighbor_reports:reports}]})
+    .devices[0].neighborReports;
+  const missingCounts={...legacyTrigger,source_match:null,source_elsewhere:null,source_unknown:null};
+  for (const r of [legacyTrigger,{...trigger,source_unknown:undefined},{...trigger,source_match:secret},
+    {...trigger,source_unknown:1},{...trigger,source_match:-1,source_unknown:1},
+    {...trigger,source_match:0.5,source_elsewhere:0.5}])
+    assert.deepEqual(samples([r]),[missingCounts]);
+  const zero={...trigger,station_rows:0,with_neighbors:0,observations:0,
+    source_elsewhere:0,rssi_min:null,rssi_max:null};
+  assert.deepEqual(samples([zero]),[zero]);
   assert.equal(inv.devices[2].neighborReports,null);
   assert.equal(snapshotDevice.neighborReports,null);
   const excess={...joined,neighbor_reports:Array(17).fill(trigger)};

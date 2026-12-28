@@ -621,12 +621,22 @@ function radioObservations(ap) {
 	const content = E('div',{},[
 		E('p',{class:'description'},[text(_('Latest AP reports from the last two minutes. RSSI and noise are signed values as reported. These reports cannot confirm a steering decision or a client move.'))])
 	]);
+	function sources(r) {
+		const counts = [r.source_match,r.source_elsewhere,r.source_unknown];
+		if (!counts.every(n=>Number.isInteger(n) && n >= 0 && n <= 200) ||
+		    r.station_rows > 200 || counts[0]+counts[1]+counts[2] !== r.station_rows)
+			return [null,null,null];
+		return counts;
+	}
 	if (triggers.length)
 		content.append(section(_('Roaming triggers (88)'),[
 			table([_('Radio ID'),_('Station rows'),_('With neighbors'),_('Neighbor entries'),
 				_('Station RSSI'),_('Load (%)'),_('Noise floor'),_('Age (s)')],
 				triggers.map(r=>[r.radio,r.station_rows,r.with_neighbors,r.observations,
-					range(r),r.load_pct,r.noise_floor,r.age]))
+					range(r),r.load_pct,r.noise_floor,r.age])),
+			E('p',{class:'description'},[text(_('Pipit compares each row with associations confirmed before this event. Unknown includes unmapped radio or WLAN IDs. These counts cannot confirm stock admission decisions or 802.11k/v/r outcomes.'))]),
+			table([_('Radio ID'),_('AP and slot match'),_('Different AP or slot'),_('Unknown')],
+				triggers.map(r=>[r.radio,...sources(r)]),_('Association check at receipt'))
 		]));
 	if (neighbors.length)
 		content.append(section(_('RRM neighbor measurements (93)'),[

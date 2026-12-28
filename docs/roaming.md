@@ -63,7 +63,7 @@ The standard and 易展 XAP3000GI builds and the standard XAP1807GC-PoE/DC have 
 
 | Element | Direction and purpose | What Pipit can observe |
 | --- | --- | --- |
-| 88 | AP → AC, roaming trigger on a radio | Load, noise floor, station rows, rows with neighbors, observation count and station RSSI range. Each row may have zero neighbors. |
+| 88 | AP → AC, roaming trigger on a radio | Load, noise floor, station rows, local source counts, rows with neighbors, observation count and station RSSI range. Each row may have zero neighbors. |
 | 89 | AC → AP, calculated candidate list | The [offline result reader](#inspect-a-stock-candidate-list) counts explicit radio selections and distinguishes current and other APs. There is no live sender. |
 | 93 | AP → AC, radio resource management (RRM) neighbor measurements | Neighbor type code, rows, rows with samples, total samples and sample RSSI range. These are separate from station triggers. |
 
@@ -84,6 +84,22 @@ These steps explain the observed control flow. Exact rate estimation, signal con
 Open **Access points → Details → Radio observations** on a connected AP. The tab shows the fresh samples available when you open the dialog. Reopen it for a new snapshot. The tables show separate station and RRM ranges. RSSI and noise are signed wire values, including any device-specific sentinel values. The type code has no assigned band or channel meaning in Pipit. A zero count comes from a complete report. A missing table, null range or expired sample cannot establish that there are no neighbors.
 
 The same aggregates appear under `devices[].neighbor_reports` in local status and `devices[].neighborReports` in the sanitized lab snapshot. Each sample has an element number, local radio ID and age in seconds. See the [record layout and retention limits](protocol.md#neighbor-telemetry). The controller does not request reports, identify nearby APs in the summary, feed these values into the planner, change admission or issue steering commands.
+
+### Local source check for element 88
+
+Pipit compares each station row with the [confirmed associations](architecture.md#station-ownership) it had just before processing the complete event. The R5010 handler compares the reporting AP, the radio ID in the trigger header and the WLAN ID in the station row. Pipit uses those IDs directly with its own effective WLAN slots. An SSID, band or neighbor address cannot substitute for a slot.
+
+| Status and snapshot field | Radio observations | What Pipit knew at receipt |
+| --- | --- | --- |
+| `source_match` | AP and slot match | The station had a confirmed binding to the reporting AP, radio and WLAN slot. |
+| `source_elsewhere` | Different AP or slot | The reported slot was active on the reporting AP, but the confirmed binding was on another AP or another active slot, including another radio. |
+| `source_unknown` | Unknown | The reported slot could not be mapped or the station lacked a qualifying binding. Examples include Probe, sample-only observations, departures still displayed during the grace period and inactive WLANs. |
+
+These counts sum to `station_rows`. Each row counts once, including repeated rows and rows without neighbors. An empty report gives three zeros. Missing or inconsistent counts, including status from an older build, appear as dashes in LuCI and nulls in a sanitized snapshot.
+
+For example, after a client moves from wired AP A to B, a delayed trigger from A can count the row as elsewhere. A later return to A does not change that sample. A join or departure in the same event takes effect after the comparison, regardless of element order. Cached retries retain the original evidence even when admission rules change. A new report uses the bindings available at its own receipt.
+
+This diagnostic cannot establish what the stock AC would have admitted, whether it selected a neighbor or whether a k/v/r exchange succeeded. It has no effect on ownership, replies, admission or channel planning. Evaluate elements 89 and 93 independently.
 
 ### Inspect a stock candidate list
 

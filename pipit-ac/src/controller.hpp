@@ -72,6 +72,11 @@ struct AP : APSettings {
     session.reset();
   }
   bool online() const { return session && session->ready(); }
+  Nets associationNets(const Config &cfg, const string &id) const {
+    if (!online() || !session->configured || driver == "probe")
+      return {};
+    return cfg.merge(profiles, id, minute);
+  }
 };
 struct Client {
   string owner, ip, ip6, service;
@@ -87,6 +92,7 @@ struct Client {
   string previousAP, previousSlot;
   long movedAt = 0, seen5 = 0, signalAt = 0;
   unsigned moves = 0;
+  bool confirmed() const { return heard && !left && generation && mapped; }
 };
 struct Controller {
   Config cfg;
@@ -772,18 +778,48 @@ struct Controller {
   J associations() {
     J active = J::array();
     for (auto &[id, a] : aps) {
-      if (!a.online() || !a.session->configured || a.driver == "probe")
-        continue;
-      auto nets = cfg.merge(a.profiles, id, a.minute);
+      auto nets = a.associationNets(cfg, id);
+      if (nets.empty()) continue;
       for (auto &[addr, c] : clients) {
-        if (c.owner != id || !c.heard || c.left || !c.generation || !c.mapped ||
-            !nets.count(c.service))
+        if (c.owner != id || !c.confirmed() || !nets.count(c.service))
           continue;
         active.push_back(binding(addr, c, nets.at(c.service)));
       }
     }
     return {{"instance", instance}, {"sequence",sequence}, {"associations", move(active)}};
   }
+  // Element 88 uses the same eligibility as associations(). During parsing
+  // clients is still the pre-event map. Resolve only referenced APs and keep
+  // just their effective slot names for the lifetime of this event.
+  struct TriggerLookup {
+    const Controller &ac;
+    const string &reporter;
+    map<string, set<string>> slots;
+
+    bool active(const string &id, const string &key) {
+      auto [it, inserted] = slots.try_emplace(id);
+      if (inserted) {
+        auto peer = ac.aps.find(id);
+        if (peer != ac.aps.end())
+          for (const auto &net : peer->second.associationNets(ac.cfg, id))
+            it->second.insert(net.first);
+      }
+      return it->second.count(key);
+    }
+
+    using Source = NeighborReports::Source;
+    Source operator()(const string &addr, unsigned radio, unsigned wlan) {
+      auto it = ac.clients.find(addr);
+      if (it == ac.clients.end() || !it->second.confirmed())
+        return Source::Unknown;
+      const auto &client = it->second;
+      const auto key = slot(radio, wlan);
+      if (!active(reporter, key) || !active(client.owner, client.service))
+        return Source::Unknown;
+      return client.owner == reporter && client.service == key
+                 ? Source::Match : Source::Elsewhere;
+    }
+  };
   J call(const J &r, time_t wall = time(nullptr)) {
     string op = val(r, "method"), id = val(r, "identity"), v = val(r, "value");
     if (op == "status")
@@ -1194,6 +1230,7 @@ struct Controller {
     vector<Session::Cached::Admission> decisions;
     vector<StationEvent> newJoins;
     unsigned newRefusals = 0;
+    TriggerLookup sources{*this, id, {}};
     EventBatch batch(m, [&](const StationEvent &e) {
       bool allowed = !refuse(e);
       bool recorded = false;
@@ -1209,7 +1246,7 @@ struct Controller {
       }
       decisions.push_back({allowed, recorded || allowed});
       return !allowed;
-    });
+    }, retry ? NeighborReports::SourceCheck{} : ref(sources));
     if (retry) {
       // Re-evaluate the wire answer without replaying moves, departures,
       // metrics or joins already observed in this exact request.

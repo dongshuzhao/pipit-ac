@@ -1527,3 +1527,15 @@ msgstr "样本数"
 
 msgid "Sample RSSI"
 msgstr "样本 RSSI"
+
+msgid "AP and slot match"
+msgstr "接入点和槽位均匹配"
+
+msgid "Different AP or slot"
+msgstr "接入点或槽位不同"
+
+msgid "Association check at receipt"
+msgstr "收到报告时的关联核对"
+
+msgid "Pipit compares each row with associations confirmed before this event. Unknown includes unmapped radio or WLAN IDs. These counts cannot confirm stock admission decisions or 802.11k/v/r outcomes."
+msgstr "Pipit 将每条记录与本次事件前已确认的关联进行核对。无法映射射频或 WLAN ID 的记录计入“未知”。这些计数无法确认原厂控制器的准入决策或 802.11k/v/r 的执行结果。"

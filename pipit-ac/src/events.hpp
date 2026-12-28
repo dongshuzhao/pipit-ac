@@ -214,7 +214,8 @@ struct EventBatch {
     return true;
   }
 
-  EventBatch(const string &m, function<bool(const StationEvent &)> blocked) : deny(move(blocked)) {
+  EventBatch(const string &m, function<bool(const StationEvent &)> blocked,
+             const NeighborReports::SourceCheck &check = {}) : deny(move(blocked)) {
     const auto type = wide(m, 8);
     if (type != 9 && type != 13) return;
     for (auto &[k, b] : fields(m, 16)) {
@@ -234,7 +235,7 @@ struct EventBatch {
       // Only the zero-reserved AP event envelope is evidenced for 88/93.
       // Echoes, other wrappers and AC-originated 89 remain counts only.
       if (p == 88 || p == 93) {
-        if (type == 9 && num(b, 4) == 0 && !neighbors.read(p, v))
+        if (type == 9 && num(b, 4) == 0 && !neighbors.read(p, v, check))
           ++rejected;
         continue;
       }

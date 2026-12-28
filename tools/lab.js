@@ -171,6 +171,15 @@ function neighborReports(d) {
     const haveSignal=trigger?rows:entries;
     const sample={element:r.element,radio:r.radio,age:r.age,
       rssi_min:haveSignal?signed(r.rssi_min):null,rssi_max:haveSignal?signed(r.rssi_max):null};
+    if (trigger) {
+      // Old status and inconsistent counts cannot establish even a zero.
+      const {source_match,source_elsewhere,source_unknown}=r;
+      const valid=[source_match,source_elsewhere,source_unknown].every(v=>uint(v,rows)) &&
+        source_match+source_elsewhere+source_unknown===rows;
+      sample.source_match=valid?source_match:null;
+      sample.source_elsewhere=valid?source_elsewhere:null;
+      sample.source_unknown=valid?source_unknown:null;
+    }
     result.push(trigger ? {...sample,load_pct:uint(r.load_pct,100)?r.load_pct:null,
       noise_floor:signed(r.noise_floor),station_rows:rows,with_neighbors:populated,observations:entries} :
       {...sample,neighbor_type:uint(r.neighbor_type,255)?r.neighbor_type:null,

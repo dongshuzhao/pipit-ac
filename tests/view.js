@@ -396,7 +396,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	currentAP.scheduled_off=['radio1_wlan2'];
 	currentAP.recovery={ready:false,set:['radio1_wlan1'],delete:['radio1_wlan2']};
 	currentAP.provision_failure={step:'wireless',completed:1,skipped:2,code:3};
-	const trigger={element:88,radio:1,age:119,station_rows:2,with_neighbors:1,observations:3,
+	const trigger={element:88,radio:1,age:119,station_rows:7,with_neighbors:1,observations:3,
+		source_match:4,source_elsewhere:1,source_unknown:2,
 		rssi_min:-74,rssi_max:-60,noise_floor:-96,load_pct:0};
 	const neighbors={element:93,radio:2,age:0,neighbor_type:5,neighbor_rows:2,with_samples:0,
 		samples:0,rssi_min:null,rssi_max:null};
@@ -412,10 +413,13 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(!observations.hidden && observations.textContent.includes('Roaming triggers (88)'));
 	assert(observations.textContent.includes('RRM neighbor measurements (93)'));
 	assert(observations.textContent.includes('cannot confirm a steering decision'));
+	assert(observations.textContent.includes('AP and slot match') && observations.textContent.includes('Different AP or slot'));
+	assert(observations.textContent.includes('confirmed before this event'));
+	assert(observations.textContent.includes('cannot confirm stock admission decisions'));
 	assert.equal(observations.querySelectorAll('button').length,0);
 	assert.deepEqual(observations.querySelectorAll('tbody').map(t=>t.querySelectorAll('tr')
 		.map(row=>row.children.map(cell=>cell.textContent))),[
-		[['1','2','1','3','-74 … -60','0','-96','119']],[['2','5','2','0','0','–','0']]
+		[['1','7','1','3','-74 … -60','0','-96','119']],[['1','4','1','2']],[['2','5','2','0','0','–','0']]
 	]);
 	dialogTabs()[2].click();
 	assert(!dialogPanes()[2].hidden && dialogPanes()[2].textContent.includes('AP traffic history'));
@@ -442,6 +446,14 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(modal.textContent.includes('-63'));
 	delete currentAP.multi_link_requests;
 	delete currentAP.statistics;
+	// Missing or inconsistent counts stay distinct from a measured zero.
+	currentAP.neighbor_reports=[{...trigger,source_match:undefined},{...trigger,radio:2,source_unknown:3},
+		{...trigger,radio:3,source_match:0,source_elsewhere:0,source_unknown:7}];
+	tree.button('Details').click();
+	assert.deepEqual(dialogPanes().at(-1).querySelectorAll('tbody')[1].querySelectorAll('tr')
+		.map(row=>row.children.map(cell=>cell.textContent)),[
+		['1','–','–','–'],['2','–','–','–'],['3','0','0','7']
+	]);
 	currentAP.neighbor_reports=[{...trigger,age:120},{...neighbors,age:-1},{...trigger,element:89}];
 	tree.button('Details').click();
 	assert(!dialogTabs().some(t=>t.textContent==='Radio observations'));
@@ -1180,6 +1192,9 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 		const ap={...limited,capabilities:{source:'join',radios}};
 		assert.deepEqual(policy.serviceWarnings(ap,{auth:'sae-mixed'},'1'),['Check the reported band assignment.']);
 	}
+	const reporting={...measuredAP,neighbor_reports:[{element:88,radio:1,age:0,load_pct:99,
+		station_rows:100,source_match:70,source_elsewhere:20,source_unknown:10,rssi_max:-42}]};
+	assert.deepEqual(policy.planRows([reporting]),policy.planRows([measuredAP]));
 	const measure=()=>policy.planRows([measuredAP]).radios[0];
 	assert.equal(measure().measured,6);
 	assert.equal(measure().load,0);

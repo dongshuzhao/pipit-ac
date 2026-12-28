@@ -153,7 +153,9 @@ The [offline analyzer](docs/roaming.md#passive-management-frame-analyzer) separa
 
 ## Stock neighbor selection and read-only telemetry
 
-The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neighbors) separates station triggers (88), candidate lists (89) and RRM measurements (93). Bounded AP summaries and offline result inspection are simulation tested. Next, check which reports appear without stock controller configuration on wired standard and 易展 APs. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
+The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neighbors) separates station triggers (88), candidate lists (89) and RRM measurements (93). Bounded AP summaries, the [local source check for 88](docs/roaming.md#local-source-check-for-element-88) and offline result inspection are simulation tested. The check separates matching, elsewhere and unknown rows before event processing. It cannot establish stock admission or k/v/r outcomes.
+
+Next, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
 
 ## Keep integrations separate
 

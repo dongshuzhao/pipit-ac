@@ -118,6 +118,10 @@ The [stock decision path](roaming.md#how-the-stock-controller-chooses-neighbors)
 
 A decoder checks every nested length and the final offset before replacing a sample. A rejected body increments the session rejection count. Other valid elements in the event remain independent. The generic event reply is unchanged. Limits on the underlying CAPWAP message and fragment assembly still apply.
 
+For 88, the header radio (byte 0) and the station WLAN (byte 6 within that row) use the same IDs as the single-link association request. Resolve the pair directly against enabled slots after AP targeting, profile relocation and scheduling. Never apply the zero-based type 118 index or infer a band from the row. A zero, out-of-range or inactive slot and a zero or group station address are unknown.
+
+The [source counts](roaming.md#local-source-check-for-element-88) use the pre-event client map. A lookup requires the same live, configured, non-Probe owner, active service and confirmed client as `associations()`. Only slot names for referenced APs are cached during parsing. The sample stores two counts and derives the unknown count from the total. No client list is copied and no station or neighbor addresses enter the summary. The existing exact-request retry cache covers up to eight requests for ten seconds. Beyond that cache an identical event can be a new observation.
+
 Status retains the latest 88 per radio and the latest 93 per radio and neighbor type, at most eight keys for each element per session. A ninth distinct key evicts the oldest of that element. Only online samples aged 0–119 seconds appear. A fresh join or provisioning cycle clears the summaries. Reports during pending provisioning and cached retries do not refresh them. They have no persistent history, station ownership or command effects. The RSSI range is null when there are no stations (88) or no samples (93). Load above 100 is null.
 
 ## Radio operational state

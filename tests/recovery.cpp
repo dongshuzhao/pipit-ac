@@ -205,6 +205,23 @@ void matrix(const string &path, bool modern) {
        << " steps x 5 cases passed" << endl;
 }
 
+using churn::trigger;
+using churn::TriggerRows;
+
+void checkSources(const Session &s, unsigned radio, unsigned match, unsigned elsewhere,
+                  unsigned unknown) {
+  J device;
+  s.neighbors.appendTo(device, nowSec());
+  for (const auto &r : device.at("neighbor_reports"))
+    if (r.at("element") == 88 && r.at("radio") == radio) {
+      require(r.at("source_match") == match && r.at("source_elsewhere") == elsewhere &&
+              r.at("source_unknown") == unknown && r.at("station_rows") == match+elsewhere+unknown,
+              "incorrect trigger source counts");
+      return;
+    }
+  throw runtime_error("missing trigger report");
+}
+
 // Drive policy time independently of the monotonic retransmission TTL.
 void midnight(const string &path, bool modern) {
   constexpr time_t midnightUTC = 1704672000; // Monday, 2024-01-08
@@ -246,7 +263,10 @@ void midnight(const string &path, bool modern) {
   auto join = [&](string addr, int index) {
     return tlv(37,word(0x12345678)+be(2)+tlv(2,be(256+index)+rawmac(addr)+word(-48)+word(0)));
   };
-  const auto mixed = msg(9,40,join(one,2)+join(two,2));
+  // Neither a join earlier in this event nor a later approval on a
+  // policy recheck may qualify a row at first receipt.
+  const auto report = trigger(1, {{one,2},{two,2}});
+  const auto mixed = msg(9,40,join(one,2)+report+join(two,2));
   auto decisions = [&](const string &request) {
     for (auto &cached : s.recent)
       if (cached.request == request) {
@@ -259,6 +279,7 @@ void midnight(const string &path, bool modern) {
   };
   ac.control(id,mixed,midnightUTC-1);
   require(decisions(mixed)==vector<unsigned>{0,37},"initial admission");
+  checkSources(s,1,0,0,2);
   ac.control(id,msg(9,41,join(one,1)),midnightUTC-1);
   auto gen = ac.clients.at(one).generation;
   auto stable = [&]() {
@@ -272,12 +293,17 @@ void midnight(const string &path, bool modern) {
   ac.control(id,mixed,midnightUTC);
   require(decisions(mixed)==vector<unsigned>{37,0} && ac.clients.at(two).mapped,
           "replacement policy missed");
+  checkSources(s,1,0,0,2);
+  // A fresh report sees one on the base slot and two on the relocated slot.
+  ac.control(id,msg(9,45,report),midnightUTC);
+  checkSources(s,1,1,1,0);
   ac.reload(settings("Night",one),midnightUTC);
   ac.control(id,mixed,midnightUTC);
   require(s.q.empty() && decisions(mixed)==vector<unsigned>{0,37},"allowlist reload");
   bool editsSafe = stable();
   ac.control(id,mixed,midnightUTC);
   require(s.duplicates && s.recent.size()<=8,"missing retransmission cache");
+  checkSources(s,1,1,1,0);
   // The first request for a third station was denied. A new successful
   // join elsewhere must win even if a later edit permits the old request.
   const string three = "02:00:00:00:00:13";
@@ -320,6 +346,11 @@ void midnight(const string &path, bool modern) {
           ap.at(foreign)=="External","wrong slot removed");
   ac.updateWindow(id,a,Window::current(midnightUTC+60),22);
   require(s.q.empty(),"duplicate scheduled deletion");
+  // Confirmed on the base slot, but the reported slot has closed.
+  ac.control(id,msg(9,46,join(one,1)),midnightUTC+60);
+  require(ac.associations()["associations"].size()==1,"missing base association");
+  ac.control(id,msg(9,47,report),midnightUTC+60);
+  checkSources(s,1,0,0,2);
 }
 
 // One real controller tick fans out to four independent in-memory peers.
@@ -938,6 +969,8 @@ void neighborBounds() {
   add(93, rrm + neighbors, 101);
   auto rows = read(session, 101);
   require(rows.size() == 2 && rows[0]["station_rows"] == 200 &&
+          rows[0]["source_match"] == 0 && rows[0]["source_elsewhere"] == 0 &&
+          rows[0]["source_unknown"] == 200 && !rows[1].contains("source_unknown") &&
           rows[0]["observations"] == 12 && rows[0]["with_neighbors"] == 1 &&
           rows[0]["rssi_min"] == -128 && rows[0]["load_pct"].is_null() &&
           rows[1]["neighbor_rows"] == 32 && rows[1]["samples"] == 255 &&
@@ -970,6 +1003,66 @@ void neighborBounds() {
           rows[1]["samples"] == 0 && rows.back()["observations"] == 0,
           "unbounded or mixed neighbor reports");
   cout << "Neighbor telemetry bounds and expiry passed" << endl;
+}
+
+void triggerSources(const string &path) {
+  const string one = "02:00:00:00:00:11", two = "02:00:00:00:00:12",
+               sample = "02:00:00:00:00:13", unmapped = "02:00:00:00:00:14";
+  // Identical SSIDs on two radios. Only the endpoint and confirmed
+  // ownership qualify, even for a known client or a repeated station row.
+  Controller ac(config(network(first,"Home"),network(slot(2,1),"Home")),path,"");
+  auto &a = ac.aps[id];
+  a.driver = "modern";
+  auto &s = connectAP(ac,id);
+  s.started = s.configured = true;
+  ac.station(id,{Evidence::Join,one,1,1});
+  ac.station(id,{Evidence::Join,two,2,1});
+  ac.station(id,{Evidence::Sample,sample,1,1});
+  ac.station(id,{Evidence::Join,unmapped,1,2});
+  auto before = ac.sequence;
+  require(ac.associations()["associations"].size()==2,"unexpected initial ownership");
+  TriggerRows rows{{one,1},{two,1},{sample,1},{unmapped,1},{one,0},{two,2},{one,255}};
+  rows.resize(200,{one,1});
+  ac.control(id,msg(9,1,trigger(1,rows)));
+  checkSources(s,1,194,1,5);
+  ac.control(id,msg(9,2,trigger(2,{{one,1},{two,1}})+trigger(0,{{one,1}})));
+  checkSources(s,2,1,1,0);
+  checkSources(s,0,0,0,1);
+  require(ac.sequence==before && ac.clients.size()==4 && !s.declined && !s.rejected &&
+          s.q.empty() && s.recent.back().response==msg(10,2,tlv(33,word(0))),
+          "trigger changed client state or reply");
+
+  // Leave precedes the report on the wire, but both use pre-event ownership.
+  const auto leave = tlv(37,word(0x12345678)+be(3)+tlv(3,be(257)+rawmac(one)));
+  const auto report = trigger(1,{{one,1}});
+  ac.control(id,msg(9,3,leave+report));
+  checkSources(s,1,1,0,0);
+  require(ac.clients.at(one).left && ac.sequence==before+1,"departure missing");
+  ac.control(id,msg(9,4,report));
+  checkSources(s,1,0,0,1);
+  // A cached departure cannot replace the newer observation.
+  ac.control(id,msg(9,3,leave+report));
+  checkSources(s,1,0,0,1);
+  require(ac.associations()["associations"].size()==1 && ac.sequence==before+1 &&
+          !fs::exists(path),"trigger persisted or revived a departed client");
+  // Moving to the exact same slot on another AP must still count as
+  // elsewhere. A stale client row alone cannot qualify a closed owner.
+  const string other = "02:00:00:00:00:02";
+  auto &b = ac.aps[other];
+  b.driver = "modern";
+  auto &peer = connectAP(ac,other);
+  peer.started = peer.configured = true;
+  ac.station(other,{Evidence::Join,two,2,1});
+  const auto old = trigger(2,{{two,1}});
+  ac.control(id,msg(9,5,old));
+  checkSources(s,2,0,1,0);
+  require(ac.associations()["associations"].at(0)["ap"]==other,"same-slot move lost");
+  b.closeSession("closed");
+  require(ac.clients.at(two).mapped && ac.associations()["associations"].empty(),
+          "closed owner fixture");
+  ac.control(id,msg(9,6,old));
+  checkSources(s,2,0,0,1);
+  cout << "Trigger source comparison and departure passed" << endl;
 }
 
 // Send complete synthetic datagrams through discovery and DTLS dispatch.
@@ -1474,6 +1567,7 @@ int main(int argc, char **argv) {
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
     if (argc == 3) {
       neighborBounds();
+      triggerSources(path);
       for (auto driver : {"legacy","modern","probe"}) dispatchTypes(path,driver);
       for (bool modern : {false,true})
         for (unsigned code : {0u,3u}) retiredReply(path,modern,code);
