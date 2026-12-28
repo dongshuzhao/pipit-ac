@@ -70,6 +70,36 @@ J capabilityReport(const string &v) {
   return report;
 }
 
+// R5010 inspects three bits in outer Join element 50. Keep just those bits
+// for this session, independent of database reports and discovery fallback.
+struct RoamingJoin {
+  bool present = false, ft18 = false, control25 = false, extra53 = false;
+};
+
+RoamingJoin readRoamingJoin(const string &m) {
+  RoamingJoin flags;
+  // Validate the whole element list, including the tail. A duplicate,
+  // wrong size or truncated item makes the observation ambiguous.
+  for (size_t p = 16; p < m.size();) {
+    if (m.size() - p < 4)
+      return {};
+    const auto type = num(m, p), length = num(m, p + 2);
+    p += 4;
+    if (length > m.size() - p)
+      return {};
+    if (type == 50) {
+      if (flags.present || length != 16)
+        return {};
+      auto bit = [&](unsigned i) {
+        return (wide(m, p + 4 * (i / 32)) & (1u << (i % 32))) != 0;
+      };
+      flags = {true, bit(18), bit(25), bit(53)};
+    }
+    p += length;
+  }
+  return flags;
+}
+
 // Optional telemetry must never interrupt the handshake.
 J readCapabilities(const string &m, size_t start, unsigned &invalid) {
   J result;

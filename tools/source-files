@@ -52,6 +52,8 @@ luci-app-pipit/htdocs/luci-static/resources/pipit/catalog.js
 luci-app-pipit/htdocs/luci-static/resources/pipit/dashboard.css
 luci-app-pipit/htdocs/luci-static/resources/pipit/logo.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/policy.js
+luci-app-pipit/htdocs/luci-static/resources/pipit/roaming-profiles.json
+luci-app-pipit/htdocs/luci-static/resources/pipit/roaming.js
 luci-app-pipit/htdocs/luci-static/resources/view/pipit.js
 luci-app-pipit/po/zh_Hans/pipit.po
 luci-app-pipit/po/zh_Hant/pipit.po
@@ -136,6 +138,7 @@ screenshots/radio-override.png
 screenshots/wireless-networks.png
 tests/churn.hpp
 tests/lab-air.js
+tests/lab-profiles.js
 tests/lab.js
 tests/memory-peer.hpp
 tests/metrics.cpp
@@ -154,6 +157,7 @@ tools/ci-openwrt.sh
 tools/lab-air.js
 tools/lab-pcap.js
 tools/lab-plans.js
+tools/lab-profiles.js
 tools/lab-sim.js
 tools/lab.js
 tools/package-static.sh

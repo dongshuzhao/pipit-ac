@@ -708,6 +708,7 @@ function capture(le, frames) {
 }
 try {
   require("./lab-air")(dir,run);
+  require("./lab-profiles")(run,secret);
   state.devices[0].dtls = {attempts: 2, failures: 1, timeouts: 0,
     current: {state:'established',stage:'finished',client_version:'DTLSv1.2',elapsed_ms:30},
     last_failure: {attempt:1,state:'failed',stage:'certificate',reason:'certificate',
@@ -718,6 +719,18 @@ try {
   assert.equal(snapshot.temporary_blocks,1);
   const snapshotDevice = snapshot.devices[0];
   assert.equal(snapshotDevice.awaiting_discovery,false);
+  assert.equal(snapshotDevice.roamingJoin,null);
+  const currentFlags=(flags,override={},passive=false)=>observer()({...state,discovery_only:passive,
+    devices:[{...state.devices[0],roaming_join:flags,...override}]}).devices[0].roamingJoin;
+  for(const ft18 of [false,true])for(const control25 of [false,true])for(const extra53 of [false,true]){
+    const bits={ft18,control25,extra53};
+    assert.deepEqual(currentFlags({...bits,private:secret}),bits);
+    assert.equal(currentFlags(bits,{connected:false}),null);
+    assert.equal(currentFlags(bits,{status:'pending'}),null);
+    assert.equal(currentFlags(bits,{},true),null);
+    for(const invalid of [secret,null,0,undefined])
+      assert.equal(currentFlags({...bits,extra53:invalid}),null);
+  }
   const waiting=observer()({...state,devices:[{...state.devices[0],connected:false,awaiting_discovery:true}]});
   assert.equal(waiting.devices[0].awaiting_discovery,true);
   assert(!JSON.stringify(waiting).includes(secret));

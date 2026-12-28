@@ -171,13 +171,13 @@ Next offline, verify the remaining 87 settings and preservation of unrelated fie
 
 ## LuCI roaming and radio planning
 
-**Roaming** follows **Wireless networks** in LuCI. The [read-only page](docs/openwrt.md#roaming) shows fresh AP reports alongside the last recorded change for each mapped client. Keep these observations independent. Keep AP details available and require [E41–E44](docs/checklist.md#first-stable-release) for k/v/r.
+**Roaming** follows **Wireless networks** in LuCI. Its [local compatibility preview](docs/openwrt.md#roaming) lets an administrator check 802.11k, v and r independently. Keep the selection in the current page across polls, separate from UCI and live settings. The read-only view shows the checks without switches. Preserve AP details, separate 88 and 93 reports and the latest confirmed mapping change.
 
-Keep the R5010 split between roaming policy and radio planning. Add basic k/v/r controls, separate band thresholds and advanced timing or exclusion rules only as their dependencies, application and rollback are verified. Existing signal warnings and per-radio settings cannot establish a roaming policy.
+Keep [firmware evidence](docs/roaming.md#compare-wired-builds) separate from the AP’s current Join report and from hardware results. Use exact product, revision and build comparisons. Related builds provide hints only. A wider survey can extend the records one build at a time. Keep all writes off until the transaction and rollback are verified. Add band thresholds, timing and exclusions only with evidence for each setting. Existing signal warnings and per-radio settings cannot establish a roaming policy. Require [E41–E44](docs/checklist.md#first-stable-release) for k/v/r.
 
 Keep the `plan` tab ID and **Channel planner** label for channel previews and [manual TX trials](docs/openwrt.md#tx-power-trials). Rename it to **Radio optimization** (射频调优 / 射頻調校) when automatic power management is implemented. Update the label, translations, documentation and tests together.
 
-R5010 displays one current network mode on both pages. Pipit has no verified source for it. Never derive it from a planning strategy. Once available, show the same reported status on both pages. Reserve a single setting under **Controller** if configuration is supported.
+**Channel planner is the only home for network mode**, including both reported status and any future control. Keep it there through the rename. Omit it from Roaming and Controller. Pipit has no verified source or reversible writer for network mode. Never infer it from a local planner strategy.
 
 ## Stock neighbor selection and read-only telemetry
 

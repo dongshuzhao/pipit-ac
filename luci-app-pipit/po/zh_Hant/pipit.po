@@ -1579,35 +1579,14 @@ msgstr "目前已確認關聯的用戶端尚無切換紀錄。"
 msgid "Latest change per connected client with a confirmed mapping. The count includes slot changes on the same AP."
 msgstr "每個已確認關聯的線上用戶端僅顯示最近一次切換。切換次數包含同一存取點內的槽位變化。"
 
-msgid "802.11k/v/r readiness"
-msgstr "802.11k/v/r 支援狀態"
-
-msgid "Pipit cannot yet configure or verify these features. An AP report or a client move alone cannot confirm them."
-msgstr "Pipit 目前無法設定或驗證這些功能。僅憑存取點報告或用戶端切換紀錄無法確認功能是否生效。"
-
-msgid "Feature"
-msgstr "功能"
-
-msgid "Required evidence on two wired APs"
-msgstr "使用兩個有線存取點所需的驗證依據"
-
 msgid "802.11k Neighbor Report"
 msgstr "802.11k 鄰居報告"
-
-msgid "A matched reply lists the other AP as a usable neighbor."
-msgstr "與請求相符的回覆中將另一個存取點列為可用鄰居。"
 
 msgid "802.11v BSS Transition Management"
 msgstr "802.11v BSS 轉換管理"
 
-msgid "Match requests and responses for acceptance and refusal. Check movement to the target separately."
-msgstr "分別核對用戶端接受和拒絕時的請求與回應。另行確認用戶端是否切換到目標存取點。"
-
 msgid "802.11r Fast Transition"
 msgstr "802.11r 快速 BSS 轉換"
-
-msgid "Confirm a successful FT reassociation with the target AP using an FT authentication suite."
-msgstr "確認用戶端使用 FT 驗證套件成功與目標存取點完成 FT 重新關聯。"
 
 msgid "Resume LuCI polling to refresh roaming data."
 msgstr "請恢復 LuCI 輪詢以更新漫遊資料。"
@@ -1623,3 +1602,189 @@ msgstr "以下報告均在上次更新前兩分鐘內收到。用戶端項目可
 
 msgid "Controller status unavailable. See Overview for details."
 msgstr "無法取得控制器狀態。請在「概覽」中查看詳細資訊。"
+
+msgid "Features to preview"
+msgstr "預覽功能"
+
+msgid "Local compatibility preview"
+msgstr "本機相容性預覽"
+
+msgid "Roaming compatibility"
+msgstr "漫遊相容性"
+
+msgid "Select features to check compatibility. This preview runs only on this page. It cannot read or change roaming settings."
+msgstr "選擇要檢查相容性的功能。預覽僅在本頁面執行，無法讀取或變更漫遊設定。"
+
+msgid "All three checks are shown for reference. Current settings and roaming results are unknown."
+msgstr "以下三項檢查僅供參考。目前設定和漫遊結果均未知。"
+
+msgid "Untested"
+msgstr "未測試"
+
+msgid "Passed"
+msgstr "已通過"
+
+msgid "Bit set"
+msgstr "已設為 1"
+
+msgid "Bit clear"
+msgstr "已設為 0"
+
+msgid "Differs from this build"
+msgstr "與此韌體版本不同的旗標位元"
+
+msgid "Firmware profiles unavailable"
+msgstr "無法載入韌體資料"
+
+msgid "Join product or revision missing"
+msgstr "加入報告中缺少產品 ID 或硬體版本"
+
+msgid "Incomplete firmware version"
+msgstr "韌體版本資訊不完整"
+
+msgid "Product or revision mismatch"
+msgstr "產品或硬體版本不符"
+
+msgid "No reviewed build"
+msgstr "尚無已分析的版本"
+
+msgid "Related build only"
+msgstr "僅有相關版本可供參考"
+
+msgid "Exact inventory match"
+msgstr "與裝置清單中的版本完全相符"
+
+msgid "Build listed, setup unknown"
+msgstr "已有版本紀錄，設定機制未知"
+
+msgid "Reference"
+msgstr "參考版本"
+
+msgid "Inventory"
+msgstr "裝置清單"
+
+msgid "Outside the usual R5010 delivery path."
+msgstr "不符合 R5010 的一般傳送條件。"
+
+msgid "Flag 18 is clear. R5010 may warn about FT."
+msgstr "旗標位元 18 為 0，R5010 可能會顯示 FT 警告。"
+
+msgid "Conflicting evidence. Verify model, edition and build."
+msgstr "資訊衝突。請核對型號、產品版本和韌體版本。"
+
+msgid "Check for a Join capability report (81). Discovery alone is insufficient."
+msgstr "請檢查加入時的能力報告（81）。僅憑探索資訊無法判斷。"
+
+msgid "Verify the version, build date and release on the AP."
+msgstr "請在存取點上核對版本號、建置日期和發行編號。"
+
+msgid "The reference build ignores FT changes. Check this build separately."
+msgstr "參考版本會忽略 FT 設定變更。請另行確認目前版本。"
+
+msgid "Check this build separately. The reference is only a hint."
+msgstr "請另行確認目前版本。相關版本僅供參考。"
+
+msgid "Review the exact wired firmware before relying on these features."
+msgstr "請先確認此韌體版本在有線存取模式下的行為。"
+
+msgid "11k · RRM setting only. Check for a usable neighbor reply."
+msgstr "11k · 僅確認 RRM 設定途徑。請檢查鄰居報告回應是否可用。"
+
+msgid "11k · Check that the neighbor reply includes the other AP."
+msgstr "11k · 請檢查鄰居報告回應是否包含另一個存取點。"
+
+msgid "11k · Setup unknown."
+msgstr "11k · 設定機制未知。"
+
+msgid "11v · Verify BTM responses on each WLAN."
+msgstr "11v · 請逐一確認各 WLAN 的 BTM 回應。"
+
+msgid "11v · Check which BSS the AP considers primary."
+msgstr "11v · 請確認存取點將哪個 BSS 視為主要 BSS。"
+
+msgid "11v · Setup unknown."
+msgstr "11v · 設定機制未知。"
+
+msgid "11r · This firmware path ignores both enable and disable."
+msgstr "11r · 此韌體設定途徑會忽略啟用和停用要求。"
+
+msgid "11r · Any SAE mode or WPA1-only mode forces FT off. Verify the FT suite."
+msgstr "11r · 啟用 SAE 或僅使用 WPA1 時會強制關閉 FT。請確認 FT 套件。"
+
+msgid "11r · Setup unknown."
+msgstr "11r · 設定機制未知。"
+
+msgid "Probe has no managed WLANs."
+msgstr "探測模式不管理 WLAN。"
+
+msgid "No confirmed WLAN layout available."
+msgstr "目前沒有已確認的 WLAN 指派資訊。"
+
+msgid "Confirmed WLAN slots"
+msgstr "已確認的 WLAN 槽位數"
+
+msgid "Conflicting evidence"
+msgstr "資訊衝突"
+
+msgid "RRM setting only"
+msgstr "僅確認 RRM 設定"
+
+msgid "Neighbor Report bit"
+msgstr "鄰居報告旗標位元"
+
+msgid "Main BSS required"
+msgstr "須為主要 BSS"
+
+msgid "Per-WLAN scope unknown"
+msgstr "能否依 WLAN 設定尚不確定"
+
+msgid "No effect"
+msgstr "設定不生效"
+
+msgid "Forced off if SAE is active"
+msgstr "SAE 生效時強制關閉"
+
+msgid "Forced off for WPA1 only"
+msgstr "僅使用 WPA1 時強制關閉"
+
+msgid "Verify FT suite"
+msgstr "確認 FT 套件"
+
+msgid "Check for SAE or WPA1 only"
+msgstr "檢查是否啟用 SAE 或僅使用 WPA1"
+
+msgid "AP compatibility"
+msgstr "存取點相容性"
+
+msgid "What to check"
+msgstr "檢查項目"
+
+msgid "Join flags (50)"
+msgstr "加入旗標位元（50）"
+
+msgid "Firmware comparison"
+msgstr "韌體比對"
+
+msgid "Hardware tests"
+msgstr "實機測試"
+
+msgid "AP or model"
+msgstr "存取點或型號"
+
+msgid "No connected access points."
+msgstr "目前沒有已連線的存取點。"
+
+msgid "R5010 checks bit 18 for FT warnings, 25 for ordinary delivery and 53 for an extra broadcast. No flag proves support. Verify the inventory build on the AP."
+msgstr "R5010 根據旗標位元 18 顯示 FT 警告，位元 25 用於一般傳送，位元 53 用於額外廣播。這些旗標均無法證明功能可用。請在存取點上核對清單中的韌體版本。"
+
+msgid "WLAN compatibility"
+msgstr "WLAN 相容性"
+
+msgid "Configured security"
+msgstr "設定的安全模式"
+
+msgid "AP or SSID"
+msgstr "存取點或 SSID"
+
+msgid "These are confirmed controller assignments. Check that each BSS is enabled on the AP. Driver security and client capabilities are unknown."
+msgstr "以下為已確認的控制器指派。請在存取點上檢查各 BSS 是否已啟用。驅動程式的實際安全模式和用戶端能力均未知。"

@@ -167,7 +167,11 @@ Open **Network → AP Controller → Roaming** with either read or write access.
 
 **Client movement** shows the latest recorded change for each connected client with a confirmed mapping, newest first. Filter by **Between APs** or **Within one AP**. The age is the time since the last change at refresh. The SSID belongs to the current slot. The previous SSID is unknown. Select **Details** to compare slots. This list can include changes between WLANs, so its counts can differ from the [offline same-network analysis](testing.md#e22--roaming-baseline).
 
-**802.11k/v/r readiness** lists the hardware evidence needed for each feature. Pipit has no live k/v/r controls or verified shared network mode. The strategy in **Channel planner** only affects its local preview.
+**Local compatibility preview** checks the features an administrator selects. Each checkbox adds a WLAN column. Clearing one removes it from the comparison. The initial empty selection says nothing about which features are enabled. Selections survive polls and tab changes until the page reloads. They never enter UCI or Save & Apply. Read-only users see all three checks without switches. No role can read or change live roaming settings here.
+
+- **AP compatibility** separates Join flags, [firmware comparisons](roaming.md#compare-wired-builds) and hardware tests. Verify the inventory build on the AP. A related build is a hint only. A mismatch requires investigation. No flag or firmware match proves operation.
+- **WLAN compatibility** uses the controller’s confirmed assignments for connected managed APs. Probe, pending changes, failed provisioning and deferred schedules cannot supply a confirmed layout. Each band and slot remains separate even for identical SSIDs. The table shows configured security. The AP’s actual BSS role, active security and client support remain unknown.
+- **Channel planner** is the sole location reserved for network mode status and control. Both await verification. The local strategy only affects the planner preview. The name will change to **Radio optimization** when automatic power management is implemented. The current TX trial is manual.
 
 ## Client movement
 

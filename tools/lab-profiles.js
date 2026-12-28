@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare reviewed metadata only. No scanning, vendor files or raw status.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
+const resources='../luci-app-pipit/htdocs/luci-static/resources/pipit/';
+const { createIndex } = require(resources+'roaming.js');
+
+let index;
+function profiles() {
+  if (!index) {
+    const file=path.join(__dirname,resources,'roaming-profiles.json');
+    const info=fs.lstatSync(file);
+    if (!info.isFile() || info.size>65536) throw Error();
+    index=createIndex(JSON.parse(fs.readFileSync(file,'utf8')));
+    if (!index) throw Error();
+  }
+  return index.byId;
+}
+
+function describe(left,right) {
+  const all=profiles();
+  if (left===undefined) return {schema:1,controller:'r5010',profiles:[...all.values()]};
+  const a=all.get(left);
+  if (!a) throw Error();
+  if (right===undefined) return a;
+  const b=all.get(right);
+  if (!b) throw Error();
+  const differences={};
+  for (const key of ['source','join.ft18','join.control25','join.extra53',
+    'setup.k','setup.v','setup.r','hardware.k','hardware.v','hardware.r']) {
+    const value=p=>key.split('.').reduce((obj,k)=>obj?.[k]??null,p);
+    const before=value(a), after=value(b);
+    if (!isDeepStrictEqual(before,after)) differences[key]=[before,after];
+  }
+  return {controller:'r5010',left,right,sameProductAndRevision:a.product===b.product && a.revision===b.revision,
+    differences};
+}
+
+module.exports = { profiles, describe };

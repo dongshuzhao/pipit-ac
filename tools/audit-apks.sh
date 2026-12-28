@@ -33,10 +33,12 @@ for archive do
     fi
   done
 done
-for asset in view/pipit.js pipit/policy.js pipit/catalog.js pipit/dashboard.css pipit/ap-generic.svg pipit/logo.svg; do
+for asset in view/pipit.js pipit/policy.js pipit/catalog.js pipit/roaming.js pipit/dashboard.css pipit/ap-generic.svg pipit/logo.svg; do
   test -s "$tmp/www/luci-static/resources/$asset"
 done
 catalog=luci-static/resources/pipit/ap-catalog
+profiles=luci-static/resources/pipit/roaming-profiles.json
+cmp "$root/luci-app-pipit/htdocs/$profiles" "$tmp/www/$profiles"
 for file in "$root/luci-app-pipit/htdocs/$catalog/catalog.json" "$root/luci-app-pipit/htdocs/$catalog/icons/"*.svg; do
   path=${file#"$root/luci-app-pipit/htdocs/"}
   cmp "$file" "$tmp/www/$path"

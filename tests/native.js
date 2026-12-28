@@ -371,8 +371,16 @@ async function exercise(){
   discover(report(3));await delay(250);
   assert((await call('preview','modern')).warnings.some(w=>w.code==='ambiguous_band'));
  }
- discover(report());await delay(250);
+ const joinBits=(word0,word1)=>{
+  const flags=Buffer.alloc(16);
+  flags.writeUInt32BE(word0);flags.writeUInt32BE(word1,4);
+  return discoveryElement(50,flags);
+ };
+ const clearJoin=joinBits(0,0), testJoin=joinBits(1<<25,1<<21);
+ const reported={ft18:false,control25:true,extra53:true};
+ discover(Buffer.concat([report(),testJoin]));await delay(250);
  const observedAP=await device();
+ assert.equal(observedAP.roaming_join,undefined);
  assert.equal(observedAP.capabilities.source,'discovery');
  assert.equal(observedAP.capabilities.model_id,0x81234567);
  assert.equal(observedAP.capabilities.mesh,true);
@@ -428,6 +436,8 @@ async function exercise(){
  assert.equal(ap.radios[0].channel,'11');assert.equal(ap.radios[0].limit,'16');
  assert.deepEqual(ap.networks.map(n=>n.ssid),['Lab','Guest']);
  assert.equal(ap.networks[0].isolate,'1');
+ assert.deepEqual(ap.networks.map(n=>[n.security,n.auth]),[[1,2],driver==='modern'?[4,3]:[1,2]]);
+ assert(!JSON.stringify(ap.networks).includes(wlan.key));
  assert.equal(ap.driver,driver);
  discover(report(1,0,true));await delay(250);
  const preview=await call('preview');
@@ -648,16 +658,44 @@ async function exercise(){
     assert.equal((await take())[12],85);
    } finally {client?.kill();wire.close();relay.close();}
  }
+ // The latest Join replaces the previous observation, even when unusable.
+ // A nested element, a discovery or a Configure Request cannot supply it.
+ assert.equal((await device()).roaming_join,undefined);
+ let joinReply;
+ for(const [body,expected] of [
+   [clearJoin,{ft18:false,control25:false,extra53:false}],
+   [Buffer.concat([testJoin,testJoin]),undefined],
+   [joinBits(1<<18,0),{ft18:true,control25:false,extra53:false}],
+   [Buffer.concat([clearJoin,testJoin]),undefined],
+   [discoveryElement(50,Buffer.alloc(15)),undefined],
+   [discoveryElement(50,Buffer.alloc(17)),undefined],
+   [discoveryElement(37,testJoin),undefined],
+   [Buffer.concat([testJoin,Buffer.from([0])]),undefined],
+   [testJoin.subarray(0,-1),undefined],
+   [testJoin,reported],[Buffer.alloc(0),undefined]
+ ]){
+   const frame=Buffer.concat([Buffer.from('00104300000000000000000305000300','hex'),body]);
+   frame.writeUInt16BE(frame.length-13,13);
+   tls.stdin.write(frame);
+   const response=await take();
+   assert.equal(response[11],4);
+   if(joinReply)assert.deepEqual(response,joinReply);
+   joinReply=response;
+   assert.deepEqual((await device()).roaming_join,expected);
+ }
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
    const changeState=Buffer.from('0020000301010000200003020203','hex');
-   const frame=t===3?Buffer.concat([req,driver==='legacy'?badCount:report(2,1)]):
-       t===11?Buffer.concat([req,changeState]):req;
+   const frame=t===3?Buffer.concat([req,driver==='legacy'?badCount:report(2,1),testJoin]):
+       Buffer.concat([req,t===11?changeState:clearJoin]);
    frame.writeUInt16BE(frame.length-13,13);
    tls.stdin.write(frame);const reply=await take();
    assert.equal(reply[11],t+1);
    assert(!reply.includes('admin'));
  }
+ assert.deepEqual((await device()).roaming_join,reported);
+ assert.deepEqual(require('../tools/lab').observer()(await call('status')).devices[0].roamingJoin,reported);
+ assert(!JSON.stringify(readState()).includes('roaming_join'));
  const radioState=[{radio:1,state:1,cause:0},{radio:2,state:2,cause:3}];
  assert.deepEqual((await device()).observed_radios,radioState);
  const invalidState=Buffer.from('00104300000000000000000b880011000020000301020300200003010100','hex');
@@ -893,6 +931,7 @@ async function exercise(){
    tls.stdin.write(msg);
    assert.equal((await take())[11],4);
    assert.equal((await device()).capabilities.source,caps===unknown?'discovery':'join');
+   assert.equal((await device()).roaming_join,undefined);
    config(wideRows);server.kill('SIGHUP');await delay(350);
    assert.equal((await call('status')).config_reload.result,'failed');
    assert.equal(pos,received.length);
@@ -1573,6 +1612,7 @@ async function exercise(){
   tls.stdout.on('data',b=>received=Buffer.concat([received,b]));
   tls.stdin.write(Buffer.from('00104300000000000000000906000300','hex'));
   assert.equal((await take())[11],10);
+  assert.equal((await device()).roaming_join,undefined);
   async function deletion(){
    let next=await take();
    for(let i=0;i<2 && next[11]===7;i++){

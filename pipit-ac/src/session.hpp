@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "capabilities.hpp"
 #include "dtls.hpp"
 #include "neighbors.hpp"
 #include <chrono>
@@ -127,6 +128,7 @@ struct Session {
   unsigned declined = 0, completedSteps = 0;
   J provisionFailure;
   J joinReport, statistics;
+  RoamingJoin roamingJoin;
   NeighborReports neighbors;
   long statisticsAt = 0;
   // A session-local window of association attempts, never a DHCP binding.

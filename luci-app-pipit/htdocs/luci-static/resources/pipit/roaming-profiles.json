@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "controller": "r5010",
+  "profiles": [
+    {
+      "id": "ap306i-v3-20200813",
+      "model": "TL-AP306I-PoE",
+      "product": 50732547,
+      "revision": "3.0",
+      "firmware": "1.0.6 Build 20200813 Rel.54798",
+      "source": "firmware",
+      "join": null,
+      "setup": null,
+      "hardware": { "k": null, "v": null, "r": null }
+    },
+    {
+      "id": "ap1200gi-v3-20200812",
+      "model": "TL-AP1200GI-PoE",
+      "product": 1649372156,
+      "revision": "3.0",
+      "firmware": "1.0.4 Build 20200812 Rel.43255",
+      "source": "firmware",
+      "join": null,
+      "setup": null,
+      "hardware": { "k": null, "v": null, "r": null }
+    },
+    {
+      "id": "xap1800gi-v1-20211202",
+      "model": "TL-XAP1800GI-PoE",
+      "product": 26701133,
+      "revision": "1.0",
+      "firmware": "1.0.9 Build 20211202 Rel.58279",
+      "source": "firmware",
+      "join": { "ft18": false, "control25": true, "extra53": true },
+      "setup": { "k": "rrm", "v": "interface_btm", "r": "ft_stub" },
+      "hardware": { "k": null, "v": null, "r": null }
+    },
+    {
+      "id": "xap1800gi-v1-20220704",
+      "model": "TL-XAP1800GI-PoE",
+      "product": 26701133,
+      "revision": "1.0",
+      "firmware": "1.0.11 Build 20220704 Rel.57012",
+      "source": "transport_only",
+      "join": null,
+      "setup": null,
+      "hardware": { "k": null, "v": null, "r": null }
+    },
+    {
+      "id": "xap1807gc-v1-20211202",
+      "model": "TL-XAP1807GC-PoE/DC",
+      "product": 1323088867,
+      "revision": "1.0",
+      "firmware": "1.0.7 Build 20211202 Rel.60892",
+      "source": "firmware",
+      "join": { "ft18": false, "control25": true, "extra53": true },
+      "setup": { "k": "rrm", "v": "interface_btm", "r": "ft_stub" },
+      "hardware": { "k": null, "v": null, "r": null }
+    },
+    {
+      "id": "xap3000gi-v1-20211209",
+      "model": "TL-XAP3000GI-PoE",
+      "product": 1943370824,
+      "revision": "1.0",
+      "firmware": "1.0.13 Build 20211209 Rel.59759",
+      "source": "firmware",
+      "join": { "ft18": true, "control25": true, "extra53": true },
+      "setup": { "k": "neighbor_bit", "v": "main_bss", "r": "ft_checked" },
+      "hardware": { "k": null, "v": null, "r": null }
+    },
+    {
+      "id": "xap3000gi-v2-20230209",
+      "model": "TL-XAP3000GI-PoE 易展版",
+      "product": 1998006637,
+      "revision": "2.0",
+      "firmware": "1.0.3 Build 20230209 Rel.37843",
+      "source": "firmware",
+      "join": { "ft18": true, "control25": true, "extra53": true },
+      "setup": { "k": "neighbor_bit", "v": "main_bss", "r": "ft_checked" },
+      "hardware": { "k": null, "v": null, "r": null }
+    },
+    {
+      "id": "7ap5100hi-v1-20250305",
+      "model": "TL-7AP5100HI-PoE 易展版",
+      "product": 505821461,
+      "revision": "1.0",
+      "firmware": "1.0.17 Build 20250305 Rel.13495",
+      "source": "firmware",
+      "join": null,
+      "setup": null,
+      "hardware": { "k": null, "v": null, "r": null }
+    }
+  ]
+}

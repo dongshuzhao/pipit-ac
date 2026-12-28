@@ -126,7 +126,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 
 | ID | Action | Evidence to record | Result / evidence |
 | --- | --- | --- | --- |
-| E01 | Inspect discovery and Probe reports for vendor element 81 and radio state. | Compare radio IDs, bands, limits, operational state and cause with the firmware profile. Distinguish absent from false. Record invalid report counts. | U |
+| E01 | Inspect discovery and Probe reports for vendor element 81, outer Join element 50 and radio state. | Compare radio IDs, bands, limits, operational state and cause with the firmware profile. Record invalid report counts. Compare Join flags with the same session’s sanitized snapshot. Distinguish absent from false and verify flags disappear on session loss. | U |
 | E02 | Preview overlapping profile slots and an AP-specific assignment. | Record resolved slots, default profile retention and capability warnings. Verify unexpected settings were never applied. | U |
 | E03 | Change only B’s disposable passphrase. Forget the saved client network and reconnect. | Old key fails on a fresh join, new key works, A remains usable. Never record either key. | U |
 | E04 | Remove B with AP online. | Delete acknowledgement, B absent on a fresh scan, A usable. Reapply and check for duplicates or reappearance. | U |
@@ -163,7 +163,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E35 | Compare existing radio state reports and measured traffic with radio and limits rehearsals. | Record band, direction, time window and units. A model cannot verify AP rate enforcement or a radio change. | |
 | E36 | Compare WLAN status with an independently verified SSID and client count after a change and reconnect. | Record intent, acknowledgement, raw IDs, unknowns and actual client access separately. | |
 | E37 | Check AP traffic history across a gap, restart and clock correction. | Compare last samples with type 84 sums. Check RAM defaults, optional file size, permissions and storage warnings. | |
-| E38 | Compare join and discovery reports with the model label. | Check revisions, missing bands, per-radio limits, mixed-mode warnings and conflicting reports. | |
+| E38 | Compare Join and discovery reports with the model label and full firmware version. | Check revisions, missing bands, per-radio limits, mixed-mode warnings and conflicts. Exercise the [local roaming preview](testing.md#e22--roaming-baseline). Check exact and related references separately. Expect no changes to UCI or the AP. | |
 | E39 | On an isolated dual-stack device compare IPv4-only and IPv6-enabled operation. | Verify listeners, firewall scope, chosen source address and join. Record unsupported discovery paths explicitly. | |
 | E40 | Rehearse a replacement draft and compare a separate balancing trial with observed moves. | Check changed session rejection and rollback file isolation. Verify candidate measurements and capacity before any manual action. | |
 

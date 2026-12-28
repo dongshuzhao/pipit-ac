@@ -65,6 +65,19 @@
 	margin-block-start: 1.5rem;
 }
 
+.pipit-roaming .pipit-options {
+	column-gap: 1.5rem;
+}
+
+/* Keep long guidance readable inside the existing scroll region. */
+.pipit-builds .td:nth-child(3) {
+	min-inline-size: 17rem;
+}
+
+.pipit-roaming :is(.pipit-builds,.pipit-wlan-checks) .table {
+	min-inline-size: 46rem;
+}
+
 .pipit-controller > section + section {
 	border-block-start: 1px solid color-mix(in srgb, currentColor 18%, transparent);
 	padding-block-start: 1rem;
@@ -377,7 +390,7 @@
 	grid-column: 2;
 }
 
-.pipit-day > label, .pipit-options > label, .pipit-strategies label, .pipit-picker label {
+.pipit-choice > label, .pipit-options > label, .pipit-strategies label, .pipit-picker label {
 	cursor: pointer;
 	padding-block: .3rem;
 }
@@ -386,7 +399,7 @@
 	min-inline-size: 3rem;
 }
 
-.pipit-day {
+.pipit-choice {
 	display: inline-flex;
 	align-items: center;
 	gap: .35rem;

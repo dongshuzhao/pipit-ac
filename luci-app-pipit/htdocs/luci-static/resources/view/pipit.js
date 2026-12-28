@@ -7,6 +7,7 @@
 'require dom';
 'require pipit.policy as policy';
 'require pipit.catalog as catalog';
+'require pipit.roaming as profiles';
 
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
 const stoppedService = message=>/no such file or directory|connection refused/i.test(message);
@@ -948,7 +949,7 @@ function searchHints(input, id) {
 	}};
 }
 
-function listing(id, title, headers, filters, placeholder, empty, rows, extra, caption) {
+function listing(id, title, headers, filters, placeholder, empty, rows, extra, caption, compact=false) {
 	const search = E('input', {type:'search', placeholder, value:'',
 		'aria-label':_('Search') + ' · ' + title});
 	const hints = searchHints(search,id);
@@ -975,14 +976,15 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 		const needle = search.value.trim().toLowerCase();
 		const all = rows(data);
 		if (updateHints) hints.update(all.flatMap(r=>r.search));
-		tools.hidden = !all.length && !needle && !filter.value;
+		tools.hidden = (!all.length || (compact && all.length<=10)) && !needle && !filter.value;
 		const items = all.filter(r => (!filter.value || r.tags.includes(filter.value)) &&
 			r.search.join(' ').toLowerCase().includes(needle));
 		const pages = Math.max(1, Math.ceil(items.length / 10));
 		page = Math.min(page, pages - 1);
 		dom.content(count, text(title + ' · ' + items.length));
 		const visible = items.slice(page * 10, page * 10 + 10);
-		dom.content(body, items.length ? table(['#', ...headers], visible
+		const titles = typeof headers==='function' ? headers(data) : headers;
+		dom.content(body, items.length ? table(['#', ...titles], visible
 			.map((r,i) => [page * 10 + i + 1, ...(typeof r.cells==='function' ? r.cells() : r.cells)]), title, visible.map(r=>r.key))
 			: E('p', {class:'pipit-empty'}, [text(all.length ? _('No matching entries') : empty)]));
 		previous.disabled = page===0;
@@ -1105,7 +1107,138 @@ function movementRows(data) {
 	return moves.sort((a,b)=>a.age-b.age);
 }
 
-function roaming() {
+// Local comparison only. Never read a UCI draft, request provisioning or
+// interpret an unchecked box as a setting on the controller or the AP.
+function roamingPreview(admin) {
+	const features = {k:_('802.11k Neighbor Report'),v:_('802.11v BSS Transition Management'),r:_('802.11r Fast Transition')};
+	const checks = new Map();
+	const choices = E('div',{class:'pipit-options',role:'group','aria-label':_('Features to preview')});
+	if (admin) for (const [key,label] of Object.entries(features)) {
+		const input = widgetInput(new ui.Checkbox('0'));
+		input.setAttribute('aria-label',label);
+		input.addEventListener('change',draw);
+		checks.set(key,input);
+		choices.append(E('div',{class:'pipit-choice'},[
+			widgets.get(input).node,E('label',{for:input.id},[text(label)])
+		]));
+	}
+	const intro = E('section',{},[
+		E('h4',{},[text(admin ? _('Local compatibility preview') : _('Roaming compatibility'))]),
+		E('p',{class:'description'},[text(admin ?
+			_('Select features to check compatibility. This preview runs only on this page. It cannot read or change roaming settings.') :
+			_('All three checks are shown for reference. Current settings and roaming results are unknown.'))]),
+		...(admin ? [choices] : [])
+	]);
+
+	function lines(values) {
+		return E('div',{},values.filter(Boolean).map(value=>E('div',{},[text(value)])));
+	}
+	function hardware(profile) {
+		const tests = profile?.hardware;
+		if (!tests) return _('Unknown');
+		if (!Object.values(tests).some(Boolean)) return _('Untested');
+		return lines(Object.keys(features).map(k=>'11'+k+' · '+(tests[k] ?
+			tests[k].test+' '+(tests[k].result==='passed'?_('Passed'):_('Failed')) : _('Untested'))));
+	}
+	function joinCell({flags,differences}) {
+		if (!flags) return _('Unknown');
+		const bit = v=>v ? _('Bit set') : _('Bit clear');
+		return lines(['18 · '+bit(flags.ft18),'25 · '+bit(flags.control25),'53 · '+bit(flags.extra53),
+			differences?.length && _('Differs from this build')+' · '+differences.map(b=>b.replace(/\D/g,'')).join(', ')]);
+	}
+	function firmwareCell({kind,profile,hint},ap) {
+		const labels = {
+			unavailable:index===undefined ? _('Loading…') : _('Firmware profiles unavailable'),
+			missing:_('Join product or revision missing'),incomplete:_('Incomplete firmware version'),
+			conflict:_('Product or revision mismatch'),unknown:_('No reviewed build'),
+			related:_('Related build only'),exact:profile?.setup ? _('Exact inventory match') : _('Build listed, setup unknown')
+		};
+		return lines([labels[kind],profile?.firmware,hint && _('Reference')+' · '+hint.firmware,
+			kind==='related' && _('Inventory')+' · '+ap.firmware]);
+	}
+	function guidance({result,wlan,ap},selected) {
+		const {kind,profile,flags,differences,hint} = result;
+		const notes = [];
+		if (flags?.control25===false) notes.push(_('Outside the usual R5010 delivery path.'));
+		if (selected.r && flags?.ft18===false) notes.push(_('Flag 18 is clear. R5010 may warn about FT.'));
+		if (kind==='conflict' || differences?.length || result.reviewFT) notes.push(_('Conflicting evidence. Verify model, edition and build.'));
+		if (kind==='missing') notes.push(_('Check for a Join capability report (81). Discovery alone is insufficient.'));
+		if (kind==='incomplete') notes.push(_('Verify the version, build date and release on the AP.'));
+		if (kind==='related') notes.push(selected.r && hint.setup.r==='ft_stub' ?
+			_('The reference build ignores FT changes. Check this build separately.') : _('Check this build separately. The reference is only a hint.'));
+		if (kind==='unknown' || (profile && !profile.setup)) notes.push(_('Review the exact wired firmware before relying on these features.'));
+		const setup = differences?.length ? null : profile?.setup;
+		if (!setup) {
+			const unknown = Object.keys(selected).filter(k=>selected[k]).map(k=>'11'+k);
+			if (unknown.length) notes.push(unknown.join(' / ')+' · '+_('Unknown'));
+		}
+		if (setup && selected.k) notes.push(setup.k==='rrm' ? _('11k · RRM setting only. Check for a usable neighbor reply.') :
+			setup.k==='neighbor_bit' ? _('11k · Check that the neighbor reply includes the other AP.') : _('11k · Setup unknown.'));
+		if (setup && selected.v) notes.push(setup.v==='interface_btm' ? _('11v · Verify BTM responses on each WLAN.') :
+			setup.v==='main_bss' ? _('11v · Check which BSS the AP considers primary.') : _('11v · Setup unknown.'));
+		if (setup && selected.r) notes.push(setup.r==='ft_stub' ? _('11r · This firmware path ignores both enable and disable.') :
+			setup.r==='ft_checked' ? _('11r · Any SAE mode or WPA1-only mode forces FT off. Verify the FT suite.') : _('11r · Setup unknown.'));
+		if (!wlan.length) notes.push(ap.driver==='probe' ? _('Probe has no managed WLANs.') : _('No confirmed WLAN layout available.'));
+		if (!notes.length) notes.push(_('Confirmed WLAN slots')+' · '+wlan.length);
+		return lines(notes);
+	}
+	function constraint(key,result,mode) {
+		if (result.kind==='conflict' || result.differences?.length || (key==='r' && result.reviewFT)) return _('Conflicting evidence');
+		const path = result.profile?.setup?.[key];
+		if (!path) return _('Unknown');
+		if (key==='k') return path==='rrm' ? _('RRM setting only') : _('Neighbor Report bit');
+		if (key==='v') return path==='main_bss' ? _('Main BSS required') : _('Per-WLAN scope unknown');
+		if (path==='ft_stub') return _('No effect');
+		if (mode==='sae-mixed') return _('Forced off if SAE is active');
+		if (mode==='wpa') return _('Forced off for WPA1 only');
+		return mode ? _('Verify FT suite') : _('Check for SAE or WPA1 only');
+	}
+	const aps = listing('roaming-aps',_('AP compatibility'),
+		[_('Access point'),_('What to check'),_('Join flags (50)'),_('Firmware comparison'),_('Hardware tests')],
+		[['exact',_('Exact inventory match')],['related',_('Related build only')],['conflict',_('Conflicting evidence')]],
+		_('AP or model'),_('No connected access points.'),({peers,selected})=>peers.map(p=>{
+			const {ap,name,result} = p;
+			return {key:ap.identity,search:[name,ap.model,ap.firmware],tags:[result.kind,...(result.differences?.length || result.reviewFT?['conflict']:[])],
+				cells:()=>[lines([name,catalog.displayModel(ap.model),ap.hardware && 'V'+ap.hardware]),guidance(p,selected),
+					joinCell(result),firmwareCell(result,ap),hardware(result.profile)]};
+		}),null,_('R5010 checks bit 18 for FT warnings, 25 for ordinary delivery and 53 for an extra broadcast. No flag proves support. Verify the inventory build on the AP.'),true);
+	const wlans = listing('roaming-wlans',_('WLAN compatibility'),
+		({columns})=>[_('Access point'),_('Network name (SSID)'),_('Configured security'),...columns.map(k=>'802.11'+k)],
+		[['1','2.4 GHz'],['2','5 GHz']],_('AP or SSID'),_('No confirmed WLAN layout available.'),
+		({peers,columns})=>peers.flatMap(({ap,name,result,wlan})=>wlan.map(w=>({
+			key:ap.identity+'/'+w.slot,search:[name,w.ssid],tags:[policy.slotBand(w.slot)],
+			cells:()=>{
+				const mode = profiles.security(w);
+				const security = mode==='sae-mixed' ? 'WPA2-PSK / WPA3-SAE' : authModes.find(([key])=>key===mode)?.[1];
+				return [name,lines([w.ssid,band(w.slot)+' · '+_('Slot')+' '+w.slot.slice(-1)]),security || _('Unknown'),
+					...columns.map(k=>constraint(k,result,mode))];
+			}
+		}))),null,_('These are confirmed controller assignments. Check that each BSS is enabled on the AP. Driver security and client capabilities are unknown.'),true);
+
+	aps.node.classList.add('pipit-builds');
+	wlans.node.classList.add('pipit-wlan-checks');
+	let index, requestStarted = false, current = [];
+	function draw() {
+		const selected = Object.fromEntries(Object.keys(features).map(k=>[k,admin ? checks.get(k).checked : true]));
+		const peers = current.map(({ap,name})=>({ap,name,result:profiles.compare(index,ap),wlan:profiles.networks(ap)}));
+		const columns = Object.keys(selected).filter(k=>selected[k]);
+		const show = columns.length && peers.some(p=>p.wlan.length);
+		intro.hidden = aps.node.hidden = !peers.length;
+		wlans.node.hidden = !show;
+		aps.update({peers,selected});
+		wlans.update({peers:show?peers:[],columns});
+	}
+	return {nodes:[intro,aps.node,wlans.node],update(online,names) {
+		current = online.map(ap=>({ap,name:names(ap)}));
+		if (current.length && !requestStarted) {
+			requestStarted = true;
+			profiles.load().then(value=>{ index=value; draw(); });
+		}
+		draw();
+	}};
+}
+
+function roaming(admin) {
 	const notice = E('p',{class:'cbi-section-descr',role:'status'});
 	const triggers = E('section'), neighbors = E('section');
 	const moves = listing('movement',_('Client movement'),
@@ -1113,15 +1246,7 @@ function roaming() {
 		[['ap',_('Between APs')],['slot',_('Within one AP')]],_('Name, MAC, AP or SSID'),
 		_('No moves recorded for currently mapped clients.'),movementRows,null,
 		_('Latest change per connected client with a confirmed mapping. The count includes slot changes on the same AP.'));
-	const readiness = E('section',{},[
-		E('h4',{},[text(_('802.11k/v/r readiness'))]),
-		E('p',{class:'description'},[text(_('Pipit cannot yet configure or verify these features. An AP report or a client move alone cannot confirm them.'))]),
-		table([_('Feature'),_('Required evidence on two wired APs')],[
-			[_('802.11k Neighbor Report'),_('A matched reply lists the other AP as a usable neighbor.')],
-			[_('802.11v BSS Transition Management'),_('Match requests and responses for acceptance and refusal. Check movement to the target separately.')],
-			[_('802.11r Fast Transition'),_('Confirm a successful FT reassociation with the target AP using an FT authentication suite.')]
-		],_('802.11k/v/r readiness'))
-	]);
+	const preview = roamingPreview(admin);
 	function reports(node,title,items,names) {
 		node.hidden = !items.length;
 		preserve(node,()=>dom.content(node,items.length ? [
@@ -1137,8 +1262,9 @@ function roaming() {
 			return;
 		}
 		pending = null;
-		const online = data.devices.filter(a=>a.connected && a.status==='adopted');
+		const online = data.discovery_only ? [] : data.devices.filter(a=>a.connected===true && a.status==='adopted');
 		const names = apNames(data.devices);
+		preview.update(data.discovery_only===false ? online : [],names);
 		const items = online.flatMap(freshReports);
 		const message = data.stale ? _('Resume LuCI polling to refresh roaming data.') :
 			data.error ? (stoppedService(data.error) ? _('Live data will appear here when the controller is running.') :
@@ -1150,10 +1276,10 @@ function roaming() {
 		reports(triggers,triggerTitle,items.filter(i=>i.r.element===88),names);
 		reports(neighbors,rrmTitle,items.filter(i=>i.r.element===93),names);
 		moves.node.hidden = !online.length;
-		moves.update(data);
+		moves.update(online.length ? data : {devices:[]});
 	}
 	return {node:E('div',{class:'cbi-section pipit-roaming'},[
-		E('h3',{},[text(_('Roaming'))]),notice,triggers,neighbors,moves.node,readiness
+		E('h3',{},[text(_('Roaming'))]),...preview.nodes,E('section',{},[notice]),triggers,neighbors,moves.node
 	]),update,setActive(visible) {
 		active = visible;
 		if (active && pending) update(pending);
@@ -1282,7 +1408,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 				cells:[new Date(e.time*1000).toLocaleString(), e.identity,title]
 			};
 		}), download);
-	return {aps, roaming:roaming(), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
+	return {aps, roaming:roaming(admin), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
 		sampleRates(data);
 		clients.update(data);
 		const rows = data.temporary_blocks || [];
@@ -1759,7 +1885,7 @@ function editors(getStatus,goWireless) {
 		const weekdays=[_('Monday'),_('Tuesday'),_('Wednesday'),_('Thursday'),_('Friday'),_('Saturday'),_('Sunday')];
 		const days=weekdays.map((name,i)=>widgetInput(new ui.Checkbox(parts[0].includes(String(i+1))?'1':'0')));
 		const week=d.field('days',_('Start days'),E('div',{class:'pipit-options'},days.map((input,i)=>
-			E('div',{class:'pipit-day'},[widgets.get(input).node,E('label',{for:input.id},[text(weekdays[i])])]))),null,scheduleGroup);
+			E('div',{class:'pipit-choice'},[widgets.get(input).node,E('label',{for:input.id},[text(weekdays[i])])]))),null,scheduleGroup);
 		const clock=(key,title,value)=>d.field(key,title,E('input',{type:'time',class:'cbi-input-text',step:60,value:value||''}),null,scheduleGroup);
 		const start=clock('start',_('Start (UTC)'),parts[1]);
 		const stop=clock('stop',_('End (UTC)'),parts[2]);
@@ -2306,6 +2432,7 @@ return view.extend({
 			['overview',_('Overview'),health.node], ['aps',_('Access points'),entries.aps.node],
 			...(editor ? [['wireless',kindLabels.wlan,editor.lists.wireless]] : []),
 			['roaming',_('Roaming'),entries.roaming.node],
+			// Network mode belongs here alone once verified, never inferred from strategy.
 			// Keep "plan". Rename to Radio optimization (射频调优 / 射頻調校) once
 			// automatic power management ships. The TX trial is a manual preview.
 			['plan',_('Channel planner'),plan.node],

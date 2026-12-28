@@ -44,7 +44,9 @@ Each radio needs four 16-bit limits (SSID count, station count, maximum and mini
 
 Read `devices[].capabilities` in status or expand **Reported capabilities** in the LuCI AP list. A current DTLS join report takes precedence over unverified discovery data. Reports stay in memory. Preview can flag conflicts with a single reported radio per band. Warnings never select drivers, change configuration or authorize higher limits. A missing report says nothing about support. Compare each report with the applicable firmware revision during isolated testing.
 
-Outer Join element 50 contains four network-order capability words. The [offline R5010 flag check](roaming.md#join-flags-and-control-delivery) distinguishes the 11r warning from roaming control recipient selection. These flags are separate from the vendor element 81 report and from radio advertisements.
+The latest complete Join Request (control type 3) replaces the session’s optional `devices[].roaming_join` observation. Exactly one outer element 50, length 16, with a well-formed outer TLV list supplies `ft18`, `control25` and `extra53` as booleans. Missing, duplicated or malformed input removes this observation. A clear bit remains `false`. Discovery, nested vendor TLVs and other control messages cannot supply these bits. No flag is persisted. Element 81 decoding remains independent. See [R5010 flag semantics](roaming.md#join-flags-and-control-delivery).
+
+For compatibility previews, `devices[].networks[]` also includes the configured numeric `auth` alongside `security`. For PSK (1), auth 1 selects WPA, 2 selects WPA2 and 3 selects automatic mode. Mixed PSK/SAE (4) uses auth 3. These are configuration codes, separate from an AP driver’s WPA mode and AKM mask. No key is included.
 
 ## Wire behavior
 

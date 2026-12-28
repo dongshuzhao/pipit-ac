@@ -117,6 +117,36 @@ The capabilities used here come from **outer Join element 50**. Its body has fou
 
 For a **previously isolated** outer Join TLV in this context, `node tools/lab.js roam-join r5010 < outer.tlv` reads at most 21 bytes. It requires type 50, length 16 and exactly 16 body bytes. Only these three flags are returned. Missing input is distinct from a valid record with all three clear. It does not process a full packet, infer a model or validate a sender. Element 81, station capability masks and mesh indicators are separate.
 
+### Compare wired builds
+
+[LuCI Roaming](openwrt.md#roaming) and the host tools share a small [profile registry](../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming-profiles.json) and [validator](../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming.js). The controller does not load this registry. The scope is R5010 with Ethernet-connected standard and 易展 APs. R488 observations remain separate.
+
+```sh
+node tools/lab.js roam-profiles
+node tools/lab.js roam-profiles xap3000gi-v2-20230209
+node tools/lab.js roam-profiles xap1800gi-v1-20211202 xap1800gi-v1-20220704
+node tools/lab.js roam-profiles xap3000gi-v1-20211209 xap3000gi-v2-20230209
+```
+
+With no argument the tool lists all records. One ID returns its record. Two IDs return each changed evidence field as a pair ordered left to right. For XAP1800GI the expected writer flag 18 changes from `false` to `null`, and the FT path from `ft_stub` to `null`. That means **less evidence**, not an FT fix. The XAP3000GI pair has different product IDs and revisions but no recorded differences in these fields. This cannot establish equal firmware behavior.
+
+| Evidence | How the comparison works |
+| --- | --- |
+| AP report | Only current outer Join 50 supplies the three received bits. The [sanitized snapshot](testing.md#e22--roaming-baseline) returns `devices[].roamingJoin` or `null`. A clear bit is distinguishable from a missing report. No product, firmware or WLAN identifier is added to the snapshot. |
+| Exact inventory match | Require a current Join 81 [product ID and revision](compatibility.md#ap-database-evidence), consistent model and revision labels when present, and an exact version, build date and release. The inventory version can originate in unverified discovery. It selects a static reference only. Confirm the build on the AP. Discovery capabilities cannot replace Join 81. |
+| Related build | Within one product and hardware revision, show a hint only when a complete different version has a single reviewed reference. No closest-version selection. Never inherit its expected flags, per-WLAN assessment or test results. |
+| Hardware | Record [E41, E42 and E43](checklist.md#first-stable-release) separately per build. All are untested. A future result applies to the documented AP pair, build, WLAN and client. E44 fallback remains a separate requirement. |
+
+The page flags identity conflicts and differences between the current Join bits and the exact build’s writer. It withholds the corresponding WLAN assessment. A reported FT pass alongside a no-op setter requires checking the actual path. No layer grants write permission. The AP306I, AP1200GI and 7AP entries have unresolved setup paths. XAP1800GI 1.0.11 records only the previous transport observation.
+
+### Add a firmware review
+
+1. Add the full image label and the product mapping to the [compatibility matrix](compatibility.md#access-points). Record the sanitized evidence and limits by build here. Keep files, device identities, raw reports, credentials and extracts outside Git.
+2. Add a unique stable ID to the registry, for example `xap1800gi-v1-20211202`. Keep the exact product ID, revision, edition and firmware string. Use `firmware` for a reviewed image or `transport_only` for a version with only transport evidence. Never reuse another edition’s callbacks.
+3. Leave unknown sections `null`. Populate `join` only from a verified writer. For `setup`, use `rrm` or `neighbor_bit` for k, `interface_btm` or `main_bss` for v and `ft_stub` or `ft_checked` for r only when the corresponding paths below are verified. Each may be `null`. New semantics require new code and fixtures. The setup replay needs all three paths. A new setup record does not enroll a build in station or trigger simulations.
+4. Leave each `hardware` result null until an authorized two-AP test. For a completed case record its `test` ID, `result` (`passed` or `failed`) and `report` as a [report filename stem and run anchor](testing.md#submit-a-run) joined by `#`. Keep blocked and incomplete observations in the report.
+5. Run `node tests/lab.js` and `node tests/view.js`. Compare the new ID with the previous build and review every difference, including loss of evidence. The host tool accepts the packaged registry only, up to 64 KiB and 128 records. Duplicate IDs or ambiguous mappings invalidate the registry. Review those bounds before a wider survey.
+
 ### Per-BSS setup
 
 After a successful settings notification the XAP subscriber compares each of the first three bytes with its previous value. Only a changed byte starts that feature's traversal of the local BSS list. The callbacks skip missing inputs and BSS entries whose local enable marker is clear. In the ordinary WLAN scan a matching service set to `on` sets this marker. Radio availability remains unknown. The callback skips the setter on a disabled BSS even for an off request.
@@ -480,5 +510,5 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
 3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab replays XAP station updates and compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
-4. **Configuration and client behavior.** The [setup fixture](#rehearse-a-switch-change) covers the direct switch path. Prioritize verifying the complete reversible settings transaction, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
+4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. Prioritize verifying the complete reversible settings transaction, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
 5. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Use that evidence to guide opt-in implementation. Test the resulting Pipit build independently against [E41–E44](testing.md#wired-roaming-validation) for the first stable release. Record standard and 易展 results separately.

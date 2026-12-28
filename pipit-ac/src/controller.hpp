@@ -379,6 +379,12 @@ struct Controller {
       names.push_back(k);
     for (auto &[id, a] : aps) {
       J d = a.info;
+      d.erase("roaming_join");
+      if (a.online() && a.session->roamingJoin.present) {
+        const auto &flags = a.session->roamingJoin;
+        d["roaming_join"] = {{"ft18", flags.ft18}, {"control25", flags.control25},
+                             {"extra53", flags.extra53}};
+      }
       if (a.session)
         d["source_ip"] = endpointIP(a.session->remote);
       else if (a.hints[a.latest].fresh(nowSec()))
@@ -547,6 +553,7 @@ struct Controller {
                                  {"ssid", net.at("ssid")},
                                  {"vlan", net.at("vlan")},
                                  {"security", net.at("security")},
+                                 {"auth", net.at("auth")},
                                  {"max_sta", net.at("max_sta")},
                                  {"isolate", net.at("isolate")}});
       if (line) {
@@ -1179,6 +1186,7 @@ struct Controller {
         s.statistics = nullptr;
         s.neighbors = {};
         s.multiLinkRequests.clear();
+        s.roamingJoin = readRoamingJoin(m);
         s.joinReport = readCapabilities(m, 16, a.invalidReports);
       }
       if (t == 11) {

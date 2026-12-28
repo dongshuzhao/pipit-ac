@@ -199,6 +199,14 @@ function lastMove(d,c) {
   return {scope:m.ap===d.identity ? 'within_ap' : 'between_aps', age:m.age};
 }
 
+// Rebuild from an allowlist. A missing or partial report is not three clear bits.
+function joinFlags(d) {
+  const r=d.roaming_join;
+  if (d.connected!==true || d.status!=='adopted' ||
+      ![r?.ft18,r?.control25,r?.extra53].every(v=>typeof v==='boolean')) return null;
+  return {ft18:r.ft18,control25:r.control25,extra53:r.extra53};
+}
+
 function observer() {
   const aps = new Map(), clients = new Map();
   let instance, epoch = 0;
@@ -239,6 +247,7 @@ function observer() {
         awaiting_discovery: d.awaiting_discovery === true,
         indicators: indicators(d),
         neighborReports: neighborReports(d),
+        roamingJoin: s.discovery_only ? null : joinFlags(d),
         roamingElements: Object.fromEntries([87,88,89,92,93,123,124,135,136,155,156,157].map(k=>{
           const count=number(d.vendor_elements?.[k]);
           return [k,count>=0 ? count : null];
@@ -328,14 +337,17 @@ async function watch(host, seconds) {
   if (!samples || state.unavailable) process.exitCode = 1;
 }
 
-// Only the reviewed wired builds. The setup path cannot be inferred
-// from the AP name, CPU architecture or length of element 87.
+// A reviewed setup profile is not evidence of the station or trigger paths.
 const wifi5Build='ap1200gi-v3-20200812';
-const wiredXaps=new Map([
-  ['xap1800gi-v1-20211202','ft_stub'], ['xap1807gc-v1-20211202','ft_stub'],
-  ['xap3000gi-v1-20211209','ft_checked'], ['xap3000gi-v2-20230209','ft_checked']
+const wiredXaps=new Set([
+  'xap1800gi-v1-20211202','xap1807gc-v1-20211202',
+  'xap3000gi-v1-20211209','xap3000gi-v2-20230209'
 ]);
-const reviewedBuilds=new Set([wifi5Build,...wiredXaps.keys()]);
+const reviewedBuilds=new Set([wifi5Build,...wiredXaps]);
+function setupFor(build) {
+  const setup=require('./lab-profiles').profiles().get(build)?.setup;
+  return setup?.k && setup.v && setup.r ? setup : null;
+}
 
 // Describe only the dependencies of the XAP station check if the
 // settings actually reached it. Do not infer the local station mask
@@ -405,7 +417,8 @@ function roamingJoin(input) {
 const setupLimit=4096;
 function roamingSetup(input,build) {
   const unsupported={status:'unsupported'};
-  if (!wiredXaps.has(build) || input.length>setupLimit) return unsupported;
+  const setup=setupFor(build);
+  if (!setup || input.length>setupLimit) return unsupported;
   if (!input.length) return {status:'missing'};
   let plan;
   try { plan=JSON.parse(input); } catch { return unsupported; }
@@ -423,7 +436,7 @@ function roamingSetup(input,build) {
     (b.wpa==null || [0,1,2,3,'failed'].includes(b.wpa));
   if (!plan.bsses.every(valid)) return unsupported;
 
-  const path=wiredXaps.get(build);
+  const path=setup.r;
   function change(key,b) {
     if (previous[key]==null || switchCodes[key]==null) return null;
     if (previous[key]===switchCodes[key]) return 'unchanged';
@@ -451,10 +464,12 @@ function roamingSetup(input,build) {
     // Conditional contribution of these specific driver paths, never
     // the contents of a transmitted frame or an active security mode.
     const builders={neighborBit:null,btmBit:null,ftSuites:null,mobilityDomain:null};
-    if (path==='ft_checked') {
-      if (k==='enable' || k==='disable') builders.neighborBit=k==='enable';
+    if (setup.k==='neighbor_bit' && (k==='enable' || k==='disable')) builders.neighborBit=k==='enable';
+    if (setup.v==='main_bss') {
       if (v==='disable') builders.btmBit=false;
       if (v==='enable' && b.mainBss!=null) builders.btmBit=b.mainBss;
+    }
+    if (path==='ft_checked') {
       if (r==='disable' || r==='forced_disable') {
         builders.ftSuites='clear_ft_bits';
         builders.mobilityDomain=false;
@@ -843,12 +858,14 @@ function roamingResult(input, model) {
 
 async function main([cmd, arg, option, ...extra]) {
   if (extra.length) throw Error();
+  if (cmd==='roam-profiles')
+    return console.log(JSON.stringify(require('./lab-profiles').describe(arg,option),null,2));
   const knownController=['r488','r5010'].includes(arg);
   const optionalBuild=name=>name===undefined || reviewedBuilds.has(name);
   const reader=cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
     [roamingControl,40,option] :
     cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
-    cmd==='roam-setup' && arg==='r5010' && wiredXaps.has(option) ? [roamingSetup,setupLimit,option] :
+    cmd==='roam-setup' && arg==='r5010' && setupFor(option) ? [roamingSetup,setupLimit,option] :
     cmd==='roam-station' && wiredXaps.has(arg) ? [replayStations,stationLimit,arg] :
     cmd==='roam-prepare' && optionalBuild(arg) ? [prepareTrigger,preparationLimit,arg] :
     cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit,arg] :
@@ -909,7 +926,7 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-setup r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
