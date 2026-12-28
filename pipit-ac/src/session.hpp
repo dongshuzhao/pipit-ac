@@ -245,24 +245,28 @@ struct Session {
       a = {};
       return {};
     }
+    // Only the fragment and last-fragment bits may vary across pieces.
+    const auto header = packet.substr(0, 3) + byte1(u(packet, 3) & 63);
     if (id != a.id || nowSec() >= a.until) {
       a = {};
       a.id = id;
       a.until = nowSec() + 5;
-      a.header = packet.substr(0, 3) + byte1(u(packet, 3) & 63) + word(0);
+      a.header = header;
     }
-    if (a.header.compare(0, 3, packet, 0, 3) ||
-        (a.total &&
-         (offset + n > a.total || (final && offset + n != a.total))) ||
-        (final && a.bytes.size() > offset + n)) {
+    // Until the first final fragment, every stored piece promises
+    // further bytes. Its end must be strictly before the final length.
+    const size_t end = offset + n;
+    if (a.header != header ||
+        (a.total && (final ? end != a.total : end >= a.total)) ||
+        (!a.total && final && a.bytes.size() >= end)) {
       a = {};
       return {};
     }
     if (final)
-      a.total = offset + n;
-    if (a.bytes.size() < offset + n) {
-      a.bytes.resize(offset + n);
-      a.present.resize(offset + n);
+      a.total = end;
+    if (a.bytes.size() < end) {
+      a.bytes.resize(end);
+      a.present.resize(end);
     }
     for (size_t i = 0; i < n; ++i) {
       size_t j = i + offset;
@@ -278,7 +282,7 @@ struct Session {
     }
     if (!a.total || a.count != a.total)
       return {};
-    string m = a.header + a.bytes;
+    string m = a.header + word(0) + a.bytes;
     a = {};
     return m;
   }

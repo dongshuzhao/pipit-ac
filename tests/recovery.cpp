@@ -816,6 +816,95 @@ void retiredReply(const string &path, bool modern, unsigned code) {
   cout << (modern ? "Modern" : "Legacy") << " retired WLAN result " << code << " passed" << endl;
 }
 
+void fragmentedReport(const string &path, bool modern) {
+  fs::remove(path);
+  Config cfg(J::array({J{{"type","controller"},{"interface","lo"}},network(first,"Base")}));
+  Controller ac(cfg,path,hexbin("7f000001"));
+  churn::Peer p("127.0.0.2");
+  adopt(ac,p,id,modern);
+  auto &a = ac.aps.at(id);
+  auto reconnect = [&]() -> Session & {
+    auto &s = join(ac,p,id,modern);
+    expect(s,plan(modern,{"+"+first}));
+    Inventory ap;
+    finish(ac,ap);
+    p.drain(false);
+    return s;
+  };
+  auto report = [](int seq, const string &client) {
+    return msg(9,seq,tlv(37,word(0x12345678)+be(2)+
+                      tlv(2,be(257)+rawmac(client)+word(-48)+word(0))));
+  };
+  // Split immediately before the station MAC. A mixed report would
+  // still have a valid length, with the old sequence and the new MAC.
+  auto part = [](const string &m, size_t offset, size_t n, int flags) {
+    return m.substr(0,3)+byte1(flags)+be(321)+be(offset)+m.substr(8+offset,n);
+  };
+  auto send = [&](const string &m) { p.send(ac,p.seal(m)); };
+  auto &old = reconnect();
+  const auto epoch = a.epoch;
+  const auto endpoint = old.remote;
+  send(part(report(8,"02:00:00:00:00:11"),0,24,128));
+  require(old.assembly.count==24 && quiet(p) && ac.clients.empty(),"missing partial report");
+  old.last = nowSec()-121;
+  ac.tick();
+  require(!a.session,"partial session survived expiry");
+  auto &s = reconnect();
+  require(a.epoch>epoch && sameEndpoint(s.remote,endpoint),"fragment endpoint changed");
+  const string client = "02:00:00:00:00:12";
+  const auto fresh = report(9,client);
+  const auto head = part(fresh,0,24,128), tail = part(fresh,24,string::npos,192);
+  const auto sequence = ac.sequence;
+  auto incomplete = [&](const string &piece) {
+    send(piece);
+    require(quiet(p) && ac.clients.empty() && ac.sequence==sequence,
+            "incomplete report produced a reply or client");
+  };
+  incomplete(tail);
+  incomplete(tail);
+  require(s.assembly.count==tail.size()-8,"duplicate tail counted twice");
+  send(head);
+  auto rows = ac.associations().at("associations");
+  require(!quiet(p) && quiet(p) && s.cached(fresh) && rows.size()==1 &&
+          rows[0].at("mac")==client && rows[0].at("slot")==first,
+          "fresh report did not complete exactly once");
+  const auto bound = ac.sequence;
+  send(head);
+  send(head);
+  require(quiet(p) && s.assembly.count==24,"duplicate head completed report");
+  send(tail);
+  require(!quiet(p) && quiet(p) && s.duplicates==1 && ac.sequence==bound,
+          "whole report retry changed ownership");
+
+  // Age the deadline without sleeping. Check both lazy and tick cleanup.
+  send(head);
+  s.assembly.until = nowSec();
+  send(tail);
+  require(quiet(p) && s.assembly.count==tail.size()-8,"expired head reused");
+  s.assembly.until = nowSec();
+  s.tick();
+  require(s.assembly.id<0 && s.assembly.bytes.empty(),"expired tail retained");
+  auto conflict = [&](const string &one, const string &two, const char *reason) {
+    send(one);
+    send(two);
+    require(quiet(p) && s.assembly.id<0 && s.assembly.bytes.empty() &&
+            ac.sequence==bound && ac.clients.size()==1,reason);
+  };
+  conflict(head,part(report(10,client),0,24,128),"conflicting overlap retained");
+  conflict(tail,part(fresh,24,8,192),"contradictory final length retained");
+  // The same bytes cannot both end the report and promise more data.
+  const auto more = part(fresh,8,8,128), last = part(fresh,8,8,192);
+  conflict(more,last,"final marker contradicted prior fragment");
+  conflict(last,more,"non-final fragment contradicted prior end");
+  conflict(head,part(fresh,24,string::npos,193),"mixed fragment headers accepted");
+  conflict(part(fresh,24,string::npos,193),head,"mixed reverse headers accepted");
+  send(tail);
+  send(head);
+  require(!quiet(p) && quiet(p) && s.duplicates==2 && ac.sequence==bound,
+          "clean retry failed after conflicting fragments");
+  cout << (modern ? "Modern" : "Legacy") << " fragmented reconnect passed" << endl;
+}
+
 // Send complete synthetic datagrams through discovery and DTLS dispatch.
 // The low byte alone must never select a handler.
 void dispatchTypes(const string &path, const string &driver) {
@@ -1320,6 +1409,7 @@ int main(int argc, char **argv) {
       for (auto driver : {"legacy","modern","probe"}) dispatchTypes(path,driver);
       for (bool modern : {false,true})
         for (unsigned code : {0u,3u}) retiredReply(path,modern,code);
+      for (bool modern : {false,true}) fragmentedReport(path,modern);
       churn::run(path);
       sharedCheckpoint(path,false);
       sharedCheckpoint(path,true);

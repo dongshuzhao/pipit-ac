@@ -1173,6 +1173,15 @@ async function exercise(){
   header.writeUInt16BE(offset,6);
   return Buffer.concat([header,data]);
  }
+ // A different fourth header byte must discard the entire partial report.
+ // If accepted, its reply (62) would precede the valid retry (60).
+ const mismatched=fragment(0,false,combined.subarray(8,40));
+ mismatched[3]|=1;
+ mismatched[12]=62;
+ tls.stdin.write(mismatched);
+ await delay(50);
+ tls.stdin.write(fragment(32,true,combined.subarray(40)));
+ await delay(50);
  tls.stdin.write(fragment(32,true,combined.subarray(40)));
  await delay(50);
  tls.stdin.write(fragment(0,false,combined.subarray(8,40)));

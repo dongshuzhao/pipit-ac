@@ -134,7 +134,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.16 Delayed WLAN replies after reconnect
 
-[Replacement sessions](docs/testing.md#delayed-wlan-replies-after-reconnect) exercise overlapping command numbers on the same AP socket in Legacy and Modern. Compare queue progress, idle time, saved slots and fresh client ownership. Next check incomplete CAPWAP report reassembly across a reconnect when fragment identifiers repeat.
+[Replacement sessions](docs/testing.md#delayed-wlan-replies-after-reconnect) exercise overlapping command numbers on the same AP socket in Legacy and Modern. Compare queue progress, idle time, saved slots and fresh client ownership.
+
+## P8.17 Fragmented station reports
+
+[Fragment checks](docs/testing.md#fragmented-reports-after-reconnect) cover reconnects on the same AP socket, out-of-order delivery, duplicates, expiry and conflicts. Reassembly now compares all four normalized header bytes and rejects contradictory end markers. Next test interleaved reports from two APs with matching fragment IDs and one roaming client, including a late leave from the former AP.
 
 ## Keep integrations separate
 

@@ -421,6 +421,14 @@ Run `make -j1 test-churn` for bounded loopback discovery and DTLS checks with Le
 
 The default `make -j1 test` includes discovery and managed reset regressions on the daemon. The offline parser already checks complete discovery types 1 and 2. Synthetic captures in both byte orders verify that WLAN types `0x0033dd01` and `0x0033dd02` are excluded from discovery counts. On authorized hardware, observe normal discovery, join and client service only. Keep negative packet tests on loopback.
 
+### Fragmented reports after reconnect
+
+Run `make -j1 test-churn` for Legacy and Modern. Leave the first part of a station report in the old session, expire it and rejoin on the same AP socket. The new report has a different sequence and MAC but reuses the fragment ID. Send its tail twice before its head. Expect silence and no clients until the new head arrives, then one reply and one binding. Repeat the full report with a duplicate head and check for a cached reply without an ownership change.
+
+The fixture advances the assembly deadline without sleeping to check cleanup on arrival and on tick. It also checks conflicting overlap, inconsistent final lengths and clean retransmission after a conflict. Before the fix, pieces with different fourth header bytes produced a reply and contradictory last-fragment markers could survive together. The assembler now ignores only the two fragmentation flags when comparing the four header bytes. A non-final piece must end strictly before the final length. The default `make -j1 test` checks that a mixed-header report gets no reply ahead of a valid retry.
+
+A new session starts with an empty assembly. Within a live session, two reports that reuse an ID before expiry and supply compatible, disjoint pieces can be indistinguishable from one report. Pipit keeps one incomplete report per session. Changing the ID replaces it. On authorized hardware, check that a normal reconnect restores client visibility and service. Keep conflicting fragment tests on loopback.
+
 ### Delayed WLAN replies after reconnect
 
 Run `make -j1 test-churn` for four loopback cases. Seed two managed slots and request deletion of the second. For each driver, hold back either success or rejection from the synthetic AP. Expire the session using its idle timestamp, rediscover on the same socket and complete a new DTLS handshake. Require a new session epoch and byte-identical CAPWAP results for the outstanding deletes, including their command numbers.
