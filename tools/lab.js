@@ -344,12 +344,13 @@ function roamingControl(input) {
   };
 }
 
+const signedCode=code=>code<128?code:code-256;
+
 // A method applies to a whole station row. Both reviewed controllers stop
 // at the first decisive code or conflicting pair of middle-range votes.
-function rcpiMethod(input, start, end) {
+function rcpiMethod(samples) {
   let method='empty';
-  for (let pos=start;pos<end;pos+=9) {
-    const rcpi=input[pos+6], rsni=input[pos+7];
+  for (const {rcpi,rsni} of samples) {
     if (rcpi<128) return 'halfStep';
     if (rcpi>=220) return 'signedByte';
     const vote=rcpi%2===0 && rsni>60 ? 'halfStep' : 'signedByte';
@@ -388,24 +389,25 @@ function roamingTrigger(input, model) {
     const end=pos+count*9;
     if (count>12 || end>input.length) return unsupported;
     servingRssi=extend(servingRssi,serving);
-    const method=rcpiMethod(input,pos,end);
+    const samples=[];
+    for (;pos<end;pos+=9) samples.push({rcpi:input[pos+6],rsni:input[pos+7]});
+    const method=rcpiMethod(samples);
     rowMethods[method]++;
     observations+=count;
     // Even bytes after an early stop use the same method. Count edge
     // codes separately since arithmetic cannot establish RF validity.
-    for (;pos<end;pos+=9) {
-      const rcpi=input[pos+6];
+    for (const {rcpi,rsni} of samples) {
       if (rcpi===0) raw.rcpi0++;
       else if (rcpi<128) raw.rcpi1To127++;
       else if (rcpi<220) raw.rcpi128To219++;
       else if (rcpi<255) raw.rcpi220To254++;
       else raw.rcpi255++;
-      if (input[pos+7]===255) raw.rsni255++;
+      if (rsni===255) raw.rsni255++;
       if (method==='unknown') {
         unresolved++;
         continue;
       }
-      const value=method==='halfStep' ? Math.floor(rcpi/2)-110 : input.readInt8(pos+6);
+      const value=method==='halfStep' ? Math.floor(rcpi/2)-110 : signedCode(rcpi);
       const signal=Math.max(-95,value-10);
       converted=extend(converted,value);
       adjusted=extend(adjusted,signal);
@@ -421,6 +423,93 @@ function roamingTrigger(input, model) {
     observations,unresolved,raw,servingRssi,
     arithmetic:converted?{converted,adjusted,unpenalizedVsServing}:null,
     margin:null,selection:null,advertisement:null,action:null,outcome:null};
+}
+
+// Synthetic input starts at the successful AP listener. Label 0 denotes
+// the serving BSSID. Never take real addresses or produce a wire message.
+const preparationLimit=2048;
+function prepareTrigger(input) {
+  const unsupported={status:'unsupported'};
+  if (!input.length) return {status:'missing'};
+  if (input.length>preparationLimit) return unsupported;
+  let plan;
+  try { plan=JSON.parse(input); } catch { return unsupported; }
+  if (!Array.isArray(plan?.observations) || plan.observations.length>32 ||
+      Object.keys(plan).some(k=>k!=='observations' && k!=='servingRead')) return unsupported;
+  const tuple=(v,n)=>Array.isArray(v) && v.length===n &&
+    v.every(b=>Number.isInteger(b) && b>=0 && b<=255);
+  const {observations,servingRead}=plan;
+  if (servingRead!==undefined && !tuple(servingRead,2)) return unsupported;
+  const list=[];
+  for (const item of observations) {
+    if (!tuple(item,4) || item[0]>32) return unsupported;
+    const [label,channel,rcpi,rsni]=item;
+    if (rcpi || rsni) list.push({label,channel,rcpi,rsni});
+  }
+
+  // The AP skips zero only for this check. A conflict or no vote uses
+  // station-local state that cannot be recovered from a trigger.
+  const method=rcpiMethod(list.filter(o=>o.rcpi!==0));
+  const apMethod=pick(method,['halfStep','signedByte']);
+  const present=list.some(o=>o.label===0);
+  const summary={status:'simulated',evidence:'synthetic_trigger_row_only',
+    received:observations.length,skippedZeroPairs:observations.length-list.length,
+    apMethod,serving:present?'reported':null,row:null,selection:null,action:null,outcome:null};
+  if (present && servingRead) return unsupported;
+  if (!present) {
+    if (!servingRead || !apMethod)
+      return {...summary,status:'unresolved',reason:!servingRead?'missing_read':'unknown_cache'};
+    const [channel,sample]=servingRead;
+    const rcpi=(apMethod==='halfStep'?2*(sample+110):sample-85)&255;
+    const rsni=rcpi===0?0:
+      apMethod==='signedByte' && rcpi>=128 && rcpi<220 && rcpi%2===0?30:255;
+    list.push({label:0,channel,rcpi,rsni});
+    summary.serving='generated';
+  }
+
+  const high=o=>o.channel>14;
+  const row=[];
+  let updates=0, replacements=0, skippedFull=0;
+  for (const o of list) {
+    const same=row.findIndex(e=>e.label===o.label);
+    if (same>=0) {
+      row[same]=o;
+      updates++;
+      continue;
+    }
+    const group=row.filter(e=>high(e)===high(o));
+    if (group.length<6) {
+      if (row.length===12) return unsupported;
+      row.push(o);
+      continue;
+    }
+    // First unsigned minimum, excluding the serving BSSID. Only the
+    // incoming code is loaded as signed for the replacement comparison.
+    let weakest;
+    for (const e of group)
+      if (e.label!==0 && (!weakest || e.rcpi<weakest.rcpi)) weakest=e;
+    if (o.label===0 || signedCode(o.rcpi)>weakest.rcpi) {
+      row[row.indexOf(weakest)]=o;
+      replacements++;
+    } else skippedFull++;
+  }
+
+  const acBeforeOrder=rcpiMethod(row);
+  const current=row.findIndex(e=>e.label===0);
+  [row[0],row[current]]=[row[current],row[0]];
+  // Pairwise swaps matter. Equal codes never swap directly, but the
+  // serving swap or a later higher priority entry can reverse ties.
+  for (let i=1;i<row.length;i++) {
+    for (let j=i+1;j<row.length;j++) {
+      const a=row[i], b=row[j];
+      if (high(a)===high(b)?b.rcpi>a.rcpi:high(b)) [row[i],row[j]]=[b,a];
+    }
+  }
+  summary.row={observations:row.length,updates,replacements,skippedFull,
+    rcpi0:row.filter(o=>o.rcpi===0).length,rcpi255:row.filter(o=>o.rcpi===255).length,
+    rsni255:row.filter(o=>o.rsni===255).length,zeroPairs:row.filter(o=>!o.rcpi && !o.rsni).length,
+    acBeforeOrder,acWireOrder:rcpiMethod(row)};
+  return summary;
 }
 
 // One R488 or R5010 outbound inner TLV. The bitmap can include the current AP
@@ -473,6 +562,7 @@ async function main([cmd, arg, duration, ...extra]) {
   if (extra.length) throw Error();
   const knownController=['r488','r5010'].includes(arg);
   const reader=cmd==='roam-control' && arg==='r5010' ? [roamingControl,40] :
+    cmd==='roam-prepare' && arg===undefined ? [prepareTrigger,preparationLimit] :
     cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit] :
     cmd==='roam-result' && knownController ? [roamingResult,resultLimit] : null;
   if (reader && duration===undefined) {
@@ -486,7 +576,7 @@ async function main([cmd, arg, duration, ...extra]) {
       size+=n;
     }
     const summary=decode(input.subarray(0,size),arg);
-    if (summary.status!=='decoded') process.exitCode=2;
+    if (!['decoded','simulated'].includes(summary.status)) process.exitCode=2;
     return console.log(JSON.stringify(summary));
   }
   if (cmd==='simulate' && !arg && !duration) {
@@ -530,8 +620,8 @@ async function main([cmd, arg, duration, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | roam-prepare < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements, roamingTrigger, roamingResult };
+module.exports = { observer, movements, prepareTrigger, roamingTrigger, roamingResult };

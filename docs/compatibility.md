@@ -49,7 +49,7 @@ These values come from `/conf/apdb.json` in each [analyzed image](#access-points
 
 All five AP images register authentication (1/19), association (2/4), departure (3) and security (9). Pipit blocks Modern mode for the AP306I. The AP306I registers an 802.11ac rate element despite listing only a 2.4 GHz radio, illustrating why the table above uses the radio database.
 
-All three XAP images also register station IP reporting (77) and roaming messages (87/89). The XAP3000 易展版 V2.0 and 7AP images register scan start (155) and roaming silence (157) among these builds. Registration alone does not establish that these commands work with Pipit.
+All three XAP images also register station IP reporting (77) and roaming messages (87/89). Their [element 88 preparation paths](roaming.md#how-wired-xaps-prepare-element-88) have been traced separately from the radio driver to the wired event writer. The XAP3000 易展版 V2.0 and 7AP images register scan start (155) and roaming silence (157) among these builds. Registration alone does not establish that these commands work with Pipit.
 
 The three XAP images register security element 99. Both XAP3000 images also register private configuration element 118. That registration was absent from the examined XAP1807 table. Since the Modern driver can send 118, support for 99 alone is insufficient to recommend provisioning the XAP1807. A missing table entry does not prove an AP will reject a message.
 

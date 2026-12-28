@@ -79,11 +79,56 @@ The 93 listener follows a separate RRM path. It considers radio and AP eligibili
 
 These steps explain the observed control flow. Exact rate estimation, runtime thresholds, mode mapping, tie breaking, AP execution and client response remain unverified. Pipit's [offline scoring exercise](testing.md#roaming) is independent of this algorithm.
 
+### How wired XAPs prepare element 88
+
+**An RCPI of 0 can reach the writer.** On the successful beacon measurement path the AP listener drops a pair only when both RCPI and RSNI are zero. It can keep `(0,255)`, `(255,0)` and `(255,255)`. It can also generate a new `(0,0)` later. The prepared order can change the method the AC applies to every observation in the station row.
+
+These are static findings for the [three reviewed XAP images](compatibility.md#access-points) as wired APs. They concern a particular report path. A Beacon Measurement Report alone cannot establish a Neighbor Report exchange, BTM, FT or a move.
+
+| AP and build | Driver to station event | Station event to wired writer |
+| --- | --- | --- |
+| XAP3000GI standard V1 · 20211209 | The radio module checks report framing and token, then copies accepted BSSID, RSNI, RCPI and report channel in encounter order. | The successful event listener appends retained entries. The AC reporting branch builds the row described below. |
+| XAP3000GI 易展 V2 · 20230209 | The corresponding parser and batch sender have the same field copies and order as V1. | The listener, row preparation, report handoff and 88 writer agree with V1. This comparison covers Ethernet AP mode only. |
+| XAP1807GC-PoE/DC V1 · 20211202 | The built-in driver checks report type and mode. It copies both signal bytes in encounter order. A nonzero channel from a nested reported frame can override the report channel. | The separate implementation has the same pair filter, serving synthesis, replacement comparisons and final ordering. The channel supplied to the builder can affect grouping. |
+
+**Handoff.** The driver sends batches of up to four entries with a continuation flag. The receiving event handler compacts each entry to nine bytes without changing the signal pair. It stops at an entirely zero input record. On the eligible station path the registered callbacks forward the batch and append kept entries in delivery order. The pair filter applies here, before the station list is ready for AC reporting. A final batch alone does not guarantee a trigger. Station state and outstanding channel checks can also gate processing. A different notification consumer and a local steering branch that can convert codes in place do not establish a conversion on this reporting path.
+
+The AC reporting branch marks stations ready for collection, up to five rows per radio buffer. Its shared report write and local notification lead to a read of the same buffer. The sender increments radio and WLAN indices and passes the prepared observations through a queued event to the dedicated 88 writer. That writer emits BSSID, RCPI, RSNI and channel in row order without changing the signal codes. The five-row producer bound is distinct from the [200-row decoder bound](protocol.md#neighbor-telemetry).
+
+#### Preparing one station row
+
+1. **Check the list before packing.** The AP checks for the serving BSSID. Its method check uses the [AC voting rules](#element-88-signal-arithmetic) with two differences. It ignores RCPI 0 during the check alone and consults a cached method on disagreement or no votes. Even an observation later overwritten can influence this check. Existing pairs stay unchanged.
+2. **Supply the serving entry if absent.** A first successful station read supplies the separate serving RSSI byte after subtracting 95. The producer can append a serving observation using a **second** successful read and the AP channel. The table below uses that second octet `x`. The two reads need not agree.
+3. **Pack by BSSID.** A later duplicate overwrites the earlier slot, even if its channel changes groups. For a new BSSID, count entries on the same side of the channel split (`≤14` or `>14`). Below six, append. Otherwise find the first lowest **unsigned** RCPI in that group, excluding the serving BSSID. Replace it for an incoming serving entry or if the incoming **signed** byte is strictly greater than that minimum. Thus a late 255 can lose here even though a retained 255 sorts first within its group.
+4. **Order the row.** Swap the serving entry into position one if present. Sort the remainder, or the whole row when absent, with channels above 14 first, then descending **unsigned** RCPI within each group. The pairwise swaps do not guarantee stable ties. Neither RSNI nor the serving RSSI breaks a tie.
+
+| AP method for a generated serving entry | RCPI, low eight bits | RSNI |
+| --- | --- | --- |
+| 1 (`halfStep`) | `2 × (x + 110)` | 0 for code 0, otherwise 255 |
+| 0 (`signedByte`) | `x − 85` | 0 for code 0, 30 for even codes 128–219, otherwise 255 |
+| 2 (fallback state) | `x − 85` | 255 |
+
+**Evidence boundary.** The trace starts with report fields accepted by each driver. It cannot establish the client's original measurement, availability, event loss, interleaving, strategy in force or delivery of a particular shared buffer. A wire row cannot recover the prior list, cached method, second read or whether the first entry was generated. No identity or time link to 89 or 93 follows from this trace.
+
+#### Rehearse a synthetic XAP row
+
+Run the host-only diagnostic with one anonymous list in listener order. Each tuple is `[label, channel, RCPI, RSNI]`. Label 0 means the serving BSSID. Use integers 1–32 for other labels, repeating a label for a duplicate. The other fields are octets. Use only invented data.
+
+```sh
+printf '%s\n' '{"observations":[[1,36,0,0],[2,36,255,255],[0,1,0,255]]}' | node tools/lab.js roam-prepare
+```
+
+Expect one skipped zero pair and two retained entries. The AP method is `signedByte`. The counterfactual `row.acBeforeOrder` applies the AC check to the packed list before the swaps. It gives `signedByte`. The serving entry moves first, so `row.acWireOrder` gives `halfStep`. Neither value establishes usable signal.
+
+If the serving entry is absent after filtering, supply `"servingRead":[channel,secondOctet]` to model a successful second read. The tool leaves the row unresolved if that read is missing or synthesis requires unknown cached state. A reported serving entry needs no read and can still be ordered with `apMethod: null`.
+
+Input is limited to 2,048 bytes and 32 observations by the lab. If a duplicate changes groups and a later append would require a thirteenth slot, the tool reports unsupported input. Exit 0 returns aggregate counts and methods. Exit 2 indicates missing, unsupported or unresolved input. Incorrect arguments return exit 1. The tool cannot reconstruct an AP session or encode a message. For an existing binary report, use the [trigger reader](#inspect-a-stock-trigger) directly.
+
 ### Element 88 signal arithmetic
 
 These findings come from static inspection of R5010 V1 build 250528 and R488 V3 build 240311. They apply to the **reported neighbor list** path. Both readers keep the station's signed serving RSSI separate from each neighbor's unsigned RCPI and RSNI bytes. A station without observations may take a stored-data path. The isolated report cannot reconstruct it.
 
-The three XAP writers (XAP3000GI standard V1, XAP3000GI 易展 V2 and XAP1807GC-PoE/DC standard V1) copy RCPI, RSNI and channel in that order with no conversion or sentinel check in the serializer. A separate AP-local method check skips zero RCPI. Its relationship to the input of the wired AP writer is unverified. These findings establish neither the original measurement units nor which codes each AP will actually send.
+Use the [prepared wire order](#how-wired-xaps-prepare-element-88) even when a serving observation appears first. Applying the AC check to the driver's list can give a different answer.
 
 Both ACs choose **one method per station row**. Start afresh for each row and inspect neighbors in wire order. The row's band mode and the neighbor's channel do not select the method.
 
@@ -222,6 +267,6 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
-3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
+3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab rehearses XAP row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
 4. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
 5. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.

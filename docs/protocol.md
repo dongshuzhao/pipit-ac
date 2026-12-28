@@ -112,7 +112,7 @@ The [stock decision path](roaming.md#how-the-stock-controller-chooses-neighbors)
 
 | Element | Body header | Repeated records |
 | --- | --- | --- |
-| 88 | Radio byte, load percentage, signed noise floor, 32-bit station count up to 200 | Each station has six address bytes, WLAN ID, signed RSSI, band mode and one-byte count up to 12. Each nine-byte observation has six BSSID bytes followed by unsigned RCPI, RSNI and channel bytes. The [offline row method](roaming.md#element-88-signal-arithmetic) keeps neighbor arithmetic separate from station RSSI. |
+| 88 | Radio byte, load percentage, signed noise floor, 32-bit station count up to 200 | Each station has six address bytes, WLAN ID, signed RSSI, band mode and one-byte count up to 12. Each nine-byte observation has six BSSID bytes followed by unsigned RCPI, RSNI and channel bytes. The [offline row method](roaming.md#element-88-signal-arithmetic) uses [AP-prepared order](roaming.md#how-wired-xaps-prepare-element-88) and keeps neighbor arithmetic separate from station RSSI. |
 | 93 | Radio byte up to 31, neighbor type byte, 16-bit neighbor count up to 32 | Each neighbor has six address bytes, an operation byte and a one-byte sample count. Each sample has two uninterpreted bytes and signed RSSI. |
 | 89, offline only | Current AP index, radio ID, 32-bit station count and 32-bit AP union count, each 1–128 in the supported layout | Six bytes per AP precede the station records. Each station has six address bytes, a 16-byte AP membership bitmap and one byte counting 1–6 radio entries. Each entry has a zero-based AP index, radio ID, WLAN ID, six BSSID bytes and channel. Bitmap bits are least significant first within each byte. The current AP and all selected APs must be present. |
 

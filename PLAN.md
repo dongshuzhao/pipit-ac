@@ -157,7 +157,11 @@ The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neigh
 
 The [offline 88 reader](docs/roaming.md#inspect-a-stock-trigger) reproduces R5010 and R488 row method selection, signed conversion and candidate adjustment on synthetic reports. The [downstream signal checks](docs/roaming.md#signal-comparisons-by-build) differ. An isolated trigger leaves band penalties, candidate eligibility and outcomes unknown.
 
-Next offline, trace the source of the station observations before the XAP writers, particularly zero and 255 codes and any conversion before serialization. Keep AP-local processing separate from wired reporting. On authorized hardware, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
+The [wired XAP preparation trace](docs/roaming.md#how-wired-xaps-prepare-element-88) covers XAP3000GI standard V1 and 易展 V2 plus XAP1807GC-PoE/DC V1. Their successful report path can retain RCPI 0 and 255 and RSNI 255. Serving synthesis, duplicate replacement, group capacity and ordering can change the row the AC interprets. The [synthetic row diagnostic](docs/roaming.md#rehearse-a-synthetic-xap-row) leaves missing reads and required cache state unresolved.
+
+Next offline, trace what selects the wired AC reporting branch on each build. Check the strategy source, report readiness and cache lifetime across station changes. Require a verified link before mapping any of these to control 87 or treating local steering as AC reporting.
+
+On authorized hardware, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
 
 ## Keep integrations separate
 

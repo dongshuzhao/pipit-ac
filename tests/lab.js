@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer, movements, roamingTrigger, roamingResult } = require('../tools/lab');
+const { observer, movements, prepareTrigger, roamingTrigger, roamingResult } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -38,19 +38,115 @@ function run(args, input) {
   assert(!(r.stdout + r.stderr).includes(secret));
   return r;
 }
+function preparedRows(packet) {
+  const cli=(input,code=0)=>{
+    const r=run(['roam-prepare'],input);
+    assert.equal(r.status,code);
+    assert.equal(r.stderr,'');
+    return JSON.parse(r.stdout);
+  };
+  const plan=(observations,servingRead)=>JSON.stringify({observations,servingRead});
+  const prepare=(...args)=>prepareTrigger(Buffer.from(plan(...args)));
+  const half='halfStep', signed='signedByte';
+  // A zero pair is omitted, but a zero RCPI with RSNI 255 survives.
+  // Putting the serving observation first flips the AC's interpretation.
+  const mixed=[[1,36,0,0],[2,36,255,255],[0,1,0,255]];
+  const example=cli(plan(mixed));
+  assert.deepEqual(example,{status:'simulated',evidence:'synthetic_trigger_row_only',
+    received:3,skippedZeroPairs:1,apMethod:signed,serving:'reported',
+    row:{observations:2,updates:0,replacements:0,skippedFull:0,
+      rcpi0:1,rcpi255:1,rsni255:2,zeroPairs:0,acBeforeOrder:signed,acWireOrder:half},
+    selection:null,action:null,outcome:null});
+  assert.deepEqual(prepare([[31,36,0,0],[32,36,255,255],[0,1,0,255]]),example);
+
+  // A channel group change and an unsigned-code swap can each change
+  // which observation ends the AC scan. Compare fixed wire-order rows.
+  const grouped=prepare([[0,1,128,255],[1,14,255,0],[2,15,0,255]]);
+  const sameGroup=prepare([[0,1,128,255],[1,14,0,255],[2,14,255,0]]);
+  const sorted=prepare([[0,1,128,61],[1,36,129,0],[2,36,255,0]]);
+  assert.equal(grouped.row.acBeforeOrder,signed);
+  assert.equal(grouped.row.acWireOrder,half); // channel 15 wins even with code 0
+  assert.equal(sameGroup.row.acBeforeOrder,half);
+  assert.equal(sameGroup.row.acWireOrder,signed); // code 255 sorts ahead of 0
+  assert.equal(sorted.row.acBeforeOrder,'unknown');
+  assert.equal(sorted.row.acWireOrder,signed);
+  const wire=packet([[-70,[0,255,1],[255,255,36]],[-71,[128,255,1],[0,255,15],[255,0,14]],
+    [-72,[128,61,1],[255,0,36],[129,0,36]]]);
+  const methods={empty:0,unknown:0,halfStep:0,signedByte:0};
+  for (const r of [example,grouped,sorted]) methods[r.row.acWireOrder]++;
+  for (const model of ['r488','r5010']) assert.deepEqual(roamingTrigger(wire,model).rowMethods,methods);
+
+  // The first 255 still determines the AP method before its label is
+  // updated. A second read of 29 generates (200,30), conflicting with
+  // the retained (128,61). A default RSNI of 255 would miss this conflict.
+  const updated=prepare([[1,36,255,0],[1,6,128,61]],[1,29]);
+  assert.equal(updated.apMethod,signed);
+  assert.equal(updated.serving,'generated');
+  assert.deepEqual(updated.row,{observations:2,updates:1,replacements:0,skippedFull:0,
+    rcpi0:0,rcpi255:0,rsni255:0,zeroPairs:0,acBeforeOrder:'unknown',acWireOrder:'unknown'});
+  for (const [code,sample] of [[255,85],[127,18]]) {
+    const generated=prepare([[0,1,0,0],[1,36,code,0]],[1,sample]);
+    assert.equal(generated.skippedZeroPairs,1);
+    assert.equal(generated.row.zeroPairs,1);
+    assert.equal(generated.row.acWireOrder,half);
+  }
+
+  const generated255=prepare([[1,36,255,0]],[6,84]);
+  assert.equal(generated255.row.rcpi255,2);
+  assert.equal(generated255.row.rsni255,1);
+
+  // At capacity, a late 255 loses, an equal code loses and 127
+  // displaces the first non-serving minimum even when the serving code is 0.
+  for (const channel of [14,36]) {
+    const full=[0,1,1,3,4,5].map((code,i)=>[i,channel,code,i===1?255:1]);
+    const r=prepare([...full,[6,channel,255,255],[7,channel,1,255],[8,channel,127,0]]);
+    assert.deepEqual(r.row,{observations:6,updates:0,replacements:1,skippedFull:2,
+      rcpi0:1,rcpi255:0,rsni255:0,zeroPairs:0,acBeforeOrder:half,acWireOrder:half});
+    const forced=prepare([...full.slice(1),[6,channel,6,0],[0,channel,255,255]]);
+    assert.equal(forced.row.replacements,1);
+    assert.equal(forced.row.acWireOrder,signed);
+  }
+
+  // Missing AP state never fabricates a serving pair. When it is already
+  // present, an unknown cache does not prevent ordering the reported data.
+  assert.equal(cli(plan([[1,36,255,0]]),2).reason,'missing_read');
+  for (const list of [[],[[1,36,0,255]],[[1,36,128,61],[2,36,129,255],[3,36,255,0]]]) {
+    const r=prepare(list,[6,29]);
+    assert.equal(r.status,'unresolved');
+    assert.equal(r.reason,'unknown_cache');
+    assert.equal(r.row,null);
+  }
+  const zero=prepare([[0,6,0,255]]);
+  assert.equal(zero.apMethod,null);
+  assert.equal(zero.row.acWireOrder,half);
+  const slots=Array.from({length:12},(_,i)=>[i,i<6?6:36,100,1]);
+  assert.equal(prepare([...slots,...Array(20).fill(slots[0])]).row.observations,12);
+  const unsupported={status:'unsupported'};
+  for (const invalid of [plan([...slots,[11,6,100,1],[12,36,100,1]]),plan(Array(33).fill(slots[0])),
+      plan(mixed,[6,1]),plan([],[-1,2]),plan([[0,1,256,0]]),plan([[33,1,1,1]]),plan([[0,1,1]]),
+      plan([[secret,1,1,1]]),'null','{}','[','{"observations":[],"profile":0}'])
+    assert.deepEqual(prepareTrigger(Buffer.from(invalid)),unsupported);
+  assert.deepEqual(cli(plan([[secret,6,0,255]]),2),unsupported);
+  assert.deepEqual(cli(plan(mixed).padEnd(2048)),example);
+  assert.deepEqual(cli(plan(mixed).padEnd(2049),2),unsupported);
+  assert.deepEqual(cli('',2),{status:'missing'});
+  assert.equal(run(['roam-prepare','unknown'],plan(mixed)).status,1);
+}
+
 function triggerReports() {
   const address=i=>[2,0,0,0,0,i];
   function packet(rows) {
     const bytes=[0,88,0,0, 1,37,-96,0,0,0,rows.length];
     for (const [i,[serving,...neighbors]] of rows.entries()) {
       bytes.push(...address(i+1),1,serving,3,neighbors.length);
-      for (const [j,[rcpi,rsni]] of neighbors.entries())
-        bytes.push(...address(j+201),rcpi,rsni,36);
+      for (const [j,[rcpi,rsni,channel=36]] of neighbors.entries())
+        bytes.push(...address(j+201),rcpi,rsni,channel);
     }
     const input=Buffer.from(bytes);
     input.writeUInt16BE(input.length-4,2);
     return input;
   }
+  preparedRows(packet);
   const cli=(input,code=0,model='r5010')=>{
     const r=run(['roam-trigger',model],input);
     assert.equal(r.status,code);
