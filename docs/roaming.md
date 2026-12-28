@@ -79,7 +79,7 @@ node tools/lab.js roam-control r5010 xap1800gi-v1-20211202 < inner.tlv
 1. Station mask bit 0 and a nonzero k code at offset 0, or a separate probe-upload flag.
 2. Station mask bit 1 and a nonzero v code at offset 1, or either removal switch set for the station's band (offsets 5 and 8 for 2.4 GHz, 12 and 15 for 5 GHz).
 
-The mask is AP-local state. The station database can copy it from a local association event. A separate successful station capability query can refresh the low bits from the radio. All four XAP diagnostics label bits 0, 1 and 2 as RRM, BTM and MBO. Bit 2 cannot establish FT. This check does not read the r code at offset 2. Neither the raw station mask nor its freshness is established by 81, 87 or 88.
+The [station mask](#xap-station-capability-lifetime) belongs to the AP. The station database can copy it from a local association event. A separate successful station capability query can refresh the low bits from the radio. All four XAP diagnostics label bits 0, 1 and 2 as RRM, BTM and MBO. Bit 2 cannot establish FT. This check does not read the r code at offset 2. Neither the raw station mask nor its freshness is established by 81, 87 or 88.
 
 The lab describes these dependencies in `target.stationCheck` for XAP only. `first` gives `rrm_or_probe_upload` or `probe_upload_required`. For each band, `second24` or `second5` gives `switch_set` when a removal switch alone suffices for this second check, `btm_required` when the station bit is needed or `fails_check` when neither path is available. An unrecognized switch code leaves the affected check null. These results assume the supplied settings were applied. They cannot show whether any station passed either check.
 
@@ -98,6 +98,68 @@ For code 2 the AP derives the flag from its runtime count of remote devices. A f
 The handoff sets a per-station readiness marker. A separate timer callback checks station state, readiness, report phase, radio eligibility and space before collecting a row. Collection clears the marker for that row. A control alone cannot establish completion, delivery or controller selection. The lab leaves `target.report` null.
 
 The [snapshot tool](testing.md#e21--mesh-inventory) also summarizes incoming vendor envelope counts for 87–89, 92–93, 123–124, 135–136 and 155–157 (including scan report 156). These are session observations from events and echoes, not outbound control bodies. Missing or invalid counts are null. A nonzero count cannot establish a decoded payload, feature support or a successful move.
+
+## XAP station capability lifetime
+
+**There is no proven lifetime in seconds for RRM or BTM.** The [station check](#control-and-report-readiness) reads the station record linked to the serving BSS. A new radio read can disagree with that record. The age used by maintenance measures general station activity.
+
+| Wired AP firmware inspected | Static comparison |
+| --- | --- |
+| XAP1800GI V1 1.0.9 (20211202) | Traced the local event, station record writes, serving link, maintenance callback and check. The newer 1.0.11 build remains unverified. |
+| XAP1807GC-PoE/DC V1 1.0.7 (20211202) | The same association split, flag writes, age comparisons and record cleanup appear in this MIPS build. |
+| XAP3000GI V1 1.0.13 (20211209) | The ARM code preserves the same guards, update order and age comparisons. |
+| XAP3000GI 易展 V2 1.0.3 (20230209) | The corresponding wired paths agree with V1. This says nothing about wireless backhaul. |
+
+### Which value reaches the check
+
+- **Allocation and reuse.** A successful fresh allocation clears the record before any capability copy. A probe can create a detached record with clear low bits. Zero at initialization says nothing about client support. A later probe on an existing record can add band flags and advance the station timestamp even before the separate upload check. It leaves the three low bits alone.
+- **Local association.** The AP reads station details and capabilities into temporary storage. An early read error stops this path before dispatch. The ordinary association handler copies the new capabilities, replacing even previously set low bits. It can preserve higher band flags. Attaching the serving BSS is a separate operation.
+- **Repeated association.** An already local station with the same BSSID can take a different notification path. Only the ordinary event reaches the station database handler. The roaming listener receives both and passes on the station and interface without the new mask. This branch alone leaves both the old bits and the old timestamp in place. An observed reassociation frame cannot identify which path ran.
+- **In-place refresh.** The query requires a local associated record with a serving BSS and station details. Missing prerequisites skip the read. A successful capability copy replaces bits 0–2, then the station update touches the timestamp without another mask copy. A later channel lookup failure does not undo the copy. Other statistics and link-metric paths can also request refreshes.
+- **Failure and departure.** A driver error before the in-place copy does not clear those bits. A negative query result enters a timeout handler that looks up the station again and checks the serving interface. Failure alone cannot establish the result. A completed, matched timeout or departure changes the record to inactive, touches its timestamp and unlinks the serving BSS. The stored mask survives, but the station check needs a serving link. A departure can update the record even when its interface lookup fails. Unlink also checks the saved BSSID and BSS membership. An inactive update alone cannot prove the link was removed.
+- **Rebinding and deletion.** A local station-list rebuild can update a record without a mask, try to refresh it **before** attaching the BSS, then attach it. Without a prior serving link the refresh guard fails. A retained record can therefore expose its old bits again. A full deletion cleans up steering state, clears the record and returns it to the pool. Neither a missing report nor elapsed time proves deletion.
+
+**Pool pressure follows a separate path.** When a new inactive record needs storage and the main pool is empty, the allocator can recycle an inactive entry. The traced branch checks a separate history flag and requires an age of at least 10 seconds. A local association sets that flag, which excludes the entry from this particular search while it stays set. Other shortages, including a shortage of station details, have different branches. Ten seconds is neither a scheduled expiry nor a general minimum retention time. The replay requires explicit reuse and does not simulate pool occupancy.
+
+Old values can matter in either direction. For example, a stored RRM bit can outlive a same-BSS read with RRM clear, or a stored zero can hide new support. This affects the first check only when the k code is set and probe upload does not already satisfy it. BTM matters to the second check when the v code is set and neither removal switch for that band suffices. MBO does not establish FT. No branch here establishes a report, movement or an over-the-air k/v/r exchange. The [RCPI method cache](#preparing-one-station-row) belongs to separate steering state.
+
+### What the timer establishes
+
+The maintenance callback compares whole seconds since the last **station update**. For a local associated record, age **greater than 300** triggers a refresh attempt. It does not expire the mask. For an inactive record, age **greater than a configurable limit** selects cleanup. The reviewed images initialize that limit to 30 seconds. Equality triggers neither operation. Probes can postpone a check without updating capabilities.
+
+The timer machinery and a conditional setup path are present. A positive configured period requests a five-second initial delay and repeated checks at that period. Registration of the station handler and initial values alone do not establish that wired startup arms the sweep. Its runtime period, effective inactive limit, intervening events and success of any particular operation remain unknown.
+
+### Replay synthetic station updates
+
+Use one of the four [XAP build names](#control-and-report-readiness) per run. Supply only synthetic events for one AP. The numbers after the times are anonymous tracks local to the run.
+
+```sh
+node tools/lab.js roam-station xap1800gi-v1-20211202 <<'JSON'
+{"events":[[0,0,"associate",1],[299,0,"repeat",2],[300,0,"check"],
+           [301,0,"readFailed"],[301,0,"check"],[302,0,"refresh",2],[302,0,"check"]]}
+JSON
+```
+
+The first two checks see retained RRM despite the repeat reading BTM. Only the second is due for a refresh **if** maintenance runs. The explicit successful refresh leaves only BTM at the last check. A check has no side effects. Timer activation, eligibility, report delivery and radio outcomes stay unknown.
+
+Each event is `[seconds, track, operation]`. Append a mask (0–7, RRM 1, BTM 2, MBO 4) only for the three read operations in the first row. Use nondecreasing relative whole seconds (0–86,400), tracks 0–7, at most 128 events and 4,096 input bytes. These are lab bounds. Optional `inactiveLimit` supplies an explicit inactive threshold in the same seconds range. Omitting it leaves cleanup timing unknown.
+
+| Operation | Supplied evidence |
+| --- | --- |
+| `associate`, `repeat`, `refresh` | Completed ordinary copy and bind, successful same-BSS temporary read, or successful in-place refresh, respectively. |
+| `readFailed`, `probe` | Early association read failure, or a probe touching an existing record. |
+| `refreshFailed`, `refreshDetached` | Early in-place error with unknown outcome, or with confirmed transition and unlink. The former discards history for this track. |
+| `depart`, `listBind` | Completed departure, or the specific list update with no prior serving link and successful attachment. |
+| `delete`, `allocate` | Confirm deletion, or start a fresh detached probe record, including reuse. Use explicit allocation when reusing a track for another station. |
+| `gap`, `check` | Discard this track's history, or count the current inputs. `[seconds,"gap"]` discards all histories. |
+
+Tracks start unknown. Use a gap if an update or unlink may be missing. A list bind after a gap cannot recover missing bits. After confirmed deletion it starts from zero. The output counts every explicit `check`. `absent`, `detached`, `unknown`, `initialized`, `written` and `retained` partition the total.
+
+- `initialized`, `written` and `retained` count bound records with a known mask. These distinguish zero from allocation, an explicit copy and a copied mask retained across another event.
+- `retainedRrmSet` and `retainedBtmSet` are subsets of the respective set totals. Retention alone cannot prove staleness.
+- `repeats` counts differences between temporary reads and known stored bits. `maintenanceIfRun` describes conditional branches. It never schedules work.
+
+Empty input or a run without checks returns `missing`. Invalid events, contradictory transitions and oversized inputs return `unsupported` without partial totals. Both statuses use exit 2. A valid replay returns `simulated` and exit 0.
 
 ## How the stock controller chooses neighbors
 
@@ -346,6 +408,6 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
-3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
+3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab replays XAP station updates and compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
 4. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
 5. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.

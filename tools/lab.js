@@ -320,8 +320,9 @@ async function watch(host, seconds) {
 // Only the wired report paths in these particular images were compared.
 // Never infer a target from the AP name or the length of element 87.
 const wifi5Build='ap1200gi-v3-20200812';
-const reviewedBuilds=new Set([wifi5Build,'xap1800gi-v1-20211202','xap1807gc-v1-20211202',
+const wiredXaps=new Set(['xap1800gi-v1-20211202','xap1807gc-v1-20211202',
   'xap3000gi-v1-20211209','xap3000gi-v2-20230209']);
+const reviewedBuilds=new Set([wifi5Build,...wiredXaps]);
 
 // Describe only the dependencies of the XAP station check if the
 // settings actually reached it. Do not infer the local station mask
@@ -371,6 +372,128 @@ function roamingControl(input, target) {
       stationCheck:xap?stationCheck(summary):null,report:null};
   }
   return summary;
+}
+
+// One wired XAP and anonymous synthetic events. The station timestamp
+// advances independently of capability copies. No timer or radio I/O.
+const stationLimit=4096;
+function replayStations(input,build) {
+  const unsupported={status:'unsupported'};
+  if (!wiredXaps.has(build) || input.length>stationLimit) return unsupported;
+  if (!input.length) return {status:'missing'};
+  let plan;
+  try { plan=JSON.parse(input); } catch { return unsupported; }
+  const seconds=n=>Number.isInteger(n) && n>=0 && n<=86400;
+  if (!Array.isArray(plan?.events) || plan.events.length>128 ||
+      Object.keys(plan).some(k=>k!=='events' && k!=='inactiveLimit') ||
+      (plan.inactiveLimit!==undefined && !seconds(plan.inactiveLimit))) return unsupported;
+
+  // undefined: no history. null: record positively deleted. A live
+  // record with unknown flags is distinct from a zeroed allocation.
+  const records=Array(8);
+  const checks={total:0,absent:0,detached:0,unknown:0,initialized:0,written:0,retained:0,
+    rrmSet:0,btmSet:0,mboSet:0,retainedRrmSet:0,retainedBtmSet:0};
+  const repeats={compared:0,rrmChanged:0,btmChanged:0};
+  const maintenanceIfRun={refresh:0,remove:0,skip:0,unknown:0};
+  function inspect(record,now) {
+    checks.total++;
+    if (record==null) {
+      checks[record===null?'absent':'unknown']++;
+      maintenanceIfRun[record===null?'skip':'unknown']++;
+      return;
+    }
+    const age=now-record.updated;
+    if (!record.bound) {
+      checks.detached++;
+      if (plan.inactiveLimit===undefined) maintenanceIfRun.unknown++;
+      else maintenanceIfRun[age>plan.inactiveLimit?'remove':'skip']++;
+      return;
+    }
+    maintenanceIfRun[age>300?'refresh':'skip']++;
+    if (record.bits==null) {
+      checks.unknown++;
+      return;
+    }
+    checks[record.source]++;
+    if (record.bits&1) checks.rrmSet++;
+    if (record.bits&2) checks.btmSet++;
+    if (record.bits&4) checks.mboSet++;
+    if (record.source==='retained') {
+      if (record.bits&1) checks.retainedRrmSet++;
+      if (record.bits&2) checks.retainedBtmSet++;
+    }
+  }
+
+  let previous=0;
+  for (const event of plan.events) {
+    if (!Array.isArray(event)) return unsupported;
+    const [now,index,kind,bits]=event;
+    if (!seconds(now) || now<previous) return unsupported;
+    previous=now;
+    if (event.length===2 && index==='gap') {
+      records.fill(undefined);
+      continue;
+    }
+    const sample=kind==='associate' || kind==='refresh' || kind==='repeat';
+    if (!Number.isInteger(index) || index<0 || index>=records.length ||
+        event.length!==(sample?4:3) || (sample && (!Number.isInteger(bits) || bits<0 || bits>7)))
+      return unsupported;
+    const record=records[index];
+    if (kind==='check') {
+      inspect(record,now);
+      continue;
+    }
+    // If this event leaves a known mask in place, it was carried
+    // through the event. A copy or a new allocation sets its own source.
+    if (record?.source==='written') record.source='retained';
+    const unavailable=record===null || record?.bound===false;
+    switch (kind) {
+      case 'allocate': // Explicit fresh probe record, including storage reuse.
+        records[index]={bound:false,bits:0,source:'initialized',updated:now};
+        break;
+      case 'refresh':
+      case 'associate':
+        if (kind==='refresh' && unavailable) return unsupported;
+        records[index]={bound:true,bits,source:'written',updated:now};
+        break;
+      case 'repeat': // Successful read, same-BSS path bypasses the copy.
+        if (unavailable) return unsupported;
+        if (record?.bits!=null) {
+          repeats.compared++;
+          const difference=record.bits^bits;
+          if (difference&1) repeats.rrmChanged++;
+          if (difference&2) repeats.btmChanged++;
+        }
+        break;
+      case 'readFailed': // Temporary association read failed before dispatch.
+        break;
+      case 'probe': // Existing record. This updates age, not the low bits.
+        if (record===null) return unsupported;
+        if (record) record.updated=now;
+        break;
+      case 'refreshFailed': // The guarded timeout outcome is missing.
+        if (unavailable) return unsupported;
+        records[index]=undefined;
+        break;
+      case 'refreshDetached': // Failed read followed by confirmed detachment.
+      case 'depart':
+        if (unavailable) return unsupported;
+        records[index]={...record,bound:false,updated:now};
+        break;
+      case 'listBind': // No prior BSS, so the pre-bind refresh cannot sample.
+        if (record?.bound) return unsupported;
+        records[index]=record===null ? {bound:true,bits:0,source:'initialized',updated:now}
+          : {...record,bound:true,updated:now};
+        break;
+      case 'delete': records[index]=null; break;
+      case 'gap': records[index]=undefined; break;
+      default: return unsupported;
+    }
+  }
+  if (!checks.total) return {status:'missing'};
+  return {status:'simulated',evidence:'synthetic_station_checks_only',build,
+    checks,repeats,maintenanceIfRun,timerActive:null,eligibility:null,report:null,
+    advertisement:null,action:null,outcome:null};
 }
 
 const signedCode=code=>code<128?code:code-256;
@@ -628,6 +751,7 @@ async function main([cmd, arg, option, ...extra]) {
   const optionalBuild=name=>name===undefined || reviewedBuilds.has(name);
   const reader=cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
     [roamingControl,40,option] :
+    cmd==='roam-station' && wiredXaps.has(arg) ? [replayStations,stationLimit,arg] :
     cmd==='roam-prepare' && optionalBuild(arg) ? [prepareTrigger,preparationLimit,arg] :
     cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit,arg] :
     cmd==='roam-result' && knownController ? [roamingResult,resultLimit,arg] : null;
@@ -687,8 +811,8 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements, prepareTrigger, roamingControl, roamingTrigger, roamingResult };
+module.exports = { observer, movements, prepareTrigger, replayStations, roamingControl, roamingTrigger, roamingResult };

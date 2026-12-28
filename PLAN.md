@@ -6,6 +6,8 @@ See [feature status](docs/features.md) for current behavior and gaps. Track hard
 
 Prioritize Ethernet-connected stock Chinese TP-Link APs, both standard and 易展 models operating in wired AP mode. Establish AC management and client roaming on wired uplinks first. Defer mesh pairing, mesh topology, parent selection and wireless backhaul. Existing inventory views and simulations do not establish mesh or roaming support.
 
+Use TL-R5010PE-EN (R5010) as the primary stock controller reference for roaming policy, simulations and implementation defaults. Keep R488 findings separate for compatibility. Where R5010 behavior is unknown, leave it unresolved. Preserve evidence specific to each AP and build.
+
 ## Validate the controller
 
 1. Verify discovery, DTLS negotiation and session recovery on a spare AP. Record model family, firmware revision, protocol phase and result using synthetic identifiers.
@@ -159,9 +161,9 @@ The [offline 88 reader](docs/roaming.md#inspect-a-stock-trigger) reproduces R501
 
 The [wired XAP preparation trace](docs/roaming.md#how-wired-xaps-prepare-element-88) covers XAP1800GI V1 (1.0.9), XAP1807GC V1 and XAP3000GI standard V1 and 易展 V2. Control 87 byte 20 reaches the [conditional reporting branch](docs/roaming.md#control-and-report-readiness). The AP also checks station eligibility and readiness. The lab covers per-station method retention and explicit reallocation. The [AP1200GI comparison](docs/roaming.md#wi-fi-5-ap1200gi) covers its different control layout, unsigned replacement and empty neighbor list on a serving zero. Keep newer builds and runtime behavior unverified.
 
-The XAP station check uses AP-local RRM and BTM flags. The separate statistics control and Run transition can also affect probe upload. The lab describes these dependencies without assuming a station passed.
+The [XAP station lifetime trace](docs/roaming.md#xap-station-capability-lifetime) and synthetic replay cover local copies, same-BSS repeats, failed refreshes, detachment and reuse on those four builds. A probe can postpone maintenance without updating RRM or BTM. The conditional sweep does not establish a mask lifetime or a default wired schedule. Keep station flags separate from the RCPI method cache and probe upload.
 
-Next offline, trace when the XAP station flags expire and whether a report can be retried after collection. Check the AP1200GI's independent conditions for clearing observations and including a station with no neighbors. Keep a missing report distinct from an empty row. Require direct evidence before attributing either to a switch or linking it to an AC decision.
+Next offline, trace whether an XAP report can be retried after collection. Check the AP1200GI's independent conditions for clearing observations and including a station with no neighbors. Keep a missing report distinct from an empty row. Require direct evidence before attributing either to a switch or linking it to an AC decision.
 
 On authorized hardware, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
 

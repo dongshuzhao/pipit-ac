@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer, movements, prepareTrigger, roamingControl, roamingTrigger, roamingResult } = require('../tools/lab');
+const { observer, movements, prepareTrigger, replayStations, roamingControl, roamingTrigger, roamingResult } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -41,6 +41,105 @@ function run(args, input) {
 const wifi5Build='ap1200gi-v3-20200812';
 const xapBuilds=['xap1800gi-v1-20211202','xap1807gc-v1-20211202',
   'xap3000gi-v1-20211209','xap3000gi-v2-20230209'];
+
+function stationLifetimes() {
+  const json=events=>JSON.stringify({events});
+  const simulate=(events,inactiveLimit,build=xapBuilds[0])=>
+    replayStations(Buffer.from(JSON.stringify({events,inactiveLimit})),build);
+  const example=[[0,0,'associate',1],[299,0,'repeat',2],[300,0,'check'],
+    [301,0,'readFailed'],[301,0,'check'],[302,0,'refresh',2],[302,0,'check']];
+  for (const build of xapBuilds) {
+    // The temporary read and its early failure leave both bits and age
+    // alone. An actual refresh can clear RRM and set BTM in one copy.
+    assert.deepEqual(simulate(example,undefined,build),{
+      status:'simulated',evidence:'synthetic_station_checks_only',build,
+      checks:{total:3,absent:0,detached:0,unknown:0,initialized:0,written:1,retained:2,
+        rrmSet:2,btmSet:1,mboSet:0,retainedRrmSet:2,retainedBtmSet:0},
+      repeats:{compared:1,rrmChanged:1,btmChanged:1},
+      maintenanceIfRun:{refresh:1,remove:0,skip:2,unknown:0},
+      timerActive:null,eligibility:null,report:null,advertisement:null,action:null,outcome:null
+    });
+  }
+
+  // A probe can delay the next refresh check. Even a due check does
+  // not run a query. The next normal association replaces all bits.
+  const probe=simulate([[0,1,'associate',7],[300,1,'probe'],[600,1,'check'],
+    [601,1,'check'],[602,1,'associate',0],[602,1,'check']]);
+  assert.deepEqual(probe.maintenanceIfRun,{refresh:1,remove:0,skip:2,unknown:0});
+  assert.equal(probe.checks.written,1);
+  assert.equal(probe.checks.retained,2);
+  for (const key of ['rrmSet','btmSet','mboSet','retainedRrmSet','retainedBtmSet'])
+    assert.equal(probe.checks[key],2);
+
+  // Two independent records. Neither a matched departure nor confirmed
+  // timeout detachment clears the stored mask. A missing timeout result
+  // is different from both. A list bind without history cannot fill it in.
+  for (const end of ['depart','refreshDetached']) {
+    const path=[[0,0,'associate',3],[0,7,'associate',4],[10,0,end],
+      [40,0,'check'],[41,0,'check'],[42,0,'listBind'],[42,0,'check'],
+      [43,7,'refreshFailed'],[43,7,'check'],[44,7,'listBind'],[44,7,'check']];
+    const {checks,maintenanceIfRun}=simulate(path,30);
+    assert.deepEqual(checks,{total:5,absent:0,detached:2,unknown:2,initialized:0,written:0,
+      retained:1,rrmSet:1,btmSet:1,mboSet:0,retainedRrmSet:1,retainedBtmSet:1});
+    assert.deepEqual(maintenanceIfRun,{refresh:0,remove:1,skip:3,unknown:1});
+    assert.equal(simulate(path).maintenanceIfRun.unknown,3);
+    assert.equal(simulate(path,60).maintenanceIfRun.remove,0);
+  }
+
+  // Explicit deletion, list allocation, probe allocation and reuse of
+  // an anonymous track all start clean. The other track is unaffected.
+  const reuse=simulate([[0,0,'associate',7],[0,1,'associate',2],
+    [1,0,'delete'],[1,0,'check'],[2,0,'listBind'],[2,0,'check'],
+    [3,0,'refresh',7],[4,0,'depart'],[5,0,'allocate'],[5,0,'check'],
+    [6,0,'listBind'],[6,0,'check'],[7,1,'check']]);
+  assert.deepEqual(reuse.checks,{total:5,absent:1,detached:1,unknown:0,initialized:2,written:1,
+    retained:0,rrmSet:0,btmSet:1,mboSet:0,retainedRrmSet:0,retainedBtmSet:0});
+  const gap=simulate([[0,0,'associate',7],[0,1,'associate',4],[1,0,'gap'],
+    [2,0,'repeat',7],[2,0,'check'],[2,1,'check'],[3,'gap'],[3,1,'check'],
+    [4,0,'listBind'],[4,0,'check'],[5,0,'refresh',0],[5,0,'check']]);
+  assert.equal(gap.repeats.compared,0);
+  assert.equal(gap.checks.unknown,3);
+  assert.equal(gap.checks.mboSet,1);
+  assert.equal(gap.checks.written,2);
+  assert.equal(gap.checks.rrmSet+gap.checks.btmSet,0);
+  assert.equal(simulate([[0,0,'check']]).checks.unknown,1);
+
+  // Only explicit events change state. A whole day, the maximum
+  // replay interval, cannot establish a sweep, expiry or delivery.
+  const day=simulate([[0,2,'associate',3],[0,3,'associate',0],[0,3,'depart'],
+    [86400,2,'check'],[86400,3,'check'],[86400,2,'check']],30);
+  assert.equal(day.checks.detached,1);
+  assert.equal(day.checks.written,2);
+  assert.equal(day.checks.btmSet,2);
+  assert.deepEqual(day.maintenanceIfRun,{refresh:2,remove:1,skip:0,unknown:0});
+
+  const check=[86400,7,'check'];
+  assert.equal(simulate(Array(128).fill(check)).checks.total,128);
+  const bad={status:'unsupported'};
+  for (const invalid of [[null],Array(129).fill(check),[check,[0,7,'check']],
+       [[0,8,'check']],[[86401,0,'check']],[[0,0,'associate',8]],[[0,0,'repeat']],
+       [[0,0,'check',1]],[[0,0,'probe',secret]],[[0,0,'allocate'],[1,0,'refresh',3]],
+       [[0,0,'associate',1],[0,0,'listBind']],[[0,0,'delete'],[0,0,'repeat',2]]])
+    assert.deepEqual(simulate(invalid),bad);
+  assert.deepEqual(simulate([check],-1),bad);
+  assert.deepEqual(simulate([[0,0,'associate',3]]),{status:'missing'});
+  assert.deepEqual(replayStations(Buffer.alloc(0),xapBuilds[0]),{status:'missing'});
+  const args=['roam-station',xapBuilds[0]];
+  for (const build of [wifi5Build,'r5010','r488','xap1800gi-v1-20220704',undefined])
+    assert.deepEqual(replayStations(Buffer.from(json(example)),build),bad);
+  const padded=json(example).padEnd(4096);
+  const ok=run(args,padded);
+  assert.equal(ok.status,0);
+  assert.deepEqual(JSON.parse(ok.stdout),simulate(example));
+  for (const input of [padded+' ', '{', json([...example,[303,0,secret]]),
+       JSON.stringify({events:example,priorChecks:[secret]})]) {
+    const result=run(args,input);
+    assert.equal(result.status,2);
+    assert.deepEqual(JSON.parse(result.stdout),bad);
+  }
+  assert.equal(run(['roam-station',wifi5Build],json(example)).status,1);
+  assert.equal(run([...args,secret],json(example)).status,1);
+}
 
 function buildControls(control,expected) {
   const codes=new Map([[1,'ac_handoff'],[2,'check_bss_state']]);
@@ -569,6 +668,7 @@ try {
   };
   assert.deepEqual(decode(control),expectedControl);
   buildControls(control,expectedControl);
+  stationLifetimes();
   const opaque=Buffer.from(control);
   opaque[7]=opaque[14]=255;
   opaque.fill(255,24);
