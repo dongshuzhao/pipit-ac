@@ -134,6 +134,42 @@ try {
   assert.deepEqual(snapshotDevice.multi_link, { requests: 1, links: 2 });
   assert.deepEqual(snapshotDevice.statistics,
     { age: 3, radios: 1, wlans: 1 });
+  // Isolated R5010 inner TLV. Deliberately different bands and flags.
+  const control=Buffer.from([0,87,0,36, 1,0,1,
+    7,-95,1,-60,40,0,1, 9,-61,0,-94,1,1,20, 10,5,0,3,
+    ...Buffer.from(secret)]);
+  assert.equal(control.length,40);
+  const decode=(bytes,status=0)=>{
+    const result=run(['roam-control','r5010'],bytes);
+    assert.equal(result.status,status);
+    assert.equal(result.stderr,'');
+    return JSON.parse(result.stdout);
+  };
+  const expectedControl={
+    status:'decoded',evidence:'r5010_control_only',switchCodes:{k:1,v:0,r:1},
+    band24:{triggerRssiDbm:-95,removeRssiSwitchCode:1,removeRssiDbm:-60,
+      triggerRatePercent:40,removeRateSwitchCode:0,removeRatePercent:1},
+    band5:{triggerRssiDbm:-61,removeRssiSwitchCode:0,removeRssiDbm:-94,
+      triggerRatePercent:1,removeRateSwitchCode:1,removeRatePercent:20},
+    checkSeconds:10,differenceDb:5,exclusionSeconds:0,
+    advertisement:null,action:null,outcome:null
+  };
+  assert.deepEqual(decode(control),expectedControl);
+  const opaque=Buffer.from(control);
+  opaque[7]=opaque[14]=255;
+  opaque.fill(255,24);
+  assert.deepEqual(decode(opaque),expectedControl);
+  const unknown=decode(Buffer.from(control).fill(255,4));
+  assert.deepEqual(unknown.switchCodes,{k:null,v:null,r:null});
+  assert(Object.values(unknown.band24).concat(Object.values(unknown.band5),
+    unknown.checkSeconds,unknown.differenceDb,unknown.exclusionSeconds).every(v=>v===null));
+  assert.deepEqual(decode(Buffer.alloc(0),2),{status:'missing'});
+  for (const bad of [control.subarray(1),control.subarray(4),Buffer.concat([control,control]),
+       Buffer.from(control).fill(88,1,2),Buffer.from(control).fill(35,3,4),
+       Buffer.from(control).fill(1,0,1),Buffer.alloc(65536)])
+    assert.deepEqual(decode(bad,2),{status:'unsupported'});
+  assert.equal(run(['roam-control','r488'],control).status,1);
+
   const {roam,iptv,replacement,reconcile}=require('../tools/lab-plans');
   const managed=['radio1_wlan1','radio1_wlan2'];
   const network={slot:managed[0],ssid:secret,vlan:0,security:1};
@@ -359,14 +395,15 @@ try {
   const caps={source:'join',model_id:7,hardware:'2.0',mesh:true,trunk:false,
     cloud_upgrade:secret,radios:[{band_ghz:'5'},{band_ghz:'5'},{band_ghz:'2.4'}]};
   const joined={...state.devices[0],model:secret,hardware:'2.0',capabilities:caps,
-    vendor_elements:{87:2,89:secret,155:1}};
+    vendor_elements:{87:2,88:0,89:secret,93:5,123:1,135:-1,136:2,155:1,156:7,999:secret}};
   const discovery={...joined,identity:'other',capabilities:{...caps,source:'discovery'}};
   const devices=[joined,discovery,{...joined,identity:'offline',connected:false}];
   const inv=JSON.parse(run(['snapshot'],JSON.stringify({...state,devices})).stdout);
   assert.deepEqual(inv.meshInventory,{reported:1,with2GHz:1,with5GHz:1});
   assert.deepEqual(inv.devices[0].indicators,{source:'join',mesh:true,trunk:false,
     cloud_upgrade:null,large_fw_upgrade:null});
-  assert.deepEqual(inv.devices[0].roamingElements,{87:2,89:null,155:1,157:null});
+  assert.deepEqual(inv.devices[0].roamingElements,{
+    87:2,88:0,89:null,92:null,93:5,123:1,124:null,135:null,136:2,155:1,156:7,157:null});
   assert.equal(inv.devices[1].indicators.source,'discovery');
   assert.equal(snapshotDevice.indicators.mesh,null);
   const second={...joined,identity:'second'};

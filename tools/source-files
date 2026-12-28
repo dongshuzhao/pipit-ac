@@ -26,6 +26,7 @@ docs/protocol.md
 docs/releases.md
 docs/reports/example.md
 docs/reports/tl-xap1800gi-poe.md
+docs/roaming.md
 docs/specifications.md
 docs/testing.md
 luci-app-pipit/Makefile

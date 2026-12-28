@@ -191,7 +191,10 @@ function observer() {
         shared_address: counts.get(d.source_ip) > 1,
         awaiting_discovery: d.awaiting_discovery === true,
         indicators: indicators(d),
-        roamingElements: Object.fromEntries([87,89,155,157].map(k=>[k,number(d.vendor_elements?.[k])])),
+        roamingElements: Object.fromEntries([87,88,89,92,93,123,124,135,136,155,156,157].map(k=>{
+          const count=number(d.vendor_elements?.[k]);
+          return [k,count>=0 ? count : null];
+        })),
         transport: version(d.transport?.version), cipher_id: number(d.transport?.cipher_id),
         dtls: diagnostics(d.dtls),
         apply: outcome(d.apply_status), provisioning: outcome(d.provision_status),
@@ -277,8 +280,48 @@ async function watch(host, seconds) {
   if (!samples || state.unavailable) process.exitCode = 1;
 }
 
+// R5010 private roaming control, one isolated inner TLV. Never scan an
+// arbitrary capture for a matching byte sequence or export the opaque tail.
+function roamingControl(input) {
+  if (!input.length) return {status:'missing'};
+  if (input.length!==40 || input.readUInt16BE(0)!==87 || input.readUInt16BE(2)!==36)
+    return {status:'unsupported'};
+  const b=input.subarray(4);
+  // Restrict output to the surveyed UI ranges. Switch polarity, trigger
+  // bit assignments and strategy meanings need independent confirmation.
+  const range=(n,min,max)=>n>=min && n<=max ? n : null;
+  const flag=i=>range(b[i],0,1);
+  const rssi=i=>range(b.readInt8(i),-95,-60);
+  const band=i=>({
+    triggerRssiDbm:rssi(i+1), removeRssiSwitchCode:flag(i+2), removeRssiDbm:rssi(i+3),
+    triggerRatePercent:range(b[i+4],1,40), removeRateSwitchCode:flag(i+5),
+    removeRatePercent:range(b[i+6],1,20)
+  });
+  return {
+    status:'decoded', evidence:'r5010_control_only',
+    switchCodes:{k:flag(0),v:flag(1),r:flag(2)},
+    band24:band(3), band5:band(10),
+    checkSeconds:range(b[17],1,10), differenceDb:range(b[18],5,15),
+    exclusionSeconds:range(b[19],0,10),
+    advertisement:null, action:null, outcome:null
+  };
+}
+
 async function main([cmd, arg, duration, ...extra]) {
   if (extra.length) throw Error();
+  if (cmd==='roam-control' && arg==='r5010' && duration===undefined) {
+    // One extra byte distinguishes an exact record from a long input.
+    const input=Buffer.alloc(41);
+    let size=0;
+    while (size<input.length) {
+      const n=fs.readSync(0,input,size,input.length-size,null);
+      if (!n) break;
+      size+=n;
+    }
+    const summary=roamingControl(input.subarray(0,size));
+    if (summary.status!=='decoded') process.exitCode=2;
+    return console.log(JSON.stringify(summary));
+  }
   if (cmd==='simulate' && !arg && !duration) {
     const {simulate}=require('./lab-sim');
     return console.log(JSON.stringify(simulate(JSON.parse(fs.readFileSync(0)))));
@@ -312,7 +355,7 @@ async function main([cmd, arg, duration, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

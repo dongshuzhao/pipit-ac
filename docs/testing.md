@@ -200,6 +200,8 @@ Run `node tools/lab.js snapshot < status.json` on a saved `pipit-ctl status` res
 
 ### E22 · Roaming baseline
 
+Run `node tests/lab.js` for the [R5010 read-only decoder](roaming.md#read-only-control-decoder), including signed thresholds, omitted fields, malformed inputs and the distinction between unknown and zero. Use `node tools/lab.js snapshot < status.json` to compare incoming roaming, neighbor and scan envelope counts within one AP session. An absent count is unknown. Keep this evidence separate from any observed movement.
+
 Save one continuous local `pipit-ctl watch` session privately, starting with its snapshot. Stop after a complete line. Run `node tools/lab.js moves watch.jsonl` on the saved file (maximum 16 MiB). The tool checks sequence, instance and binding continuity. Discard broken sessions and start from a fresh snapshot. Never join files across reconnects.
 
 * A change of SSID or VLAN counts as a network change and resets the return history.

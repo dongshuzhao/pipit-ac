@@ -138,7 +138,11 @@ The [bounded workload](docs/testing.md#client-and-reader-pressure) exercises ret
 
 ## P8.17 Fragmented station reports
 
-[Fragment checks](docs/testing.md#fragmented-reports-after-reconnect) cover reconnects on the same AP socket, out-of-order delivery, duplicates, expiry and conflicts. Reassembly now compares all four normalized header bytes and rejects contradictory end markers. Next test interleaved reports from two APs with matching fragment IDs and one roaming client, including a late leave from the former AP.
+[Fragment checks](docs/testing.md#fragmented-reports-after-reconnect) cover reconnects on the same AP socket, out-of-order delivery, duplicates, expiry and conflicts. Reassembly now compares all four normalized header bytes and rejects contradictory end markers.
+
+## P9.1 Stock multi-AP roaming
+
+The [roaming evidence matrix and roadmap](docs/roaming.md) separate Neighbor Report, BSS Transition Management and Fast Transition. The first stage provides a read-only R5010 control decoder and expanded incoming envelope counts. Next prioritize independent passive management-frame evidence. Keep steering, forced removal and FT configuration disabled. Interleaved fragment tests remain deferred.
 
 ## Keep integrations separate
 
