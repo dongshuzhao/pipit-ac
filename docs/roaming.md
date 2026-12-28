@@ -1,6 +1,6 @@
 # Stock multi-AP roaming
 
-Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock settings and [rehearse per-BSS changes](#rehearse-a-switch-change). Pipit still needs end-to-end implementation of 802.11k, 802.11v and 802.11r and [independent hardware evidence](testing.md#wired-roaming-validation) for all three. Keep these claims separate for each AP revision, WLAN, band and client.
+Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock settings, [rehearse per-BSS changes](#rehearse-a-switch-change) and [check an exact synthetic restore](#rehearse-exact-change-and-restore). Pipit still needs end-to-end implementation of 802.11k, 802.11v and 802.11r and [independent hardware evidence](testing.md#wired-roaming-validation) for all three. Keep these claims separate for each AP revision, WLAN, band and client.
 
 ## Evidence matrix
 
@@ -103,6 +103,29 @@ The [snapshot tool](testing.md#e21--mesh-inventory) also summarizes incoming ven
 
 These findings come from the supplied binaries and the stock settings page. They describe a conditional path through R5010 and four specific AP builds. R488 remains a separate compatibility reference. Pipit has no live roaming configuration writer. All [stable-release cases](checklist.md#first-stable-release) remain untested.
 
+### Can a switch change be reversed?
+
+**Only in a synthetic copy of a complete record so far.** The inspected stock path provides several different views of roaming settings. None establishes the previous complete control and the effective state of every affected BSS. Keep live changes blocked.
+
+The sender here is **TL-R5010PE-EN V1.0, 1.0.5 Build 250528 Rel.58934n**. The receiver comparison covers only the four [XAP builds above](#control-and-report-readiness), in Ethernet AP mode. R488 and the different AP1200GI layout supply no missing values. This is static evidence. Join flags and [hardware results](testing.md#wired-roaming-validation) are separate.
+
+| Where the previous state exists | What happens to it |
+| --- | --- |
+| R5010 settings service | The service reads the old roaming section from UCI and computes the requested changes. Its pre-save callback can also switch off a removal option when the corresponding criterion is inactive, even for an otherwise unrelated edit. It commits the section before the roaming callback overlays the recognized edits on the old values and submits the merged logical settings. The callback does not require confirmation from the APs. |
+| R5010 controller memory | Startup reads the saved settings and network mode. The normal setter copies the current 34-byte logical configuration, parses the submitted values, compares and replaces the shared configuration before broadcasting. The old copy lasts through the comparison. A later save or a restart can change this baseline. Probe reporting changes have their own statistics path and are excluded from the second comparison for 87. An identical request can skip the broadcast even after incomplete delivery. |
+| R5010 element 87 builder | The sender starts a cleared 36-byte body, rereads the shared configuration and fills offsets 0–19. It reads strategy separately for offset 20. The serializer copies the remaining 15 bytes, which this builder leaves untouched after initialization. There is no previous per-AP tail input here. Neither the meaning of the opaque block nor a general rule for replacing it is established. |
+| R5010 delivery | The element creator copies the new body. The sender frees the parsed packet after assembly. The send path can copy the assembled request into a queue with retransmission enabled and release the caller’s buffer. That is a retry of the new request. It supplies no previous configuration or independent confirmation of the result. |
+| Wired XAP settings | Each receiver reads the local model and compares all 36 bytes. A failed read exits early. On a difference it calls the writer without checking the result. Even equality leads to notification. The enclosing configuration update loop calls the vendor handler, discards its return and frees the payload. A response code cannot certify this write. |
+| XAP subscriber and BSSes | The subscriber reads the model again. A read failure can leave the previous cache in place. On success it can replace the cache **before** the [per-BSS callbacks](#per-bss-setup). One BSS can skip or fail while the cached request already matches. Repeating that request need not retry the setter. |
+
+Three details prevent safe reconstruction from a settings summary.
+
+- **Inactive values.** For both bands the controller retains numeric signal and rate fields even when their criterion is inactive. Offsets 3 and 10 carry membership masks with bit 0 for signal and bit 1 for rate. Both can be present. On the reviewed valid-list update path, R5010 ORs the submitted bits into the copied masks. Removing a criterion in the saved list can therefore leave a bit set in memory. Precedence is unresolved. When the effective mode is high performance (code 1), the builder substitutes one common trigger RSSI at offsets 4 and 11. Even identical wire values cannot recover the two underlying thresholds or identify the mode.
+- **Strategy.** Offset 20 comes from a separately locked runtime value. The image initializes it to 2 and contains a separate update routine. Its use at runtime remains unverified. Do not use 2 as a fallback. A saved section, a planner strategy or a network mode cannot establish this byte. The two reads during construction also do not establish one atomic snapshot.
+- **Local representation.** All four XAP converters store named fields for 0–20, including both bands and strategy. They map switches to on/off and the selectors to lists. The reverse conversion clears a 36-byte destination and fills only 0–20. A noncanonical switch or mask can normalize and an arbitrary tail cannot round-trip. On XAP1800GI the generic configuration store supports cached writes and a commit path. A temporary file path alone cannot establish lifetime across reboot. Neither path provides an independent copy of the incoming control.
+
+**Recovery boundary.** The stock settings read, effective mode query and model warning answer different questions. The inspected paths show no independent return of a complete 87 plus effective per-BSS state to R5010. An AP coming online can receive a newly built request from current settings. This cannot identify the previous record or guarantee recovery after a partial apply. Even restoring all switch bytes cannot reconstruct a previous FT suite mask after a disable. Reconcile the controller's underlying settings, the exact record per target and effective BSS state independently before considering a writer. If any is missing or has drifted, stop. Never replay old settings over an intervening edit.
+
 ### Join flags and control delivery
 
 R5010 maps the three settings independently from `off` to 0 and `on` to 1. Its settings update compares the old and new configuration, stores the new values and can send element 87. The builder copies k, v and r into body bytes 0–2 in that order. The inspected path uses one shared settings record across recipients. A switch can therefore reach APs that handle it differently.
@@ -197,6 +220,34 @@ Each switch takes 0, 1 or null. Within a BSS entry, `enabled` is the local enabl
 Expect the five r results in order to be `enable`, `forced_disable`, `wpa_read_failed`, `bss_disabled` and null. The first row gives `add_ft_psk`. Changing only `driverAkm` to 66 gives `no_addition`. The first three rows still request both k and v independently. Repeat with `xap1800gi-v1-20211202` to see `no_op` for r on those rows. Set `previous` equal to `switchCodes` to see `unchanged`.
 
 `ifDriverSucceeds` describes only the XAP3000GI builder contributions above. A false value in `neighborBit`, `btmBit` or `mobilityDomain` means the corresponding builder would skip that contribution. Null means no conclusion. `eligibility`, `applied`, `advertisement`, `action` and `outcome` always stay null. Neither command changes AP state or generates control packets.
+
+### Rehearse exact change and restore
+
+Run `node tests/lab.js` for the [synthetic cases](../tests/lab-restore.js). To check a new **synthetic** fixture for one reviewed wired XAP, use the following host command.
+
+```sh
+node tools/lab.js roam-restore r5010 xap3000gi-v1-20211209 < synthetic.json
+```
+
+The input is a JSON array of up to eight rows and 4,096 bytes. The first row pairs one of `k`, `v` or `r` with the requested code (0 or 1). For example, `["k",1]` requests k on. Supply the following rows in order.
+
+| Row | Required observation |
+| --- | --- |
+| `baseline` | Prior complete control and independent switch states for all included BSSes |
+| `current` | Fresh confirmation of that exact baseline. Stop here if the request is unchanged. |
+| `change` | Setup inputs for the forward change |
+| `changed` | Independent observation after the change |
+| `before_restore` | Fresh confirmation that nothing has changed since the previous observation |
+| `restore` | New setup inputs for the reverse change, including any changed security reads |
+| `restored` | Independent observation matching the original baseline |
+
+- Observation rows are `[name,scope,sample,record,states]`. Use small integers (0–65535) for a constant scope and consecutive samples. Change the scope on replacement, restart, rejoin, an outside edit or a change of affected BSSes. These are fixture guards. They cannot prove freshness or detect an unreported change.
+- `record` is one **invented** complete inner TLV as 40 unsigned decimal octets. A missing observation, `"ack"` or `"model"` cannot substitute for it. Never use real controls, captures or private data. `states` contains 1–8 anonymous `[k,v,r]` rows in fixed order. Each must match the control independently. A missing code, null row, `"failed"` row or partial result stops the rehearsal.
+- Setup rows are `[name,bsses]` with the [same anonymous inputs](#rehearse-a-switch-change) in that order. Both directions require the requested setter path for every BSS. For XAP3000GI the lab also requires a confirmed main-BSS check on v enable and an FT suite addition and mobility-domain contribution on r enable. These conservative guards do not describe additional firmware policy.
+
+The baseline must pass the decoder's display filters, have strategy 1 or 2 and use masks 1, 2 or 3. An inactive criterion with removal still enabled blocks the rehearsal because the stock save path can change another field. These are lab limits. For example, a shared high-performance threshold outside the display range stays unresolved.
+
+The tool changes one byte in a private scratch copy. It checks the entire independently supplied result, repeats the check before restore and changes just that byte back on the fresh copy. It compares the reverse candidate and final readback with the original. It emits no record, identifier, digest or tail. `changeBytes` and `restoreBytes` count scratch differences only. Exit 0 with `simulated` means `unchanged` (zero edits) or `complete` (one each way). Exit 2 indicates a blocked step, missing input or unsupported fixture. A block stops subsequent steps and never assumes automatic recovery. `applied`, `rolledBack` and radio outcomes stay null. No independent stock reader for these observations is known. One fixture cannot verify an AC-wide broadcast.
 
 ## XAP station capability lifetime
 
@@ -510,5 +561,5 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
 3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab replays XAP station updates and compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
-4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. Prioritize verifying the complete reversible settings transaction, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
+4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. The [restore rehearsal](#rehearse-exact-change-and-restore) checks byte preservation only. Prioritize independent readback, recovery after WLAN changes, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
 5. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Use that evidence to guide opt-in implementation. Test the resulting Pipit build independently against [E41–E44](testing.md#wired-roaming-validation) for the first stable release. Record standard and 易展 results separately.

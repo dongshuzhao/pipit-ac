@@ -422,6 +422,11 @@ function roamingSetup(input,build) {
   if (!input.length) return {status:'missing'};
   let plan;
   try { plan=JSON.parse(input); } catch { return unsupported; }
+  return inspectSetup(plan,build,setup);
+}
+
+function inspectSetup(plan,build,setup) {
+  const unsupported={status:'unsupported'};
   const fields=(obj,keys)=>obj!==null && typeof obj==='object' && !Array.isArray(obj) &&
     Object.keys(obj).every(k=>keys.includes(k));
   const codes=obj=>fields(obj,['k','v','r']) && Object.values(obj).every(x=>[0,1,null].includes(x));
@@ -483,6 +488,118 @@ function roamingSetup(input,build) {
   }
   return {status:'simulated',evidence:'synthetic_switch_change_only',build,
     bsses:plan.bsses.map(inspect),eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
+}
+
+// One synthetic wired XAP, one switch, one fixed set of anonymous BSSes.
+// These checkpoints describe what an independent observer would have to
+// supply. The stock ACK, local model and Join flags cannot supply them.
+const restoreLimit=4096;
+function roamingRestore(input,build) {
+  const unsupported={status:'unsupported'};
+  if (!wiredXaps.has(build) || input.length>restoreLimit) return unsupported;
+  const profile=setupFor(build);
+  if (!profile) return unsupported;
+  if (!input.length) return {status:'missing'};
+  let rows;
+  try { rows=JSON.parse(input); } catch { return unsupported; }
+  if (!Array.isArray(rows) || rows.length>8 || !Array.isArray(rows[0]) || rows[0].length!==2)
+    return unsupported;
+  const [feature,value]=rows[0], index=['k','v','r'].indexOf(feature);
+  if (index<0 || ![0,1].includes(value)) return unsupported;
+  const result={status:'simulated',evidence:'synthetic_record_only',build,
+    changeBytes:null,restoreBytes:null,applied:null,rolledBack:null,
+    advertisement:null,action:null,outcome:null};
+  const block=(stage,reason)=>({...result,status:'blocked',stage,reason});
+  const ordinal=x=>Number.isInteger(x) && x>=0 && x<=65535;
+  let pos=1, scope, sequence, count, original, observed;
+
+  // Ordered rows reject duplicate baselines. Scope and consecutive sample
+  // numbers are fixture guards, never packet fields or a real freshness test.
+  function check(stage,expected) {
+    const row=rows[pos++];
+    if (row==null) return block(stage,'missing_readback');
+    if (!Array.isArray(row) || row.length!==5 || row[0]!==stage) return block(stage,'ambiguous_readback');
+    const [,epoch,sample,bytes,states]=row;
+    if (!ordinal(epoch) || !ordinal(sample) ||
+        (scope!==undefined && (epoch!==scope || sample!==sequence+1))) return block(stage,'stale_readback');
+    scope=epoch;
+    sequence=sample;
+    if (bytes==null || bytes==='ack' || bytes==='model') return block(stage,'missing_readback');
+    if (!Array.isArray(bytes) || bytes.length!==40 || !bytes.every(x=>ordinal(x) && x<=255))
+      return unsupported;
+    observed=Buffer.from(bytes);
+    const decoded=roamingControl(observed,build);
+    if (decoded.status!=='decoded') return unsupported;
+    if (expected && !observed.equals(expected)) return block(stage,'record_mismatch');
+    if (!expected) {
+      // The decoder intentionally omits selector masks and opaque bytes.
+      // Do not normalize, guess an unknown code or silently clear a removal
+      // switch when its criterion is inactive on the stock settings page.
+      if ([...Object.values(decoded.switchCodes),...Object.values(decoded.band24),
+          ...Object.values(decoded.band5),decoded.checkSeconds,decoded.differenceDb,
+          decoded.exclusionSeconds,decoded.target.strategyCode].includes(null))
+        return block(stage,'unknown_baseline');
+      for (const offset of [4+3,4+10]) {
+        const mask=observed[offset];
+        if (mask<1 || mask>3) return block(stage,'unknown_baseline');
+        if ((!(mask&1) && observed[offset+2]) || (!(mask&2) && observed[offset+5]))
+          return block(stage,'inactive_removal');
+      }
+    }
+    if (states==null) return block(stage,'missing_readback');
+    if (!Array.isArray(states) || states.length>8) return unsupported;
+    if (!states.length || (count!==undefined && states.length!==count)) return block(stage,'incomplete_bss');
+    count=states.length;
+    for (const state of states) {
+      if (state==='failed') return block(stage,'bss_failed');
+      if (state==null) return block(stage,'incomplete_bss');
+      if (!Array.isArray(state) || state.length!==3 || !state.every(x=>[0,1,null].includes(x)))
+        return unsupported;
+      if (state.includes(null)) return block(stage,'incomplete_bss');
+      if (state.some((x,i)=>x!==observed[4+i])) return block(stage,'bss_mismatch');
+    }
+  }
+
+  // Restore from a fresh observation of the changed state. Never reconstruct
+  // a body from a summary or emit a candidate TLV.
+  function rehearse(stage,requested) {
+    const row=rows[pos++];
+    if (!Array.isArray(row) || row.length!==2 || row[0]!==stage ||
+        !Array.isArray(row[1]) || row[1].length!==count) return block(stage,'missing_setup');
+    const candidate=Buffer.from(observed);
+    candidate[4+index]=requested;
+    const previous=roamingControl(observed).switchCodes;
+    const switchCodes=roamingControl(candidate).switchCodes;
+    const setup=inspectSetup({previous,switchCodes,bsses:row[1]},build,profile);
+    if (setup.status!=='simulated') return unsupported;
+    if (!setup.bsses.every(b=>b[feature]===(requested?'enable':'disable')))
+      return block(stage,'setup_blocked');
+    // Conservative lab guard for conditional XAP3000GI paths. A setter
+    // can run even when its builder adds nothing. Do not infer operation.
+    if (requested && setup.bsses.some(({ifDriverSucceeds:b})=>{
+      if (feature==='v' && profile.v==='main_bss') return b.btmBit!==true;
+      if (feature==='r' && profile.r==='ft_checked')
+        return !['add_ft_psk','add_ft_8021x'].includes(b.ftSuites) || b.mobilityDomain!==true;
+      return false;
+    })) return block(stage,'builder_unconfirmed');
+    const delta=candidate.reduce((n,b,i)=>n+(b!==observed[i]),0);
+    if (delta!==1 || (stage==='restore' && !candidate.equals(original)))
+      return block(stage,'unexpected_delta');
+    result[stage+'Bytes']=delta;
+    return check(stage==='change'?'changed':'restored',candidate);
+  }
+
+  let error=check('baseline');
+  if (error) return error;
+  original=observed;
+  error=check('current',original);
+  if (error) return error;
+  const prior=original[4+index];
+  if (value===prior)
+    return pos===rows.length ? {...result,stage:'unchanged',changeBytes:0,restoreBytes:0} : unsupported;
+  error=rehearse('change',value) || check('before_restore',observed) || rehearse('restore',prior);
+  if (error) return error;
+  return pos===rows.length ? {...result,stage:'complete'} : unsupported;
 }
 
 // One wired XAP and anonymous synthetic events. The station timestamp
@@ -866,11 +983,12 @@ async function main([cmd, arg, option, ...extra]) {
     [roamingControl,40,option] :
     cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
     cmd==='roam-setup' && arg==='r5010' && setupFor(option) ? [roamingSetup,setupLimit,option] :
+    cmd==='roam-restore' && arg==='r5010' && wiredXaps.has(option) ? [roamingRestore,restoreLimit,option] :
     cmd==='roam-station' && wiredXaps.has(arg) ? [replayStations,stationLimit,arg] :
     cmd==='roam-prepare' && optionalBuild(arg) ? [prepareTrigger,preparationLimit,arg] :
     cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit,arg] :
     cmd==='roam-result' && knownController ? [roamingResult,resultLimit,arg] : null;
-  if (reader && (option===undefined || cmd==='roam-control' || cmd==='roam-setup')) {
+  if (reader && (option===undefined || ['roam-control','roam-setup','roam-restore'].includes(cmd))) {
     const [decode,limit,model]=reader;
     // One extra byte distinguishes an exact record from a long input.
     const input=Buffer.alloc(limit+1);
@@ -926,8 +1044,8 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingTrigger, roamingResult };
+module.exports = { observer, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingRestore, roamingTrigger, roamingResult };

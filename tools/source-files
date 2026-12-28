@@ -139,6 +139,7 @@ screenshots/wireless-networks.png
 tests/churn.hpp
 tests/lab-air.js
 tests/lab-profiles.js
+tests/lab-restore.js
 tests/lab.js
 tests/memory-peer.hpp
 tests/metrics.cpp
