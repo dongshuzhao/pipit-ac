@@ -81,9 +81,34 @@ function report(radios=1,version=0,limited=false,seven=false){
  };
  const payload=Buffer.concat([header,Buffer.from([12,1,1,16,1,1,9,32]),Buffer.alloc(32,88),
   Buffer.from([1,7]),Buffer.from('TL-FAKE'),...Array.from({length:radios},(_,i)=>radio(i%2))]);
+ return reportEnvelope(payload);
+}
+function reportEnvelope(payload) {
  const envelope=Buffer.from('0025000012345678005100510000','hex');
  envelope.writeUInt16BE(payload.length+10,2);envelope.writeUInt16BE(payload.length,12);
  return Buffer.concat([envelope,payload]);
+}
+// Generate reports from selected declarations, not from captured packets.
+// An omitted flag is deliberately distinct from an explicit false.
+function profileReport({id,revision,version,slots,clients,power,streams,ax,wpa3,wide,alternate}) {
+ const header=Buffer.alloc(16);
+ header[0]=version;
+ header[2]=revision;
+ header.writeUInt32BE(id,4);
+ header[15]=2;
+ function radio(band){
+  const limits=[slots,clients[band],power[band],alternate?1:3,power[band]];
+  const fields=limits.map((n,i)=>[i+1,2,0,n]);
+  if(alternate) fields.push([11,2,0,alternate[band]],[12,2,0,3],[13,2,0,alternate[band]]);
+  if(band) fields.push([6,1,1]);
+  if(band && wide) fields.push([9,1,1]);
+  if(ax) fields.push([10,1,1]);
+  if(streams) fields.push([16,1,streams],[17,1,streams]);
+  if(wpa3) fields.push([18,1,1]);
+  const body=[band,fields.length,0,0,...fields.flat()];
+  return Buffer.from([7,body.length,...body]);
+ }
+ return reportEnvelope(Buffer.concat([header,radio(0),radio(1)]));
 }
 function discoveryElement(id, value) {
  const header=Buffer.alloc(4);
@@ -296,30 +321,45 @@ async function exercise(){
  assert.equal((await device()).invalid_capabilities,6);
  assert.equal((await device()).capabilities,undefined);
  if(driver==='modern'){
-  // Model-specific limits from firmware, using generated reports and no device identifiers.
-  for(const [model,capacity,revision] of [[1323088867,8,1],[1998006637,7,2]]) {
-   const fixture=report(2);
-   fixture.writeUInt32BE(model,18);
-   fixture[16]=revision;
-   for(const band of [0,1]){
-    const off=fixture.indexOf(Buffer.from([band,10,0,0,1,2,0,7,2,2,1,0]));
-    assert(off>0);
-    fixture[off+7]=capacity;
-    fixture.writeUInt16BE(128,off+10);
-   }
-   const label=revision===1?'TL-XAP1807GC-PoE/DC':'TL-XAP3000GI-PoE 易展版';
-   discover(fixture,label,revision);await delay(250);
+  const xap={revision:1,version:0,slots:8,clients:[128,128],ax:true,wpa3:true};
+  const xap30={...xap,slots:7,power:[22,23],streams:2,wide:true};
+  const profiles=[
+   {...xap,label:'TL-XAP1800GI-PoE',id:26701133,power:[19,18]},
+   {...xap,label:'TL-XAP1807GC-PoE/DC',id:1323088867,power:[24,24]},
+   {...xap30,label:'TL-XAP3000GI-PoE',id:1943370824},
+   {...xap30,label:'TL-XAP3000GI-PoE 易展版',id:1998006637,revision:2},
+   {label:'TL-AP1200GI-PoE',id:1649372156,revision:3,version:1,
+    slots:8,clients:[32,50],power:[10,10],alternate:[17,18]}
+  ];
+  for(const profile of profiles){
+   const {label,revision,version,slots,clients,power,alternate,ax,wpa3,streams,wide}=profile;
+   const fixture=profileReport(profile);
+   discover(fixture,label,revision);await delay(150);
    const simulated=await device(), caps=simulated.capabilities;
    assert.equal(simulated.model,label);
-   if(revision===1){
+   assert.equal(simulated.hardware,revision+'.0');
+   assert.equal(caps.hardware,simulated.hardware);
+   assert.equal(caps.source,'discovery');
+   assert.equal(caps.model_id,profile.id);
+   assert.equal(caps.version,version);
+   assert.deepEqual(caps.radios,[0,1].map(i=>({
+    band_ghz:i?'5':'2.4',max_ssids:slots,max_stations:clients[i],
+    max_tx_power:power[i],min_tx_power:alternate?1:3,default_tx_power:power[i],
+    ...(alternate?{real_min_tx_power:3,real_max_tx_power:alternate[i],real_default_tx_power:alternate[i]}:{}),
+    ...(i?{ac:true}:{}),...(ax?{ax:true}:{}),...(wpa3?{wpa3:true}:{}),
+    ...(streams?{tx_streams:streams,rx_streams:streams}:{}),...(i && wide?{mhz160:true}:{})
+   })));
+   const preview=await call('preview','modern');
+   assert(preview.commands.some(c=>c.command==='wireless' && c.element===118));
+   assert(!preview.warnings.some(w=>w.code==='wpa3_unavailable' || w.code==='mode_unavailable'));
+   assert.deepEqual(preview.warnings.filter(w=>w.code==='radio_limit'||w.code==='station_limit')
+    .map(w=>[w.code,w.band_ghz,w.requested,w.reported]),alternate?
+     [['station_limit','2.4',100,32],['radio_limit','5',128,50]]:[]);
+   if(label.includes('/')){
     const alias=label.replace('/','');
     discover(fixture,alias,revision);await delay(150);
     assert.equal((await device()).model,alias);
    }
-   assert.equal(simulated.hardware,revision+'.0');
-   assert.equal(caps.hardware,simulated.hardware);
-   assert.equal(caps.model_id,model);
-   assert.deepEqual(caps.radios.map(r=>[r.max_ssids,r.max_stations]),[[capacity,128],[capacity,128]]);
   }
   // Synthetic version-0 report built from the two 7AP radio declarations.
   discover(report(2,0,false,true));await delay(250);

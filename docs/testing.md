@@ -194,17 +194,25 @@ For E20 compare the preview with [the assignment rules](openwrt.md). Verify a bu
 
 Run these host commands with Node.js 22 or 24. Keep status, device identifiers, reference files, association streams and captures outside the checkout. None of these checks contacts an AP.
 
+### Discovery and radio profile fixtures
+
+Run `make -j1 test` for generated element 81 reports, the controller preview and LuCI checks. The [model comparison](compatibility.md#protocol-findings-by-model) covers two XAP3000GI editions, XAP1800GI V1, XAP1807GC V1 and AP1200GI V3. For AP1200GI expect a client limit warning of 100 against 32 on 2.4 GHz and a radio warning of 128 against 50 on 5 GHz. An absent feature stays unknown. Check that the additional TX scale is separate. The element 118 advisory requires a matching build and disappears on a conflicting AP report or a different revision.
+
+During a separately authorized D01 and J01–J03 trial, compare the reported hardware and firmware with the exact reference entry. Record whether a report first appears during discovery, at join or neither. Check both radios in Details and review Preview without applying it. A handler table alone cannot qualify a managed mode.
+
 ### E21 · Mesh inventory
 
 Run `node tools/lab.js snapshot < status.json` on a saved `pipit-ctl status` response. Look at `indicators` for the report source and individual flags. A missing flag is null, separate from false. Only connected, adopted APs with a join report explicitly declaring mesh count toward `meshInventory`. A dual-band device can appear in both band counts. The inventory cannot tell whether two APs are compatible or paired. `roamingElements` records counts of selected incoming vendor envelopes. No observation is represented by null. These counters do not establish command support.
 
 ### E22 · Roaming baseline
 
-Run `node tests/lab.js` for the [R5010 read-only decoder](roaming.md#read-only-control-decoder), including signed thresholds, omitted fields, malformed inputs and the distinction between unknown and zero. Use `node tools/lab.js snapshot < status.json` to compare incoming roaming, neighbor and scan envelope counts within one AP session. An absent count is unknown. Keep this evidence separate from any observed movement.
+Run `node tests/lab.js` for the [R5010 read-only decoder](roaming.md#read-only-control-decoder), including signed thresholds, omitted fields, malformed inputs and the distinction between unknown and zero. With an explicit target, verify that the same byte at offset 20 gives a conditional path on the reviewed XAPs and remains unknown on AP1200GI. Check each band independently with either removal switch set, both clear and an unrecognized switch code. The XAP station check describes requirements only. The report stays unknown. Use `node tools/lab.js snapshot < status.json` to compare incoming roaming, neighbor and scan envelope counts within one AP session. An absent count is unknown. Keep this evidence separate from any observed movement.
 
 For [neighbor telemetry](roaming.md#inspect-ap-reports), run `make -j1 test` for controller, LuCI and lab fixtures. The loopback tests use synthetic events on Probe, Legacy and Modern. Check that complete 88 and 93 reports show separate aggregates, an older retry cannot replace them and 89 remains an envelope count. No extra AP command or association update should appear. Run `make -j1 test-churn` for nested count, truncation, eviction and expiry checks.
 
 For [XAP element 88 preparation](roaming.md#rehearse-a-synthetic-xap-row), run `node tests/lab.js`. Expect a retained serving pair of `(0,255)` to change the example AC method from `signedByte` to `halfStep` after ordering. Check incoming versus generated zero pairs, duplicate labels, full channel groups, unresolved cache or read, and agreement with both trigger readers on mixed rows. Only aggregate synthetic results may leave the tool. On a separately authorized wired trial, compare independently available report order and serving identity with a complete trigger locally. Keep generation and delivery unknown when only the final row is available.
+
+In the [cross-build example](roaming.md#wi-fi-5-ap1200gi), check the late 255, suppression of neighbors for a serving zero and preservation of non-serving zero pairs. A fresh XAP cache requires an explicit synthetic allocation. Check that a unanimous vote cannot replace a cached decisive method, that a conflict stops the check and that separate invocations share no state.
 
 For [offline element 88 arithmetic](roaming.md#inspect-a-stock-trigger), run `node tests/lab.js`. The fixtures cover R5010 and R488, including RCPI 127/128 and 219/220, RSNI 60/61, rounding, the −95 floor, edge codes and conflicting votes. Check that changing addresses, band mode or channel leaves the aggregate unchanged. A complete 200 × 12 report yields 2,400 observations. Truncated, concatenated and oversized inputs must yield no partial counts. If a private trigger from a known wired AP trial is already available, inspect it separately and record the AP and AC builds, method totals and unresolved observations. Do not use a mirrored DTLS capture or station RSSI as its input.
 

@@ -34,7 +34,7 @@ Next, compare event sequences with independent observations in E31–E35. Resolv
 
 - Reconciliation displays slot intent, action outcomes and matching statistics. Use independent observations for [retry planning](docs/testing.md#configuration-recovery). Full device readback and automatic recovery remain open.
 - [AP traffic history](docs/openwrt.md#ap-traffic-history) runs in memory by default with optional checkpoints. Measure flash writes and memory pressure on the router.
-- Capability checks and synthetic XAP1807 V1 and XAP3000GI V2 reports cover capacity and assignment warnings. Verify the underlying mappings on devices.
+- Generated reports for four XAPs and AP1200GI V3 cover per-band capacity, raw power ranges and omitted flags. [LuCI cautions](docs/openwrt.md#editing-from-luci) cover three exact builds without an element 118 entry. Verify actual join reports and template compatibility separately.
 - [IPv6 unicast](docs/openwrt.md#ipv6-unicast) works on loopback alongside IPv4. Test actual discovery and session selection before considering IPv6-only operation.
 - Replacement drafts recheck target state and offline exports include a rollback copy. Rehearse on a spare pair.
 - [Multi-AP balancing](docs/testing.md#multi-ap-balancing) runs offline with supplied neighbor evidence. It does not move clients. Confirm the candidate data source before implementing live coordination.
@@ -157,9 +157,11 @@ The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neigh
 
 The [offline 88 reader](docs/roaming.md#inspect-a-stock-trigger) reproduces R5010 and R488 row method selection, signed conversion and candidate adjustment on synthetic reports. The [downstream signal checks](docs/roaming.md#signal-comparisons-by-build) differ. An isolated trigger leaves band penalties, candidate eligibility and outcomes unknown.
 
-The [wired XAP preparation trace](docs/roaming.md#how-wired-xaps-prepare-element-88) covers XAP3000GI standard V1 and 易展 V2 plus XAP1807GC-PoE/DC V1. Their successful report path can retain RCPI 0 and 255 and RSNI 255. Serving synthesis, duplicate replacement, group capacity and ordering can change the row the AC interprets. The [synthetic row diagnostic](docs/roaming.md#rehearse-a-synthetic-xap-row) leaves missing reads and required cache state unresolved.
+The [wired XAP preparation trace](docs/roaming.md#how-wired-xaps-prepare-element-88) covers XAP1800GI V1 (1.0.9), XAP1807GC V1 and XAP3000GI standard V1 and 易展 V2. Control 87 byte 20 reaches the [conditional reporting branch](docs/roaming.md#control-and-report-readiness). The AP also checks station eligibility and readiness. The lab covers per-station method retention and explicit reallocation. The [AP1200GI comparison](docs/roaming.md#wi-fi-5-ap1200gi) covers its different control layout, unsigned replacement and empty neighbor list on a serving zero. Keep newer builds and runtime behavior unverified.
 
-Next offline, trace what selects the wired AC reporting branch on each build. Check the strategy source, report readiness and cache lifetime across station changes. Require a verified link before mapping any of these to control 87 or treating local steering as AC reporting.
+The XAP station check uses AP-local RRM and BTM flags. The separate statistics control and Run transition can also affect probe upload. The lab describes these dependencies without assuming a station passed.
+
+Next offline, trace when the XAP station flags expire and whether a report can be retried after collection. Check the AP1200GI's independent conditions for clearing observations and including a station with no neighbors. Keep a missing report distinct from an empty row. Require direct evidence before attributing either to a switch or linking it to an AC decision.
 
 On authorized hardware, check which reports appear without stock controller configuration on wired standard and 易展 APs. Verify radio and WLAN IDs against independent association evidence. Keep 88, 89 and 93 separate unless a verified link is available. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
 

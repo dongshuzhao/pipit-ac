@@ -1,6 +1,6 @@
 include $(TOPDIR)/rules.mk
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=51
+PKG_RELEASE:=52
 LUCI_TITLE:=Pipit wireless controller
 LUCI_DEPENDS:=+luci-base +pipit-ac
 LUCI_PKGARCH:=all

@@ -345,6 +345,18 @@ msgstr "最大客户端数"
 msgid "TX range"
 msgstr "发射功率范围"
 
+msgid "The firmware reviewed for this build lists no handler for the Modern wireless template (element 118). Start with Probe."
+msgstr "与此版本对应的固件中未找到现代模式无线模板（元素 118）的处理程序。请先使用探测模式。"
+
+msgid "Default"
+msgstr "默认值"
+
+msgid "Additional TX range"
+msgstr "附加发射功率范围"
+
+msgid "Both TX ranges use raw values reported by the AP. Their units are unverified."
+msgstr "两个发射功率范围均为接入点上报的原始值，单位尚未确认。"
+
 msgid "TX / RX streams"
 msgstr "发送 / 接收空间流"
 

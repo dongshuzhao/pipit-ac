@@ -22,6 +22,8 @@ Scope is limited to the [listed firmware revisions](compatibility.md). An export
 | --- | --- | --- |
 | R488 and R5010 stock controllers | Both registries include roaming control, trigger and result (87–89), NDP and RRM neighbor data (92–93) and silence parameters (157). R5010 separates neighbor selection from control. | The 36-byte layout below is checked only for R5010. A result or neighbor list does not identify a BTM exchange or k report. |
 | R488 compared with R5010 | Station roaming report and trigger control (123–124) and enhanced AP neighbor control and list (135–136) appear in the R488 inventory. | These entries were absent from the examined R5010 table. Do not substitute one generation's registry for another. |
+| XAP1800GI V1 standard | Registers 87, 89, 92 and 93. The k/v/r setup callbacks, neighbor request, beacon and BTM paths are present. | Static inspection of 1.0.9. No 155 or 157 entry. No radio or 1.0.11 behavior established. |
+| AP1200GI V3 | Registers 87, 89, 92 and 93. Its 89 reader and 93 writer use the same record shapes described in [protocol notes](protocol.md#neighbor-telemetry). | Different control layout and 88 preparation. No XAP strategy or physical k/v/r support inferred. |
 | XAP3000GI V1 standard and V2 易展版 | Both register 87, 89, 92 and 93. Both have neighbor request/response, beacon request, BTM request/response and 11r setup paths. Both declare mesh. | Only V2 among this pair registers scan start (155) and roaming silence (157). Revision and firmware also differ, so the edition alone cannot explain this. |
 | XAP1807GC-PoE/DC V1 standard | Same four common registrations and k/v/r routine families. Diagnostics distinguish each band's trigger and removal fields. | No 155 or 157 in this table. This does not rule out AP-local behavior. |
 | 7AP5100HI V1 易展版 | Existing analysis confirms 155 and 157. | Scan and silence support cannot establish k/v/r or multi-link FT. No verified per-feature report here. |
@@ -49,9 +51,51 @@ R5010's serializer writes 21 individual bytes then copies a 15-byte block. Its d
 | 0–2 | k, v and r switch codes. Only 0 and 1 are retained. Polarity is unverified. |
 | 3–9 and 10–16 | 2.4 and 5 GHz respectively. Omit trigger type, then read signed trigger RSSI, removal switch code, signed removal RSSI, trigger rate, removal switch code and removal rate. Keep −95 to −60 dBm, 1–40% trigger and 1–20% removal. |
 | 17–19 | Check interval (1–10 seconds), signal difference (5–15 dB), exclusion (0–10 seconds). |
-| 20–35 | Omit strategy and the opaque tail. No mapping to the separate probe reporting controls is assumed. |
+| 20 | Omitted by default. With a [reviewed XAP target](#control-and-report-readiness) retain only strategy codes 1 and 2. |
+| 21–35 | Omit the opaque tail. No mapping to the separate probe reporting controls is assumed. |
 
 Out-of-range fields become null. Disabled settings can retain values. `advertisement`, `action` and `outcome` stay null even for a complete control. There is no encoder or live apply path. Keep original inputs private.
+
+### Control and report readiness
+
+Use an optional AP build name to compare the same R5010 control with a **specific reader**. Without a name the original control-only summary stays unchanged. These are also the supported target names for `roam-prepare`.
+
+| Target | Static evidence for the supplied build |
+| --- | --- |
+| `xap1800gi-v1-20211202` | 1.0.9 only. The 1.0.11 [passive observation](reports/tl-xap1800gi-poe.md) does not expose the control. |
+| `xap1807gc-v1-20211202` | The settings callback, station eligibility check and reporting branch agree with the XAP1800GI. |
+| `xap3000gi-v1-20211209` | The ARM implementation uses the same strategy field, state checks and branch outcomes. |
+| `xap3000gi-v2-20230209` | The 易展 build follows the same path in wired AP mode. Edition alone says nothing about runtime state. |
+| `ap1200gi-v3-20200812` | The reader consumes 20 octets and four big-endian words. The apply path uses the first 20 octets and prepares separate settings for the two bands. No link from byte 20 to an XAP strategy was found. |
+
+```sh
+node tools/lab.js roam-control r5010 xap1800gi-v1-20211202 < inner.tlv
+```
+
+**From 87 to the XAP settings store.** All four XAP readers consume 21 octets and a 15-byte tail. The apply handler compares the settings and can write the changed record and notify a subscriber. The settings writer and reader map offset 20 to the same strategy property. The notification callback reads that record into runtime state and sets a local AC flag. Changes at offsets 0, 1 and 2 reach per-BSS k, v and r setup callbacks respectively. The code path does not establish which flags took effect on any radio.
+
+**Station checks.** The wired reporting path also needs a station with a radio and the current roaming settings. On these XAP builds the station check has two gates. Both must pass.
+
+1. Station mask bit 0 and a nonzero k code at offset 0, or a separate probe-upload flag.
+2. Station mask bit 1 and a nonzero v code at offset 1, or either removal switch set for the station's band (offsets 5 and 8 for 2.4 GHz, 12 and 15 for 5 GHz).
+
+The mask is AP-local state. The station database can copy it from a local association event. A separate successful station capability query can refresh the low bits from the radio. All four XAP diagnostics label bits 0, 1 and 2 as RRM, BTM and MBO. Bit 2 cannot establish FT. This check does not read the r code at offset 2. Neither the raw station mask nor its freshness is established by 81, 87 or 88.
+
+The lab describes these dependencies in `target.stationCheck` for XAP only. `first` gives `rrm_or_probe_upload` or `probe_upload_required`. For each band, `second24` or `second5` gives `switch_set` when a removal switch alone suffices for this second check, `btm_required` when the station bit is needed or `fails_check` when neither path is available. An unrecognized switch code leaves the affected check null. These results assume the supplied settings were applied. They cannot show whether any station passed either check.
+
+**Independent probe setting.** The statistics control (85) has a separate path from its second switch through a settings notification to the probe-upload flag. The AP can also request probe upload when entering Run. A single 87 cannot establish that flag, notification order, collection of probes or any action on a station.
+
+**From the station to 88.** The local AC flag and a separate station check can select the reporting state. On the successful measurement path in that state, the strategy getter reads the same byte at offset 20. These branches assume that state, successful settings propagation and the required measurement processing.
+
+| `target.strategyCode` | `target.ifEligible` | Observed branch |
+| --- | --- | --- |
+| 1 | `ac_handoff` | Enter the AC report handoff. |
+| 2 | `check_bss_state` | With the remote-device flag clear, enter the handoff directly. With it set, inspect the station's observation list. |
+| null | null | Different layout or unclassified code. Leave the branch unresolved. |
+
+For code 2 the AP derives the flag from its runtime count of remote devices. A failed BSSID lookup leads to the AC handoff even after a nonlocal match. An empty list or only local matches also leads there. **Only when every lookup succeeds and at least one BSS is nonlocal** does this check return to AP-local processing. Missing lab evidence about a lookup cannot be treated as a failed lookup. No lookup, backhaul state or active selection is simulated.
+
+The handoff sets a per-station readiness marker. A separate timer callback checks station state, readiness, report phase, radio eligibility and space before collecting a row. Collection clears the marker for that row. A control alone cannot establish completion, delivery or controller selection. The lab leaves `target.report` null.
 
 The [snapshot tool](testing.md#e21--mesh-inventory) also summarizes incoming vendor envelope counts for 87–89, 92–93, 123–124, 135–136 and 155–157 (including scan report 156). These are session observations from events and echoes, not outbound control bodies. Missing or invalid counts are null. A nonzero count cannot establish a decoded payload, feature support or a successful move.
 
@@ -59,7 +103,7 @@ The [snapshot tool](testing.md#e21--mesh-inventory) also summarizes incoming ven
 
 The R5010 and R488 builds in the [compatibility matrix](compatibility.md) have separate WTP Event listeners for 88 and 93. Both build 89 for the AP. Their serializers, count limits, AP index and bitmap conventions agree for these three layouts. The selection stages below describe R5010 only.
 
-The standard and 易展 XAP3000GI builds and the standard XAP1807GC-PoE/DC have a dedicated 88 writer outside the named registration table, a registered 93 writer and a matching 89 reader. Static inspection cannot establish that a given AP sends reports with Pipit's configuration.
+The four XAP builds and AP1200GI V3 have a dedicated 88 writer outside the named registration table, a registered 93 writer and a matching 89 reader. Static inspection cannot establish that a given AP sends reports with Pipit's configuration.
 
 | Element | Direction and purpose | What Pipit can observe |
 | --- | --- | --- |
@@ -83,10 +127,11 @@ These steps explain the observed control flow. Exact rate estimation, runtime th
 
 **An RCPI of 0 can reach the writer.** On the successful beacon measurement path the AP listener drops a pair only when both RCPI and RSNI are zero. It can keep `(0,255)`, `(255,0)` and `(255,255)`. It can also generate a new `(0,0)` later. The prepared order can change the method the AC applies to every observation in the station row.
 
-These are static findings for the [three reviewed XAP images](compatibility.md#access-points) as wired APs. They concern a particular report path. A Beacon Measurement Report alone cannot establish a Neighbor Report exchange, BTM, FT or a move.
+These are static findings for the [four reviewed XAP images](compatibility.md#access-points) as wired APs. They concern a particular report path. A Beacon Measurement Report alone cannot establish a Neighbor Report exchange, BTM, FT or a move.
 
 | AP and build | Driver to station event | Station event to wired writer |
 | --- | --- | --- |
+| XAP1800GI V1 · 20211202 | The built-in driver checks report type and mode and can use a nested channel. Accepted pairs keep their byte values and order. | The listener, handoff, serving synthesis and packing match XAP1807GC. The report branch feeds the wired writer. |
 | XAP3000GI standard V1 · 20211209 | The radio module checks report framing and token, then copies accepted BSSID, RSNI, RCPI and report channel in encounter order. | The successful event listener appends retained entries. The AC reporting branch builds the row described below. |
 | XAP3000GI 易展 V2 · 20230209 | The corresponding parser and batch sender have the same field copies and order as V1. | The listener, row preparation, report handoff and 88 writer agree with V1. This comparison covers Ethernet AP mode only. |
 | XAP1807GC-PoE/DC V1 · 20211202 | The built-in driver checks report type and mode. It copies both signal bytes in encounter order. A nonzero channel from a nested reported frame can override the report channel. | The separate implementation has the same pair filter, serving synthesis, replacement comparisons and final ordering. The channel supplied to the builder can affect grouping. |
@@ -108,6 +153,11 @@ The AC reporting branch marks stations ready for collection, up to five rows per
 | 0 (`signedByte`) | `x − 85` | 0 for code 0, 30 for even codes 128–219, otherwise 255 |
 | 2 (fallback state) | `x − 85` | 255 |
 
+**Station state.** On the four XAPs a new station steering allocation initializes the method byte to 2 (`fallback`). Reusing the existing allocation bypasses initialization. The station deletion path can destroy and free it. An observed reassociation, a changed IP or a gap between reports cannot establish that a new allocation occurred. Other local paths also invoke the method check.
+
+- RCPI 1–127 and 220–255 return and store `halfStep` and `signedByte` respectively. A unanimous middle-range vote returns a method for this invocation without writing it back.
+- Zero does not vote. No votes or the first disagreement returns the stored byte. A later decisive code is unreachable after that disagreement. The AC performs an independent check on the final row.
+
 **Evidence boundary.** The trace starts with report fields accepted by each driver. It cannot establish the client's original measurement, availability, event loss, interleaving, strategy in force or delivery of a particular shared buffer. A wire row cannot recover the prior list, cached method, second read or whether the first entry was generated. No identity or time link to 89 or 93 follows from this trace.
 
 #### Rehearse a synthetic XAP row
@@ -120,9 +170,38 @@ printf '%s\n' '{"observations":[[1,36,0,0],[2,36,255,255],[0,1,0,255]]}' | node 
 
 Expect one skipped zero pair and two retained entries. The AP method is `signedByte`. The counterfactual `row.acBeforeOrder` applies the AC check to the packed list before the swaps. It gives `signedByte`. The serving entry moves first, so `row.acWireOrder` gives `halfStep`. Neither value establishes usable signal.
 
-If the serving entry is absent after filtering, supply `"servingRead":[channel,secondOctet]` to model a successful second read. The tool leaves the row unresolved if that read is missing or synthesis requires unknown cached state. A reported serving entry needs no read and can still be ordered with `apMethod: null`.
+The default is the shared XAP path. If the serving entry is absent after filtering, supply `"servingRead":[channel,secondOctet]` to model a successful second read. The tool leaves the row unresolved if that read is missing or synthesis requires unknown cached state. A reported serving entry needs no read and can still be ordered with `apMethod: null`.
 
 Input is limited to 2,048 bytes and 32 observations by the lab. If a duplicate changes groups and a later append would require a thirteenth slot, the tool reports unsupported input. Exit 0 returns aggregate counts and methods. Exit 2 indicates missing, unsupported or unresolved input. Incorrect arguments return exit 1. The tool cannot reconstruct an AP session or encode a message. For an existing binary report, use the [trigger reader](#inspect-a-stock-trigger) directly.
+
+To model prior invocations on **one XAP station**, add `priorChecks`. Each check is a list of up to 32 `[RCPI, RSNI]` pairs in check order. Use `"allocate"` only for an explicit new allocation in the synthetic scenario. At most eight steps fit within the same input size limit. The summary adds `cachedMethod` after the current check. The cache starts unknown on every invocation of the tool.
+
+```sh
+printf '%s\n' '{"priorChecks":[[[255,0]],[[128,61]]],"observations":[],"servingRead":[1,29]}' | node tools/lab.js roam-prepare xap1800gi-v1-20211202
+```
+
+The decisive 255 stores `signedByte`. The subsequent vote for `halfStep` leaves it there. On the empty list the generated pair is (200,30), giving `signedByte` at the AC. Inserting `"allocate"` after the first check resets the cache to `fallback`. The same second read now produces (200,255), giving `halfStep`. With no known prior state the pair stays unresolved.
+
+### Wi-Fi 5 AP1200GI
+
+Both radio implementations in the reviewed V3 build parse accepted Beacon Measurement Reports into a temporary list. They copy the two signal bytes, can use a nested channel, and test the **entire nine-byte observation** for zero. A real nonzero BSSID can therefore accompany (0,0). The per-radio collector copies the station list into rows with RCPI before RSNI. Its internal event reaches the dedicated 88 writer. The collector can clear counts or skip a station before copying. The following comparison assumes an eligible station with the prepared list available.
+
+| Stage | AP1200GI difference from XAP |
+| --- | --- |
+| Serving | The traced path moves an existing serving BSSID first. No synthetic serving read or AP method cache is used here. |
+| Capacity | The two groups admit six entries each. A later duplicate updates its slot. At capacity the incoming RCPI and the weakest non-serving RCPI are **both unsigned**. The serving entry still has priority. |
+| Ordering | The remaining entries use the same high-channel-first and descending RCPI order. Without a serving entry, ordering starts at the first observation. |
+| Collection | If the first entry matches the serving BSSID and its RCPI is zero, the collector keeps the station row and copies **no neighbors**, regardless of RSNI. A non-serving zero does not cause this. The radio and WLAN indices advance by one before the dedicated 88 writer. |
+
+Compare the same accepted observations using synthetic labels and already resolved channels. All labels represent nonzero BSSIDs. Label 0 is the serving AP. The AP1200GI diagnostic rejects XAP-only inputs and a duplicate label that switches channel groups, since its running group counts are tracked separately.
+
+```sh
+row='{"observations":[[0,36,128,61],[1,36,1,61],[2,36,2,61],[3,36,3,61],[4,36,4,61],[5,36,5,61],[6,36,255,255]]}'
+printf '%s\n' "$row" | node tools/lab.js roam-prepare xap1800gi-v1-20211202
+printf '%s\n' "$row" | node tools/lab.js roam-prepare ap1200gi-v3-20200812
+```
+
+The XAP skips the late 255. The AP1200GI replaces 1 with 255, which sorts just after the serving entry. The AC method changes from `halfStep` to `signedByte`. The lab reports `serving: "suppressed"` and an empty final list for a leading serving zero. Neither example establishes measured dBm, the original client frame, receipt by a controller or a roaming outcome.
 
 ### Element 88 signal arithmetic
 
@@ -267,6 +346,6 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
-3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab rehearses XAP row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
+3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
 4. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
 5. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.

@@ -114,7 +114,7 @@ vendor,48,ap_wire_vlan|vlan_info
 vendor,55,comment_info
 vendor,56,ap_led_status|led_status
 vendor,57,ap_led_op|led_op
-vendor,58,ap_spectral
+vendor,58,ap_spectral|tps_info
 vendor,60,ap_offline_mngr|offline_self_mngr
 vendor,61,ap_user|user_pw|usr_password
 vendor,62,rssi_threshold|spec_rssi
@@ -136,15 +136,15 @@ vendor,81,ap_db|ap_db_report|apdb_info
 vendor,82,sta_statistics
 vendor,83,rssi_statistics
 vendor,84,ap_statistics
-vendor,85,statistics_control
+vendor,85,nms_statistics_control|statistics_control
 vendor,86,fail_station
 vendor,87,roaming_control
 vendor,88,roaming_trigger
 vendor,89,roaming_calculate_result|roaming_result
 vendor,90,delete_implicitly_leave_station|sta_deauth_implicitly_res_info|sta_deauth_implictly_res_info
 vendor,91,ap_firmware_id|firmware_id
-vendor,92,ndp_para|rrm_ndp_params
-vendor,93,rrm_neigh_list|rrm_neighs_list
+vendor,92,ndp_para|rrm_ndp_params|rrm_ndp_params_ctrl
+vendor,93,rrm_neigh_info_ctrl|rrm_neigh_list|rrm_neighs_list
 vendor,95,ap_log
 vendor,96,ap_log_report_para|log_ctl_info
 vendor,97,dhcpv6_defend|dhcpv6_filter
@@ -158,7 +158,7 @@ vendor,105,wps_ctrl
 vendor,106,wps_status
 vendor,109,sniffing_control
 vendor,110,sniffing_statistics
-vendor,111,ap_led_mode_ctrl|led_mode_control
+vendor,111,ap_led_mode_ctrl|led_control_mode|led_mode_control
 vendor,117,mesh_management|mesh_public_control
 vendor,118,mesh_control|mesh_private_control
 vendor,119,imperceptible_networking_broadcast_vsie

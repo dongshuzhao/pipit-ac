@@ -24,6 +24,23 @@ function displayModel(value) {
 		'$1PoE/DC');
 }
 
+// Static evidence only. Use the complete reported build, never an icon,
+// family match or catalog edition. Do not override conflicting AP data.
+const buildsWithoutTemplateEntry = [
+	['TL-XAP1800GI-POE', '1.0', '1.0.9 Build 20211202 Rel.58279', 26701133],
+	['TL-XAP1807GC-POE/DC', '1.0', '1.0.7 Build 20211202 Rel.60892', 1323088867],
+	['TL-AP1200GI-POE', '3.0', '1.0.4 Build 20200812 Rel.43255', 1649372156]
+];
+
+function needsTemplateCheck(ap) {
+	if (typeof ap.model !== 'string') return false;
+	const model = normalize(ap.model);
+	const caps = ap.capabilities;
+	return buildsWithoutTemplateEntry.some(([name, revision, firmware, id]) =>
+		model === name && ap.hardware === revision && ap.firmware === firmware &&
+		(!caps || (caps.hardware === revision && caps.model_id === id)));
+}
+
 const editionSuffix = /\s*(易展\s*TURBO版|易展版|标准版)$/;
 function identity(value) {
 	return normalize(value).replace(/ V\d+(?:\.\d+){0,2}$/, '');
@@ -144,6 +161,7 @@ function iconFor(index, model) {
 
 return baseclass.extend({
 	displayModel,
+	needsTemplateCheck,
 	iconFor,
 	createIndex,
 	match,

@@ -1,7 +1,7 @@
 # Compatibility matrix
 
 **Pipit 0.1.0 · Experimental**
-Five AP firmware images and two controller images have been analyzed. Three controller modes have passed simulation. **No physical AP has been verified with Pipit.**
+Seven AP firmware images and two controller images have been analyzed. Three controller modes have passed simulation. **No physical AP has been verified with Pipit.**
 
 Start with [passive discovery](openwrt.md#start-passively) on an isolated network. Probe participates in the handshake and can affect controller selection. The managed modes below are candidates for testing.
 
@@ -12,22 +12,28 @@ Each row records one TP-Link hardware revision and firmware image. Build and rel
 | Model | Hardware | Analyzed firmware | Simulation coverage | Physical test | Next check |
 | --- | --- | --- | --- | --- | --- |
 | TL-AP306I-PoE | V3.0 | 1.0.6 Build 20200813 Rel.54798 | [Probe and Legacy](#simulation-results) | Untested | Verify DTLS, then one 2.4 GHz WPA2 WLAN using element 9 |
+| TL-AP1200GI-PoE | V3.0 | 1.0.4 Build 20200812 Rel.43255 | Synthetic discovery and preview | Untested | Probe first. Check both radio limits and identify the configuration path before any write |
+| TL-XAP1800GI-PoE | V1.0 | 1.0.9 Build 20211202 Rel.58279 | Synthetic discovery and preview | Untested | Probe first. Check join capabilities and configuration support on the actual build |
 | TL-XAP3000GI-PoE | V1.0 | 1.0.13 Build 20211209 Rel.59759 | [Modern](#simulation-results) | Untested | Check elements 99 and 118, then verify both bands with clients |
 | TL-XAP3000GI-PoE 易展版 | V2.0 | 1.0.3 Build 20230209 Rel.37843 | Synthetic discovery and shared Modern codec | Untested | Verify standalone join and configuration on this edition separately |
-| TL-XAP1807GC-PoE/DC | V1.0 | 1.0.7 Build 20211202 Rel.60892 | Synthetic discovery only | Untested | Start in Probe and determine which configuration path the AP accepts |
+| TL-XAP1807GC-PoE/DC | V1.0 | 1.0.7 Build 20211202 Rel.60892 | Synthetic discovery and preview | Untested | Start in Probe and determine which configuration path the AP accepts |
 | TL-7AP5100HI-PoE 易展版 | V1.0 | 1.0.17 Build 20250305 Rel.13495 | Synthetic capability report and shared codecs | Untested | Probe first. Verify DTLS and radio reports before testing a single link |
 
 ### Passive transport observations
 
-The [TL-XAP1800GI-PoE V1.0 report](reports/tl-xap1800gi-poe.md#stock-controller-observations) records two captures with a stock controller. The cold start negotiated DTLS 1.0 on UDP 5246. All five Pipit stages remain untested for this AP.
+The [TL-XAP1800GI-PoE V1.0 report](reports/tl-xap1800gi-poe.md#stock-controller-observations) records two captures with a stock controller on **1.0.11 Build 20220704 Rel.57012**. The 1.0.9 image above is older. Neither the handler table nor the roaming path has been verified on 1.0.11. The cold start negotiated DTLS 1.0 on UDP 5246. All five Pipit stages remain untested for this AP.
 
 ## AP specifications from firmware
 
-These values come from `/conf/apdb.json` in each [analyzed image](#access-points). The AP306I stores this file in MINIFS and the XAPs and 7AP in SquashFS. Each row describes one radio in the matching hardware revision. A dash means the field was absent or unconfirmed.
+These values come from `/conf/apdb.json` in each [analyzed image](#access-points). The AP306I and AP1200GI store this file in MINIFS and the XAPs and 7AP in SquashFS. Each row describes one radio in the matching hardware revision. A dash means the field was absent or unconfirmed.
 
 | Model and revision | GHz | Max SSIDs | Max stations | TX / RX streams | TX power range (default) | Declared features |
 | --- | ---: | ---: | ---: | --- | --- | --- |
 | TL-AP306I-PoE V3.0 | 2.4 | 4 | 16 | — | 1–10 (10) | — |
+| TL-AP1200GI-PoE V3.0 | 2.4 | 8 | 32 | — | 1–10 (10) | — |
+| TL-AP1200GI-PoE V3.0 | 5 | 8 | 50 | — | 1–10 (10) | 802.11ac |
+| TL-XAP1800GI-PoE V1.0 | 2.4 | 8 | 128 | — | 3–19 (19) | 802.11ax, WPA3 |
+| TL-XAP1800GI-PoE V1.0 | 5 | 8 | 128 | — | 3–18 (18) | 802.11ac/ax, WPA3 |
 | TL-XAP3000GI-PoE V1.0 | 2.4 | 7 | 128 | 2 / 2 | 3–22 (22) | 802.11ax, WPA3 |
 | TL-XAP3000GI-PoE V1.0 | 5 | 7 | 128 | 2 / 2 | 3–23 (23) | 802.11ac/ax, WPA3, 160 MHz |
 | TL-XAP3000GI-PoE 易展版 V2.0 | 2.4 | 7 | 128 | 2 / 2 | 3–22 (22) | 802.11ax, WPA3 |
@@ -40,18 +46,26 @@ These values come from `/conf/apdb.json` in each [analyzed image](#access-points
 **Interpreting the limits**
 
 - The database records `max_ssid` and `max_stations` per radio. Do not add station counts across bands to estimate device capacity. Pipit's per-SSID client limit is a separate setting.
-- TX power uses raw `min_tx_power`, `max_tx_power` and `dft_tx_power` values. Units and regulatory limits remain unverified.
+- TX power uses raw `min_tx_power`, `max_tx_power` and `dft_tx_power` values. The AP1200GI also declares a separate `real_*` range of 3–17 (17) at 2.4 GHz and 3–18 (18) at 5 GHz. Units, conversion and regulatory limits remain unverified.
 - Both XAP3000 builds set `is_mesh_device` and list the same 5 GHz `mutex_channel` values (36, 40, 44, 48, 52, 56, 60, 64, 149, 153, 157, 161). The channel selection rules still need validation.
 - The XAP and 7AP images declare WPA3 on both bands. Pipit has simulated mixed-mode encoding only. SAE authentication with a physical client remains untested.
-- The XAP1807 declares eight SSIDs per radio. [Pipit's Modern driver](specifications.md#wlan-configuration) addresses slots 1–7. Slot 8 remains outside the implemented range.
+- The AP1200GI, XAP1800GI and XAP1807GC declare eight SSIDs per radio. [Pipit's Modern driver](specifications.md#wlan-configuration) addresses slots 1–7. Slot 8 remains outside the implemented range.
 
 ## Protocol findings by model
 
-All five AP images register authentication (1/19), association (2/4), departure (3) and security (9). Pipit blocks Modern mode for the AP306I. The AP306I registers an 802.11ac rate element despite listing only a 2.4 GHz radio, illustrating why the table above uses the radio database.
+All seven AP images register authentication (1/19), association (2/4), departure (3) and security (9). Pipit blocks Modern mode for the AP306I. The AP306I registers an 802.11ac rate element despite listing only a 2.4 GHz radio, illustrating why the table above uses the radio database.
 
-All three XAP images also register station IP reporting (77) and roaming messages (87/89). Their [element 88 preparation paths](roaming.md#how-wired-xaps-prepare-element-88) have been traced separately from the radio driver to the wired event writer. The XAP3000 易展版 V2.0 and 7AP images register scan start (155) and roaming silence (157) among these builds. Registration alone does not establish that these commands work with Pipit.
+The XAP1800GI and XAP1807GC use a MIPS userspace AP service with a built-in radio driver. Both XAP3000GI builds use ARM and a separate radio module. The Wi-Fi 5 AP1200GI has a flat MIPS image. The following comparison uses the builds above in wired AP mode. A missing registration leaves support unknown.
 
-The three XAP images register security element 99. Both XAP3000 images also register private configuration element 118. That registration was absent from the examined XAP1807 table. Since the Modern driver can send 118, support for 99 alone is insufficient to recommend provisioning the XAP1807. A missing table entry does not prove an AP will reject a message.
+| AP build | Station IP (77) | Security (99) | Private template envelope (118) | Roaming observations |
+| --- | --- | --- | --- | --- |
+| XAP1800GI V1 and XAP1807GC V1 | Listed | Listed | Entry absent | [XAP strategy and row preparation](roaming.md#how-wired-xaps-prepare-element-88) |
+| XAP3000GI V1 and 易展 V2 | Listed | Listed | Listed | Same XAP path. Only V2 of this pair lists scan start (155) and silence (157). |
+| AP1200GI V3 | Entry absent | Listed | Entry absent | [Different control layout and row preparation](roaming.md#wi-fi-5-ap1200gi) |
+
+All five builds in this comparison register 81, 85, 87, 89, 92 and 93 and have a dedicated writer for 88. The AP1200GI and AP306I share a storage format but differ in radio declarations and control handlers. A shared CPU architecture, Wi-Fi generation or model prefix cannot select a Pipit driver.
+
+**Check the Modern preview before provisioning.** Element 99 covers WLAN security. Element 118 carries a separate compressed wireless template. The three builds with no 118 entry get an [advisory in LuCI](openwrt.md#editing-from-luci). This finding proves neither rejection on those builds nor acceptance on the XAP3000GI. Legacy targets a single 2.4 GHz radio and four slots. Start with Probe and keep managed operation unverified.
 
 ### Wi-Fi 7 firmware findings
 
@@ -72,7 +86,7 @@ The examined 7AP uses an Airoha EN7563 target, 32-bit ARM, musl and a 5.4.55 ker
 | Legacy | TL-AP306I-PoE | Passed | Type 9 PSK settings, slot assignment, station events and failure recovery |
 | Modern | TL-XAP3000GI-PoE | Passed | Type 99 PSK and mixed-mode encoding, compressed wireless configuration, station events and failure recovery |
 
-Additional discovery fixtures check model labels, revisions, model IDs and per-band capacity for XAP1807 V1 and XAP3000GI V2. They use generated capability records. The XAP1807 fixture reports eight slots, while the Modern driver still limits configuration to seven. Probe and Modern also passed unicast IPv6 loopback with the existing IPv4 advertisement.
+Generated discovery reports cover both XAP3000GI editions, XAP1800GI V1, XAP1807GC V1 and AP1200GI V3. They exercise the model ID, revision, both radios, raw power fields and omitted features. AP1200GI's asymmetric limits trigger separate 2.4 GHz WLAN and 5 GHz radio warnings in the fixture. These inputs test Pipit's decoder and preview. They cannot establish when a stock AP sends element 81. Probe and Modern also passed unicast IPv6 loopback with the existing IPv4 advertisement.
 
 The Modern simulation decodes mode, width and relative power from type 118 and exercises recovery after a partially acknowledged update. Both managed modes simulate declining single-link associations. These are protocol checks only.
 
@@ -94,6 +108,8 @@ Use the numeric product ID and exact hardware revision to compare records. Keep 
 | AP firmware profile | Product ID (decimal) | Hardware revision |
 | --- | ---: | --- |
 | TL-AP306I-PoE | 50732547 | 3.0 |
+| TL-AP1200GI-PoE | 1649372156 | 3.0 |
+| TL-XAP1800GI-PoE | 26701133 | 1.0 |
 | TL-XAP3000GI-PoE | 1943370824 | 1.0 |
 | TL-XAP3000GI-PoE 易展版 | 1998006637 | 2.0 |
 | TL-XAP1807GC-PoE/DC | 1323088867 | 1.0 |
@@ -106,7 +122,7 @@ These IDs come from the AP images' own `/conf/apdb.json` files. Neither controll
 | AP profile, `/conf/apdb.json` | Declares the model's radio capabilities for the [specific image](#ap-specifications-from-firmware). The R5010's own profile names the router itself. |
 | Controller catalog, `/etc/apdb.bin` | Both [reference controllers](#reference-controllers) ship identical 39,832-byte files. The catalog is encrypted. Individual records were not read. |
 | Negotiated records, `/etc/nouci_config/dbs/apdb_nego.db` | The controller UI reads JSON from this runtime path as a fallback. Both images link `/etc/nouci_config` to `/tmp/etc/nouci_conf`. No live records were available. |
-| Vendor element 81 | All five APs register an AP database report and both controllers register a corresponding parser. Pipit decodes selected [radio and device attributes](protocol.md#ap-capability-reports). Simulations exercise single- and dual-radio reports, malformed data and fallback to discovery. No hardware reports verified. |
+| Vendor element 81 | All seven APs register an AP database report and both controllers register a corresponding parser. Pipit decodes selected [radio and device attributes](protocol.md#ap-capability-reports). Simulations exercise single- and dual-radio reports, malformed data and fallback to discovery. No hardware reports verified. |
 
 The two controllers' LuCI readers combine the base list and optional multi-AP list. They request negotiated data through `aplist_get` when the controller service is ready, falling back to the database file. They accept a list or an object containing `ap_list`. For a matching product ID, an exact `hwver` match replaces the entire revision record. Other revisions and new IDs are appended. A nickname can override the displayed model name. Vendor and sales-channel filters then affect the visible list.
 

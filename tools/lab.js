@@ -317,15 +317,34 @@ async function watch(host, seconds) {
   if (!samples || state.unavailable) process.exitCode = 1;
 }
 
+// Only the wired report paths in these particular images were compared.
+// Never infer a target from the AP name or the length of element 87.
+const wifi5Build='ap1200gi-v3-20200812';
+const reviewedBuilds=new Set([wifi5Build,'xap1800gi-v1-20211202','xap1807gc-v1-20211202',
+  'xap3000gi-v1-20211209','xap3000gi-v2-20230209']);
+
+// Describe only the dependencies of the XAP station check if the
+// settings actually reached it. Do not infer the local station mask
+// or the active probe-upload flag from element 87.
+function stationCheck({switchCodes:{k,v},band24,band5}) {
+  const second=({removeRssiSwitchCode:rssi,removeRateSwitchCode:rate})=>{
+    if (v===null || rssi===null || rate===null) return null;
+    return rssi || rate ? 'switch_set' : v ? 'btm_required' : 'fails_check';
+  };
+  return {first:k===null?null:k?'rrm_or_probe_upload':'probe_upload_required',
+    second24:second(band24),second5:second(band5)};
+}
+
 // R5010 private roaming control, one isolated inner TLV. Never scan an
 // arbitrary capture for a matching byte sequence or export the opaque tail.
-function roamingControl(input) {
+function roamingControl(input, target) {
+  if (target!==undefined && !reviewedBuilds.has(target)) return {status:'unsupported'};
   if (!input.length) return {status:'missing'};
   if (input.length!==40 || input.readUInt16BE(0)!==87 || input.readUInt16BE(2)!==36)
     return {status:'unsupported'};
   const b=input.subarray(4);
   // Restrict output to the surveyed UI ranges. Switch polarity, trigger
-  // bit assignments and strategy meanings need independent confirmation.
+  // bit assignments and the actual AP state remain unverified.
   const range=(n,min,max)=>n>=min && n<=max ? n : null;
   const flag=i=>range(b[i],0,1);
   const rssi=i=>range(b.readInt8(i),-95,-60);
@@ -334,7 +353,7 @@ function roamingControl(input) {
     triggerRatePercent:range(b[i+4],1,40), removeRateSwitchCode:flag(i+5),
     removeRatePercent:range(b[i+6],1,20)
   });
-  return {
+  const summary={
     status:'decoded', evidence:'r5010_control_only',
     switchCodes:{k:flag(0),v:flag(1),r:flag(2)},
     band24:band(3), band5:band(10),
@@ -342,22 +361,37 @@ function roamingControl(input) {
     exclusionSeconds:range(b[19],0,10),
     advertisement:null, action:null, outcome:null
   };
+  // Describe the branch only after a successful settings update and
+  // station eligibility. This cannot establish either at run time.
+  if (target!==undefined) {
+    const xap=target!==wifi5Build;
+    const strategyCode=xap?range(b[20],1,2):null;
+    summary.target={build:target,layout:xap?'21_octets_and_tail':'20_octets_and_words',
+      strategyCode,ifEligible:strategyCode===1?'ac_handoff':strategyCode===2?'check_bss_state':null,
+      stationCheck:xap?stationCheck(summary):null,report:null};
+  }
+  return summary;
 }
 
 const signedCode=code=>code<128?code:code-256;
 
-// A method applies to a whole station row. Both reviewed controllers stop
-// at the first decisive code or conflicting pair of middle-range votes.
-function rcpiMethod(samples) {
+// AP checks skip zero and remember only decisive codes. A conflict
+// stops immediately, even if a decisive observation follows. AC checks
+// use the wire order, include zero and never share state between rows.
+function rcpiMethod(samples, cache) {
   let method='empty';
   for (const {rcpi,rsni} of samples) {
-    if (rcpi<128) return 'halfStep';
-    if (rcpi>=220) return 'signedByte';
+    if (cache && rcpi===0) continue;
+    if (rcpi<128 || rcpi>=220) {
+      const result=rcpi<128?'halfStep':'signedByte';
+      if (cache) cache.method=result;
+      return result;
+    }
     const vote=rcpi%2===0 && rsni>60 ? 'halfStep' : 'signedByte';
-    if (method!=='empty' && vote!==method) return 'unknown';
+    if (method!=='empty' && vote!==method) return cache?cache.method:'unknown';
     method=vote;
   }
-  return method;
+  return cache && method==='empty'?cache.method:method;
 }
 
 // One AP-to-AC inner TLV. Model the arithmetic on reported bytes only.
@@ -425,43 +459,64 @@ function roamingTrigger(input, model) {
     margin:null,selection:null,advertisement:null,action:null,outcome:null};
 }
 
-// Synthetic input starts at the successful AP listener. Label 0 denotes
-// the serving BSSID. Never take real addresses or produce a wire message.
+// Synthetic invocations of the AP's method check, not inferred station
+// movement. Only an explicit new allocation initializes fallback state.
+function methodCache(checks) {
+  if (!Array.isArray(checks) || checks.length>8) return null;
+  const cache={method:null};
+  for (const check of checks) {
+    if (check==='allocate') cache.method='fallback';
+    else {
+      if (!Array.isArray(check) || check.length>32 || !check.every(o=>tuple(o,2))) return null;
+      rcpiMethod(check.map(([rcpi,rsni])=>({rcpi,rsni})),cache);
+    }
+  }
+  return cache;
+}
+
+const tuple=(v,n)=>Array.isArray(v) && v.length===n &&
+  v.every(b=>Number.isInteger(b) && b>=0 && b<=255);
+
+// Inputs are accepted observations with a resolved channel. Label 0
+// stands for a nonzero serving BSSID. Labels are never emitted.
 const preparationLimit=2048;
-function prepareTrigger(input) {
+function prepareTrigger(input, target) {
   const unsupported={status:'unsupported'};
+  if (target!==undefined && !reviewedBuilds.has(target)) return unsupported;
   if (!input.length) return {status:'missing'};
   if (input.length>preparationLimit) return unsupported;
   let plan;
   try { plan=JSON.parse(input); } catch { return unsupported; }
+  const wifi5=target===wifi5Build;
+  const keys=wifi5?['observations']:['observations','servingRead','priorChecks'];
   if (!Array.isArray(plan?.observations) || plan.observations.length>32 ||
-      Object.keys(plan).some(k=>k!=='observations' && k!=='servingRead')) return unsupported;
-  const tuple=(v,n)=>Array.isArray(v) && v.length===n &&
-    v.every(b=>Number.isInteger(b) && b>=0 && b<=255);
-  const {observations,servingRead}=plan;
+      Object.keys(plan).some(k=>!keys.includes(k))) return unsupported;
+  const {observations,servingRead,priorChecks=[]}=plan;
   if (servingRead!==undefined && !tuple(servingRead,2)) return unsupported;
   const list=[];
   for (const item of observations) {
     if (!tuple(item,4) || item[0]>32) return unsupported;
     const [label,channel,rcpi,rsni]=item;
-    if (rcpi || rsni) list.push({label,channel,rcpi,rsni});
+    // AP1200 checks all nine bytes. A labeled BSSID is already nonzero.
+    if (wifi5 || rcpi || rsni) list.push({label,channel,rcpi,rsni});
   }
 
-  // The AP skips zero only for this check. A conflict or no vote uses
-  // station-local state that cannot be recovered from a trigger.
-  const method=rcpiMethod(list.filter(o=>o.rcpi!==0));
-  const apMethod=pick(method,['halfStep','signedByte']);
+  const cache=methodCache(priorChecks);
+  if (!cache) return unsupported;
+  const apMethod=wifi5?null:rcpiMethod(list,cache);
   const present=list.some(o=>o.label===0);
   const summary={status:'simulated',evidence:'synthetic_trigger_row_only',
     received:observations.length,skippedZeroPairs:observations.length-list.length,
     apMethod,serving:present?'reported':null,row:null,selection:null,action:null,outcome:null};
+  if (target) summary.build=target;
+  if (plan.priorChecks!==undefined) summary.cachedMethod=cache.method;
   if (present && servingRead) return unsupported;
-  if (!present) {
+  if (!present && !wifi5) {
     if (!servingRead || !apMethod)
       return {...summary,status:'unresolved',reason:!servingRead?'missing_read':'unknown_cache'};
     const [channel,sample]=servingRead;
     const rcpi=(apMethod==='halfStep'?2*(sample+110):sample-85)&255;
-    const rsni=rcpi===0?0:
+    const rsni=apMethod==='fallback'?255:rcpi===0?0:
       apMethod==='signedByte' && rcpi>=128 && rcpi<220 && rcpi%2===0?30:255;
     list.push({label:0,channel,rcpi,rsni});
     summary.serving='generated';
@@ -473,6 +528,9 @@ function prepareTrigger(input) {
   for (const o of list) {
     const same=row.findIndex(e=>e.label===o.label);
     if (same>=0) {
+      // AP1200 maintains separate admission counts. Stay within a
+      // single group per label rather than inferring cross-band counts.
+      if (wifi5 && high(row[same])!==high(o)) return unsupported;
       row[same]=o;
       updates++;
       continue;
@@ -483,12 +541,12 @@ function prepareTrigger(input) {
       row.push(o);
       continue;
     }
-    // First unsigned minimum, excluding the serving BSSID. Only the
-    // incoming code is loaded as signed for the replacement comparison.
+    // First unsigned minimum excluding the serving BSSID. Only XAP
+    // loads the incoming code as a signed byte for this comparison.
     let weakest;
     for (const e of group)
       if (e.label!==0 && (!weakest || e.rcpi<weakest.rcpi)) weakest=e;
-    if (o.label===0 || signedCode(o.rcpi)>weakest.rcpi) {
+    if (o.label===0 || (wifi5?o.rcpi:signedCode(o.rcpi))>weakest.rcpi) {
       row[row.indexOf(weakest)]=o;
       replacements++;
     } else skippedFull++;
@@ -496,14 +554,20 @@ function prepareTrigger(input) {
 
   const acBeforeOrder=rcpiMethod(row);
   const current=row.findIndex(e=>e.label===0);
-  [row[0],row[current]]=[row[current],row[0]];
+  if (current>=0) [row[0],row[current]]=[row[current],row[0]];
   // Pairwise swaps matter. Equal codes never swap directly, but the
   // serving swap or a later higher priority entry can reverse ties.
-  for (let i=1;i<row.length;i++) {
+  for (let i=current>=0?1:0;i<row.length;i++) {
     for (let j=i+1;j<row.length;j++) {
       const a=row[i], b=row[j];
       if (high(a)===high(b)?b.rcpi>a.rcpi:high(b)) [row[i],row[j]]=[b,a];
     }
+  }
+  // Both AP1200 collectors leave the station in the report but copy
+  // no neighbors if the leading serving entry has RCPI zero.
+  if (wifi5 && row[0]?.label===0 && row[0].rcpi===0) {
+    summary.serving='suppressed';
+    row.length=0;
   }
   summary.row={observations:row.length,updates,replacements,skippedFull,
     rcpi0:row.filter(o=>o.rcpi===0).length,rcpi255:row.filter(o=>o.rcpi===255).length,
@@ -558,15 +622,17 @@ function roamingResult(input, model) {
     advertisement:null,action:null,outcome:null};
 }
 
-async function main([cmd, arg, duration, ...extra]) {
+async function main([cmd, arg, option, ...extra]) {
   if (extra.length) throw Error();
   const knownController=['r488','r5010'].includes(arg);
-  const reader=cmd==='roam-control' && arg==='r5010' ? [roamingControl,40] :
-    cmd==='roam-prepare' && arg===undefined ? [prepareTrigger,preparationLimit] :
-    cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit] :
-    cmd==='roam-result' && knownController ? [roamingResult,resultLimit] : null;
-  if (reader && duration===undefined) {
-    const [decode,limit]=reader;
+  const optionalBuild=name=>name===undefined || reviewedBuilds.has(name);
+  const reader=cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
+    [roamingControl,40,option] :
+    cmd==='roam-prepare' && optionalBuild(arg) ? [prepareTrigger,preparationLimit,arg] :
+    cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit,arg] :
+    cmd==='roam-result' && knownController ? [roamingResult,resultLimit,arg] : null;
+  if (reader && (option===undefined || cmd==='roam-control')) {
+    const [decode,limit,model]=reader;
     // One extra byte distinguishes an exact record from a long input.
     const input=Buffer.alloc(limit+1);
     let size=0;
@@ -575,10 +641,11 @@ async function main([cmd, arg, duration, ...extra]) {
       if (!n) break;
       size+=n;
     }
-    const summary=decode(input.subarray(0,size),arg);
+    const summary=decode(input.subarray(0,size),model);
     if (!['decoded','simulated'].includes(summary.status)) process.exitCode=2;
     return console.log(JSON.stringify(summary));
   }
+  const duration=option;
   if (cmd==='simulate' && !arg && !duration) {
     const {simulate}=require('./lab-sim');
     return console.log(JSON.stringify(simulate(JSON.parse(fs.readFileSync(0)))));
@@ -620,8 +687,8 @@ async function main([cmd, arg, duration, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | roam-prepare < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements, prepareTrigger, roamingTrigger, roamingResult };
+module.exports = { observer, movements, prepareTrigger, roamingControl, roamingTrigger, roamingResult };

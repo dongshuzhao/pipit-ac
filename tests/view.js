@@ -150,7 +150,7 @@ const nativeUI = {
 const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
-let actionError,notification;
+let actionError,notification,previewOverride;
 const rpc = {declare(spec) {
 	return async (...args) => {
 		if (spec.object === 'uci') { configReads++; return config; }
@@ -163,7 +163,7 @@ const rpc = {declare(spec) {
 		}
 		call = args;
 		if (actionError) return {error:actionError};
-        if(args[0]==='preview')return {commands:[{command:'wireless',element:118,
+		if(args[0]==='preview')return previewOverride ?? {commands:[{command:'wireless',element:118,
 			radios:[{radio:1,channel:'11',mode:'9',bandwidth:'1',power:'6',ofdma:'on',radio_max_sta:'128'}]}],warnings:[
 			{code:'be_unverified',band_ghz:'5',source:'join'},{code:'wpa3_unavailable',band_ghz:'2.4',source:'discovery'}]};
 		return {ok: true};
@@ -221,6 +221,20 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const alias1807='TL-XAP1807GC-PoEDC', canonical1807=product(1706).model;
 	assert.equal(canonical1807,'TL-XAP1807GC-PoE/DC');
 	assert.equal(catalog.displayModel(alias1807),canonical1807);
+	// Static build cautions are independent of the optional icon/catalog data.
+	const xap18 = {model:'TL-XAP1800GI-PoE',hardware:'1.0',firmware:'1.0.9 Build 20211202 Rel.58279'};
+	const wifi5 = {model:'TL-AP1200GI-PoE',hardware:'3.0',firmware:'1.0.4 Build 20200812 Rel.43255'};
+	for (const [ap,model_id] of [[xap18,26701133],[wifi5,1649372156],...[alias1807,canonical1807].map(model=>
+		[{model,hardware:'1.0',firmware:'1.0.7 Build 20211202 Rel.60892'},1323088867])]) {
+		assert(catalog.needsTemplateCheck(ap));
+		const caps = {model_id,hardware:ap.hardware};
+		assert(catalog.needsTemplateCheck({...ap,capabilities:caps}));
+		for (const patch of [{model:ap.model+' 易展版'},{hardware:'2.0'},{firmware:ap.firmware+'0'},
+			{firmware:''},{model:undefined},{capabilities:{...caps,hardware:'2.0'}},{capabilities:{...caps,model_id:0}}])
+			assert(!catalog.needsTemplateCheck({...ap,...patch}));
+	}
+	assert(!catalog.needsTemplateCheck({...xap18,firmware:'1.0.11 Build 20220704 Rel.57012'}));
+	assert(!catalog.needsTemplateCheck({...xap18,model:'TL-XAP3000GI-PoE'}));
 	assert.equal(catalog.displayModel(canonical1807),canonical1807);
 	assert.equal(catalog.displayModel('XAP1807GC-PoEDC 易展版 V2.0'),'XAP1807GC-PoE/DC 易展版 V2.0');
 	for(const other of ['TL-XAP9907GC-PoEDC',alias1807+'2','prefix '+alias1807])
@@ -539,9 +553,48 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	for(const invalid of [[Array(6).fill('01').join(':')],[Array(6).fill('00').join(':')],['02:00:00:00:00:AB','02:00:00:00:00:ab']])
 		assert.notEqual(checkDeny(invalid),true);
 	assert(['network','discovery_only','warn2','reboot_time'].every(k=>fields.includes(k)));
+	const oldAP = {...currentAP};
+	Object.assign(currentAP,wifi5,{capabilities:{hardware:wifi5.hardware,model_id:1649372156,source:'discovery',
+		radios:[{band_ghz:'2.4',max_ssids:8,max_stations:32,min_tx_power:1,max_tx_power:10,default_tx_power:10,
+			real_min_tx_power:3,real_max_tx_power:17,real_default_tx_power:17},
+			{band_ghz:'5',max_ssids:8,max_stations:50,min_tx_power:1,max_tx_power:10,ac:true}]}});
+	await polls.at(-1).fn();
+	tree.button('Details').click();
+	const caution = 'Modern wireless template (element 118)';
+	assert(modal.textContent.includes(caution));
+	assert.deepEqual(radioTables()[0].slice(3,5),[
+		['TX range','1–10 · Default 10','1–10'],['Additional TX range','3–17 · Default 17','—']]);
+	assert.deepEqual(radioTables()[1],[['Features','2.4 GHz','5 GHz'],['802.11ac','—','Yes']]);
+	assert(modal.textContent.includes('units are unverified'));
+	tree.button('Manage').click();
+	const mode = [...modal.walk()].find(n=>n.id==='pipit-field-driver');
+	assert.equal(mode.value,'probe');
+	mode.value='modern';
+	previewOverride = {commands:[{command:'wlan',element:99,security:3,vlan:0}]};
+	await modal.button('Preview').click();
+	assert(!modal.textContent.includes(caution));
+	modal.button('Back').click();
+	previewOverride = undefined;
+	await modal.button('Preview').click();
+	assert.deepEqual(call,['preview','AP1','modern']);
+	assert(modal.textContent.includes(caution));
+	assert(modal.textContent.includes('Unverified discovery'));
+	modal.button('Back').click();
+	await modal.button('Adopt AP').click();
+	assert(modal.textContent.includes(caution));
+	assert.deepEqual(call,['preview','AP1','modern']);
+	modal.button('Dismiss').click();
+	mode.value='legacy';
+	await modal.button('Adopt AP').click();
+	assert(!modal.textContent.includes(caution));
+	assert.deepEqual(call,['preview','AP1','modern']);
+	for (const key of [...Object.keys(wifi5),'capabilities']) delete currentAP[key];
+	Object.assign(currentAP,oldAP);
+	await polls.at(-1).fn();
 	tree.button('Manage').click();
 	await modal.button('Preview').click();
 	assert.deepEqual(call,['preview','AP1','probe']);
+	assert(!modal.textContent.includes(caution));
 	assert(JSON.stringify(modal).includes('Unverified discovery'));
 	assert(JSON.stringify(modal).includes('The radio reports no WPA3 support'));
 	assert(modal.textContent.includes('Wi-Fi 7 reported'));

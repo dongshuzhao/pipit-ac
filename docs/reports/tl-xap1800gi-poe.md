@@ -1,5 +1,7 @@
 # TL-XAP1800GI-PoE
 
+The [firmware comparison](../compatibility.md#protocol-findings-by-model) covers an older V1.0 build, 1.0.9 from 20211202. Its static findings and synthetic reports are separate from the observations below.
+
 ## V1.0 — firmware 1.0.11 Build 20220704 Rel.57012
 
 ### Stock controller observations

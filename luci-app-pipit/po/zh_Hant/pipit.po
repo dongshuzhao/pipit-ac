@@ -345,6 +345,18 @@ msgstr "最大用戶端數"
 msgid "TX range"
 msgstr "發射功率範圍"
 
+msgid "The firmware reviewed for this build lists no handler for the Modern wireless template (element 118). Start with Probe."
+msgstr "與此版本對應的韌體中未找到現代模式無線範本（元素 118）的處理程式。請先使用探測模式。"
+
+msgid "Default"
+msgstr "預設值"
+
+msgid "Additional TX range"
+msgstr "額外發射功率範圍"
+
+msgid "Both TX ranges use raw values reported by the AP. Their units are unverified."
+msgstr "兩個發射功率範圍均為存取點回報的原始值，單位尚未確認。"
+
 msgid "TX / RX streams"
 msgstr "傳送 / 接收空間流"
 

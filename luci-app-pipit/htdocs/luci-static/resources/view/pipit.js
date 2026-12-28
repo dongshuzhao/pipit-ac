@@ -658,6 +658,8 @@ function multiLinkSection(requests) {
 	]);
 }
 
+const templateWarning = _('The firmware reviewed for this build lists no handler for the Modern wireless template (element 118). Start with Probe.');
+
 function showDetails(ap) {
 	const details = E('div',{class:'pipit-dialog'},[deviceHeader(ap)]);
 	const general = E('div');
@@ -666,6 +668,8 @@ function showDetails(ap) {
 		...(ap.firmware ? [[_('Reported firmware'), ap.firmware]] : [])
 	];
 	if (versions.length) general.append(table([_('Device information'), _('Value')],versions));
+	if (catalog.needsTemplateCheck(ap))
+		general.append(E('p',{class:'alert-message warning'},[text(templateWarning)]));
 	const report = reportedCapabilities(ap);
 	if (report) general.append(report);
 	else if (!versions.length) general.append(E('p',{class:'description'},[text(_('No hardware details reported by this AP.'))]));
@@ -719,17 +723,23 @@ function manage(ap, data, refresh, openRadio, moveAssignments) {
 		modes.push(['modern', _('Modern · dual band')]);
 	const driver = select(modes, ap.driver || 'probe');
 	const modeTitle = pending ? _('Adopt AP') : _('Change mode');
+	const checkTemplate = catalog.needsTemplateCheck(ap);
 	function changeDriver() {
 		const selected = driver.value || 'probe';
 		const apply = ()=>send(pending ? 'adopt' : 'driver',selected);
 		if (pending && selected==='probe') return apply();
-		confirmAction(modeTitle,_('Changing mode closes the session. Managed modes may replace AP settings at the next join. Continue?'),apply,show);
+		const notice = selected==='modern' && checkTemplate ? templateWarning+' ' : '';
+		confirmAction(modeTitle,notice+_('Changing mode closes the session. Managed modes may replace AP settings at the next join. Continue?'),apply,show);
 	}
 	async function preview() {
-		const result = await actionCall('preview',id,driver.value || 'probe');
+		const selected = driver.value || 'probe';
+		const result = await actionCall('preview',id,selected);
 		if (result.error) throw Error(result.error);
+		const warnings = (result.warnings || []).map(previewWarning);
+		if (selected==='modern' && checkTemplate && result.commands.some(c=>c.element===118))
+			warnings.unshift(E('li',{},[text(templateWarning)]));
 		ui.showModal(_('Commands at next join'), [E('div',{},[
-			...(result.warnings?.length ? [E('ul',{class:'alert-message warning'},result.warnings.map(previewWarning))] : []),
+			...(warnings.length ? [E('ul',{class:'alert-message warning'},warnings)] : []),
 			result.commands.length ? table([_('Command'),_('Slot'),'SSID',_('Element'),_('Value')],
 				result.commands.map(c=>[c.command,c.slot,c.ssid,c.element,c.radios ?
 					E('div',{},c.radios.map(r=>E('p',{},[text(policy.bands[r.radio-1]+' · '+describeRadio(r))]))) :
@@ -983,10 +993,19 @@ function reportedCapabilities(ap) {
 	const bands = radios.map((r,i) => r.band_ghz+' GHz' +
 		(radios.some(other=>other!==r && other.band_ghz===r.band_ghz) ? ' #'+(i+1) : ''));
 	const missing = () => E('span',{title:_('Not reported'),'aria-label':_('Not reported')},[text('—')]);
+	// The AP can declare two separate power scales. Do not convert units
+	// or borrow a missing limit or default from the other scale.
+	const power = (r,prefix='') => {
+		const min = r[prefix+'min_tx_power'], max = r[prefix+'max_tx_power'], def = r[prefix+'default_tx_power'];
+		const range = min==null && max==null ? '' : (min ?? '—')+'–'+(max ?? '—');
+		return [range,def==null ? '' : _('Default')+' '+def].filter(Boolean).join(' · ') || missing();
+	};
+	const alternate = radios.some(r=>r.real_min_tx_power!=null || r.real_max_tx_power!=null || r.real_default_tx_power!=null);
 	const limits = [
 		[_('Max SSIDs'), ...radios.map(r=>r.max_ssids)],
 		[_('Max clients'), ...radios.map(r=>r.max_stations)],
-		[_('TX range'), ...radios.map(r=>r.min_tx_power+'–'+r.max_tx_power)],
+		[_('TX range'), ...radios.map(r=>power(r))],
+		...(alternate ? [[_('Additional TX range'), ...radios.map(r=>power(r,'real_'))]] : []),
 		[_('TX / RX streams'), ...radios.map(r=>r.tx_streams == null && r.rx_streams == null ?
 			missing() : (r.tx_streams ?? '—')+' / '+(r.rx_streams ?? '—'))]
 	];
@@ -996,6 +1015,7 @@ function reportedCapabilities(ap) {
 		.map(([key,label])=>[label,...radios.map(r=>typeof r[key]==='boolean' ? yesNo(r[key]) : missing())]);
 	const report = E('div',{class:'pipit-radio-report'},[
 		table([_('Radio limits'),...bands],limits,_('Radio limits')),
+		...(alternate ? [E('p',{class:'description'},[text(_('Both TX ranges use raw values reported by the AP. Their units are unverified.'))])] : []),
 		...(support.length ? [table([_('Features'),...bands],support,_('Features'))] : [])
 	]);
 	return section(_('Reported capabilities'),[

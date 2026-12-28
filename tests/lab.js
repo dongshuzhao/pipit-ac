@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer, movements, prepareTrigger, roamingTrigger, roamingResult } = require('../tools/lab');
+const { observer, movements, prepareTrigger, roamingControl, roamingTrigger, roamingResult } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -38,6 +38,144 @@ function run(args, input) {
   assert(!(r.stdout + r.stderr).includes(secret));
   return r;
 }
+const wifi5Build='ap1200gi-v3-20200812';
+const xapBuilds=['xap1800gi-v1-20211202','xap1807gc-v1-20211202',
+  'xap3000gi-v1-20211209','xap3000gi-v2-20230209'];
+
+function buildControls(control,expected) {
+  const codes=new Map([[1,'ac_handoff'],[2,'check_bss_state']]);
+  for (const build of [...xapBuilds,wifi5Build]) {
+    for (const code of [0,1,2,3,255]) {
+      const input=Buffer.from(control);
+      input[24]=code;
+      const wifi5=build===wifi5Build;
+      const target={build,layout:wifi5?'20_octets_and_words':'21_octets_and_tail',
+        strategyCode:!wifi5 && codes.has(code)?code:null,
+        ifEligible:wifi5?null:codes.get(code)??null,
+        stationCheck:wifi5?null:{first:'rrm_or_probe_upload',second24:'switch_set',second5:'switch_set'},
+        report:null};
+      assert.deepEqual(roamingControl(input,build),{...expected,target});
+      assert.deepEqual(roamingControl(input),expected);
+      assert.deepEqual(roamingControl(input.fill(1,25),build),{...expected,target});
+    }
+  }
+  // These are requirements on the AP, never evidence of a station,
+  // the active probe-upload state, an actual report or a radio action.
+  const check=(k,v,lowRssi,lowRate,highRssi,highRate,r=0)=>{
+    const input=Buffer.from(control);
+    input.set([k,v,r],4);
+    input[9]=lowRssi;
+    input[12]=lowRate;
+    input[16]=highRssi;
+    input[19]=highRate;
+    const {target}=roamingControl(input,xapBuilds[0]);
+    assert.equal(target.report,null);
+    return target.stationCheck;
+  };
+  const closed={first:'probe_upload_required',second24:'fails_check',second5:'fails_check'};
+  assert.deepEqual(check(0,0,0,0,0,0),closed);
+  assert.deepEqual(check(0,0,0,0,0,0,1),closed);
+  assert.deepEqual(check(1,1,0,0,0,0),
+    {first:'rrm_or_probe_upload',second24:'btm_required',second5:'btm_required'});
+  for (const flags of [[1,0],[0,1]]) {
+    assert.deepEqual(check(0,0,...flags,0,0),{...closed,second24:'switch_set'});
+    assert.deepEqual(check(0,0,0,0,...flags),{...closed,second5:'switch_set'});
+  }
+  assert.deepEqual(check(255,1,0,0,255,1),{first:null,second24:'btm_required',second5:null});
+  assert.deepEqual(check(0,2,0,0,0,0),{...closed,second24:null,second5:null});
+  const sample=Buffer.from(control);
+  sample[24]=2;
+  for (const name of [xapBuilds[0],wifi5Build]) {
+    const r=run(['roam-control','r5010',name],sample);
+    assert.equal(r.status,0);
+    assert.deepEqual(JSON.parse(r.stdout),roamingControl(sample,name));
+    assert.deepEqual(roamingControl(sample.subarray(1),name),{status:'unsupported'});
+  }
+  assert.equal(run(['roam-control','r5010','xap1800gi-v1-20220704'],control).status,1);
+  assert.equal(run(['roam-control','r488',wifi5Build],control).status,1);
+  assert.equal(run(['roam-prepare',wifi5Build,secret],'{}').status,1);
+}
+
+function buildRows(packet) {
+  const half='halfStep', signed='signedByte', unsupported={status:'unsupported'};
+  const simulate=(build,plan)=>prepareTrigger(Buffer.from(JSON.stringify(plan)),build);
+  const older=observations=>simulate(wifi5Build,{observations});
+
+  // A full group has an unsigned minimum of 1. The serving vote can
+  // be overridden by the first decisive observation in the sorted row.
+  const full=[128,1,2,3,4,5].map((code,i)=>[i,36,code,61]);
+  const observations=[...full,[6,36,255,255]];
+  const result=run(['roam-prepare',wifi5Build],JSON.stringify({observations}));
+  assert.equal(result.status,0);
+  const old=JSON.parse(result.stdout);
+  assert.deepEqual(old,{status:'simulated',evidence:'synthetic_trigger_row_only',build:wifi5Build,
+    received:7,skippedZeroPairs:0,apMethod:null,serving:'reported',
+    row:{observations:6,updates:0,replacements:1,skippedFull:0,rcpi0:0,rcpi255:1,rsni255:1,
+      zeroPairs:0,acBeforeOrder:signed,acWireOrder:signed},selection:null,action:null,outcome:null});
+  const wire=(...codes)=>packet([[-69,...codes.map(c=>[c,c===255?255:61,36])]]);
+  assert.equal(roamingTrigger(wire(128,255,5,4,3,2),'r5010').rowMethods[old.row.acWireOrder],1);
+  for (const build of xapBuilds) {
+    const xap=simulate(build,{observations});
+    assert.equal(xap.row.skippedFull,1);
+    assert.equal(xap.row.acWireOrder,half);
+    assert.equal(roamingTrigger(wire(128,5,4,3,2,1),'r5010').rowMethods[xap.row.acWireOrder],1);
+    for (const code of [1,127,128,220,255]) {
+      const list=[...full,[6,36,code,1]];
+      assert.equal(simulate(build,{observations:list}).row.replacements,+(code>1 && code<128));
+      assert.equal(older(list).row.replacements,+(code>1));
+    }
+  }
+  // Wi-Fi 5 keeps non-serving zero pairs and needs no synthetic serving
+  // read. RCPI zero in the leading serving record suppresses the list.
+  const noServing=older([[1,6,0,0],[2,36,255,255]]);
+  assert.equal(noServing.serving,null);
+  assert.equal(noServing.row.zeroPairs,1);
+  assert.equal(noServing.row.acBeforeOrder,half);
+  assert.equal(noServing.row.acWireOrder,signed);
+  assert.equal(older([[1,6,0,0]]).row.observations,1);
+  for (const rsni of [0,255]) {
+    const leading=older([[1,36,255,255],[0,6,0,rsni]]);
+    assert.equal(leading.serving,'suppressed');
+    assert.equal(leading.row.observations,0);
+    assert.equal(leading.row.acWireOrder,'empty');
+  }
+  const updated=older([[1,36,255,255],[0,1,0,1],[0,6,1,1]]);
+  assert.equal(updated.row.updates,1);
+  assert.equal(updated.row.observations,2);
+  assert.equal(updated.row.acWireOrder,half);
+  for (const plan of [{observations,servingRead:[1,29]},{observations,priorChecks:[]},
+      {observations:[[1,6,1,2],[1,36,1,2]]},{observations:Array(33).fill(full[0])}])
+    assert.deepEqual(simulate(wifi5Build,plan),unsupported);
+
+  // Only decisive checks write the per-station cache. An explicit
+  // allocation resets it. No method survives across separate inputs.
+  const check=(priorChecks,observations=[],sample=29)=>
+    simulate(xapBuilds[0],{priorChecks,observations,servingRead:[1,sample]});
+  const conflict=[[128,61],[129,1],[255,255]];
+  const fresh=check(['allocate']);
+  assert.equal(fresh.cachedMethod,'fallback');
+  assert.equal(fresh.apMethod,'fallback');
+  assert.equal(fresh.row.acWireOrder,half); // generated 200,255
+  assert.equal(check(['allocate'],[],85).row.zeroPairs,0);
+  const known=check([[[220,0]],[[128,61]],conflict,[[0,255]]]);
+  assert.equal(known.apMethod,signed);
+  assert.equal(known.row.acWireOrder,signed); // generated 200,30
+  assert.equal(check([[[255,255]],'allocate',[[128,60]]]).cachedMethod,'fallback');
+  const voted=check([[[1,0]]],[[1,1,128,60]]);
+  assert.equal(voted.apMethod,signed);
+  assert.equal(voted.cachedMethod,half);
+  assert.equal(check([[[127,0]],[[129,1],[255,0]]]).cachedMethod,signed);
+  assert.equal(check([[[255,0]],[[0,255],[127,0]]]).cachedMethod,half);
+  assert.equal(check([conflict]).reason,'unknown_cache');
+  assert.equal(check([]).reason,'unknown_cache');
+  assert.equal(check(Array(8).fill(Array(32).fill([1,1]))).apMethod,half);
+  for (const bad of [null,secret,[[[1,256]]],[[[-1,0]]],[[[0,1,2]]],[Array(33).fill([0,1])],Array(9).fill([])])
+    assert.deepEqual(check(bad),unsupported);
+  const invalid=run(['roam-prepare',xapBuilds[0]],JSON.stringify({observations,priorChecks:[secret]}));
+  assert.equal(invalid.status,2);
+  assert.deepEqual(JSON.parse(invalid.stdout),unsupported);
+}
+
 function preparedRows(packet) {
   const cli=(input,code=0)=>{
     const r=run(['roam-prepare'],input);
@@ -147,6 +285,7 @@ function triggerReports() {
     return input;
   }
   preparedRows(packet);
+  buildRows(packet);
   const cli=(input,code=0,model='r5010')=>{
     const r=run(['roam-trigger',model],input);
     assert.equal(r.status,code);
@@ -429,6 +568,7 @@ try {
     advertisement:null,action:null,outcome:null
   };
   assert.deepEqual(decode(control),expectedControl);
+  buildControls(control,expectedControl);
   const opaque=Buffer.from(control);
   opaque[7]=opaque[14]=255;
   opaque.fill(255,24);
