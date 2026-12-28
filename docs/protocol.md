@@ -58,6 +58,9 @@ Read `devices[].capabilities` in status or expand **Reported capabilities** in t
 | 81 | AP database report | Registered in all seven images. Decode [reported capabilities](compatibility.md#ap-database-evidence) during discovery and join. Synthetic tests only. |
 | 82 | Station statistics | Decode RSSI, negotiated rate, retry, loss, throughput and traffic deltas. |
 | 84 | AP statistics | Read interval counters and per-radio and per-WLAN measurements from events and echoes. |
+| 88 | Station roaming trigger | Summarize AP event rows and neighbor counts without associating clients. |
+| 89 | AC candidate selection | [Offline inspection only](roaming.md#inspect-a-stock-candidate-list). No encoder or result reply. |
+| 93 | RRM neighbor measurements | Summarize AP event rows and RSSI samples separately. |
 | 118 | Private configuration | Send a compressed wireless section for modern profiles. |
 | 138 → 139 | Extended association | Reply to single-link requests. Observe multi-link requests separately. |
 
@@ -102,6 +105,20 @@ Type 84 uses a packed 42-byte header, followed by 32 bytes per radio and 28 per 
 Both records start with radio ID followed by channel or WLAN ID. Byte 9 of a radio is load. Bytes 8–9 of a WLAN are client count. Retry and loss percentages occupy bytes 10–11 and upstream and downstream rates in Kbps start at 12 and 16. Ignore the WLAN BSSID. Reject incorrect lengths, duplicate record IDs and counts over 8 radios, 64 WLANs or 8 CPUs. Out-of-range percentages are unknown. Keep only the last accepted full sample in the session and omit it from status after 120 seconds. AP history retains separate rate sums. The reconciliation table compares numeric IDs with configured slots for inspection only. A missing report never proves removal. Measurements never establish ownership, configuration success or a slot mapping.
 
 Type 82 uses a four-byte count followed by 38-byte records. The final two counters are reported increments. Pipit does not accumulate totals or infer reporting frequency.
+
+### Neighbor telemetry
+
+The [stock decision path](roaming.md#how-the-stock-controller-chooses-neighbors) distinguishes two incoming reports and an outbound candidate list. Multi-byte integers are big-endian. Each live report must be the complete inner TLV in outer element 37 of a WTP Event Request (full type 9), with vendor value `0x12345678` and zero reserved word. Echoes, other reserved values and incoming 89 contribute only to envelope inventory when well framed.
+
+| Element | Body header | Repeated records |
+| --- | --- | --- |
+| 88 | Radio byte, load percentage, signed noise floor, 32-bit station count up to 200 | Each station has six address bytes, WLAN ID, signed RSSI, band mode and one-byte count up to 12. Each observation has six BSSID bytes, RCPI, RSNI and channel. No conversion of neighbor RCPI to station RSSI. |
+| 93 | Radio byte up to 31, neighbor type byte, 16-bit neighbor count up to 32 | Each neighbor has six address bytes, an operation byte and a one-byte sample count. Each sample has two uninterpreted bytes and signed RSSI. |
+| 89, offline only | Current AP index, radio ID, 32-bit station count and 32-bit AP union count, each 1–128 in the supported layout | Six bytes per AP precede the station records. Each station has six address bytes, a 16-byte AP membership bitmap and one byte counting 1–6 radio entries. Each entry has a zero-based AP index, radio ID, WLAN ID, six BSSID bytes and channel. Bitmap bits are least significant first within each byte. The current AP and all selected APs must be present. |
+
+A decoder checks every nested length and the final offset before replacing a sample. A rejected body increments the session rejection count. Other valid elements in the event remain independent. The generic event reply is unchanged. Limits on the underlying CAPWAP message and fragment assembly still apply.
+
+Status retains the latest 88 per radio and the latest 93 per radio and neighbor type, at most eight keys for each element per session. A ninth distinct key evicts the oldest of that element. Only online samples aged 0–119 seconds appear. A fresh join or provisioning cycle clears the summaries. Reports during pending provisioning and cached retries do not refresh them. They have no persistent history, station ownership or command effects. The RSSI range is null when there are no stations (88) or no samples (93). Load above 100 is null.
 
 ## Radio operational state
 

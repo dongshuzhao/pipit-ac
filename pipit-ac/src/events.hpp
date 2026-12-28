@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "protocol.hpp"
+#include "neighbors.hpp"
 #include <functional>
 
 // Transport-independent input to the controller. An observation must never
@@ -111,6 +111,7 @@ struct EventBatch {
   }
 
   J statistics;
+  NeighborReports neighbors;
 
   // Vendor 84 is a single snapshot. The packed header has no alignment
   // padding. Keep wire IDs separate from configured slots and station state.
@@ -230,6 +231,13 @@ struct EventBatch {
       }
       elements.push_back(p);
       string v = b.substr(10);
+      // Only the zero-reserved AP event envelope is evidenced for 88/93.
+      // Echoes, other wrappers and AC-originated 89 remain counts only.
+      if (p == 88 || p == 93) {
+        if (type == 9 && num(b, 4) == 0 && !neighbors.read(p, v))
+          ++rejected;
+        continue;
+      }
       if (p == 56 && v.size() == 4)
         led = wide(v, 0) ? "on" : "off";
       if ((type == 9 || p == 31 || p == 77 || p == 82 || p == 84) &&

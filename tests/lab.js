@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer, movements } = require('../tools/lab');
+const { observer, movements, roamingResult } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -38,6 +38,71 @@ function run(args, input) {
   assert(!(r.stdout + r.stderr).includes(secret));
   return r;
 }
+function candidateLists() {
+  const address=i=>[2,0,0,0,0,i+1];
+  function packet(aps,lists) {
+    const bytes=[0,89,0,0,0,1,0,0,0,lists.length,0,0,0,aps];
+    for (let i=0;i<aps;i++) bytes.push(...address(i));
+    for (const [row,radios] of lists.entries()) {
+      const bits=Array(16).fill(0);
+      bits[0]=1;
+      for (const i of radios) bits[i>>3]|=1<<(i&7);
+      bytes.push(...address(150+row%100),...bits,radios.length);
+      for (const [j,i] of radios.entries()) bytes.push(i,j+1,1,...address(200+j),36+j*4);
+    }
+    const buf=Buffer.from(bytes);
+    buf.writeUInt16BE(buf.length-4,2);
+    return buf;
+  }
+  const cli=(input,code=0)=>{
+    const r=run(['roam-result','r5010'],input);
+    assert.equal(r.status,code);
+    assert.equal(r.stderr,'');
+    return JSON.parse(r.stdout);
+  };
+  // Same AP, multiple radios on one other AP, and two distinct APs.
+  const input=packet(10,[[0],[8,8],[1,9]]);
+  const expected={status:'decoded',evidence:'r5010_candidate_list_only',unionSize:10,stationRows:3,
+    selectedRadios:5,otherApRadios:4,rowsWithOtherAp:2,rowsWithMultipleAps:1,
+    advertisement:null,action:null,outcome:null};
+  assert.deepEqual(cli(input),expected);
+  const bitmap=14+10*6+6;
+  input[bitmap]|=0x80; // Additional neighbor in the union, no selected radio.
+  assert.deepEqual(roamingResult(input,'r5010'),expected);
+  const full=packet(128,Array.from({length:128},()=>[0,1,7,8,64,127]));
+  assert.equal(full.length,11406);
+  assert.deepEqual(cli(full),{...expected,unionSize:128,stationRows:128,
+    selectedRadios:768,otherApRadios:640,rowsWithOtherAp:128,rowsWithMultipleAps:128});
+  assert.deepEqual(cli(Buffer.alloc(0),2),{status:'missing'});
+  assert.equal(run(['roam-result','unknown'],input).status,1);
+  // Independently written inner TLV. The declared origin selects the label,
+  // never infer the AC model from the shared layout.
+  const single=Buffer.from('0059003700010000000100000002'+'020000000001020000000002'+
+    '02000000001103'+'00'.repeat(15)+'0101020102000000001224','hex');
+  const older=run(['roam-result','r488'],single);
+  assert.equal(older.status,0);
+  assert.deepEqual(JSON.parse(older.stdout),{...expected,evidence:'r488_candidate_list_only',
+    unionSize:2,stationRows:1,selectedRadios:1,otherApRadios:1,rowsWithOtherAp:1,rowsWithMultipleAps:0});
+  const invalid={status:'unsupported'};
+  // Repair the advertised length on every short prefix to reach nested checks.
+  for (let len=1;len<input.length;len++) {
+    const b=Buffer.from(input.subarray(0,len));
+    if (len>=4) b.writeUInt16BE(len-4,2);
+    assert.deepEqual(roamingResult(b,'r488'),invalid);
+  }
+  const extra=Buffer.concat([input,Buffer.alloc(1)]);
+  extra.writeUInt16BE(extra.length-4,2);
+  const changed=(pos,value)=>Buffer.from(input).fill(value,pos,pos+1);
+  for (const b of [extra,changed(0,1),changed(1,88),changed(3,0),changed(4,1),changed(6,255),
+       changed(10,255),changed(14,1),changed(25,1),changed(bitmap,0),changed(bitmap+1,4),
+       changed(bitmap+17,10),changed(bitmap+17,2),changed(bitmap+20,1),
+       packet(1,[]),packet(1,[[]]),packet(0,[[0]]),packet(2,[[1,1,1,1,1,1,1]]),
+       packet(129,[[1]]),packet(1,Array.from({length:129},()=>[0]))])
+    assert.deepEqual(roamingResult(b,'r5010'),invalid);
+  assert.deepEqual(cli(Buffer.concat([full,Buffer.alloc(65536)]),2),invalid);
+  assert.deepEqual(cli(changed(bitmap,0),2),invalid);
+}
+
 function frame(src, dst, data) {
   const b = Buffer.alloc(46);
   b.writeUInt16BE(0x8100, 12);
@@ -170,6 +235,7 @@ try {
        Buffer.from(control).fill(1,0,1),Buffer.alloc(65536)])
     assert.deepEqual(decode(bad,2),{status:'unsupported'});
   assert.equal(run(['roam-control','r488'],control).status,1);
+  candidateLists();
 
   const {roam,iptv,replacement,reconcile}=require('../tools/lab-plans');
   const managed=['radio1_wlan1','radio1_wlan2'];
@@ -395,7 +461,14 @@ try {
   assert.deepEqual(migrated[to].managed_slots,[]);
   const caps={source:'join',model_id:7,hardware:'2.0',mesh:true,trunk:false,
     cloud_upgrade:secret,radios:[{band_ghz:'5'},{band_ghz:'5'},{band_ghz:'2.4'}]};
+  const trigger={element:88,radio:1,age:119,station_rows:1,with_neighbors:1,observations:2,
+    rssi_min:-72,rssi_max:-72,noise_floor:-96,load_pct:0};
+  const rrm={element:93,radio:1,age:0,neighbor_rows:1,with_samples:0,samples:0,
+    rssi_min:null,rssi_max:null,neighbor_type:0};
   const joined={...state.devices[0],model:secret,hardware:'2.0',capabilities:caps,
+    neighbor_reports:[{...trigger,station:secret,bssid:secret},{...rrm,rssi_min:secret},
+      null,{...trigger,age:120},{...rrm,radio:32},{...trigger,observations:13},
+      {...rrm,samples:1},{...rrm,element:89},{...trigger,station_rows:secret}],
     vendor_elements:{87:2,88:0,89:secret,93:5,123:1,135:-1,136:2,155:1,156:7,999:secret}};
   const discovery={...joined,identity:'other',capabilities:{...caps,source:'discovery'}};
   const devices=[joined,discovery,{...joined,identity:'offline',connected:false}];
@@ -405,6 +478,11 @@ try {
     cloud_upgrade:null,large_fw_upgrade:null});
   assert.deepEqual(inv.devices[0].roamingElements,{
     87:2,88:0,89:null,92:null,93:5,123:1,124:null,135:null,136:2,155:1,156:7,157:null});
+  assert.deepEqual(inv.devices[0].neighborReports,[trigger,rrm]);
+  assert.equal(inv.devices[2].neighborReports,null);
+  assert.equal(snapshotDevice.neighborReports,null);
+  const excess={...joined,neighbor_reports:Array(17).fill(trigger)};
+  assert.equal(observer()({...state,devices:[excess]}).devices[0].neighborReports,null);
   assert.equal(inv.devices[1].indicators.source,'discovery');
   assert.equal(snapshotDevice.indicators.mesh,null);
   const second={...joined,identity:'second'};

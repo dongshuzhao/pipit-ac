@@ -1485,3 +1485,45 @@ msgstr "正在等待 AP 探索請求"
 
 msgid "The AP confirmed WLAN deletion, but Pipit could not save the change."
 msgstr "AP 已確認刪除無線網路，但 Pipit 無法儲存此變更。"
+
+msgid "Radio observations"
+msgstr "射頻觀測"
+
+msgid "Latest AP reports from the last two minutes. RSSI and noise are signed values as reported. These reports cannot confirm a steering decision or a client move."
+msgstr "顯示最近兩分鐘內 AP 回報的最新資料。RSSI 和底噪均為回報的帶正負號數值。這些報告無法確認控制器是否做出漫遊引導決策，也無法確認用戶端是否已漫遊。"
+
+msgid "Roaming triggers (88)"
+msgstr "漫遊觸發報告（88）"
+
+msgid "Station rows"
+msgstr "用戶端項目數"
+
+msgid "With neighbors"
+msgstr "含鄰居的項目數"
+
+msgid "Neighbor entries"
+msgstr "鄰居記錄總數"
+
+msgid "Station RSSI"
+msgstr "用戶端 RSSI"
+
+msgid "Noise floor"
+msgstr "底噪"
+
+msgid "RRM neighbor measurements (93)"
+msgstr "RRM 鄰居量測（93）"
+
+msgid "Type code"
+msgstr "類型代碼"
+
+msgid "Neighbor rows"
+msgstr "鄰居項目數"
+
+msgid "With samples"
+msgstr "含樣本的項目數"
+
+msgid "Samples"
+msgstr "樣本數"
+
+msgid "Sample RSSI"
+msgstr "樣本 RSSI"

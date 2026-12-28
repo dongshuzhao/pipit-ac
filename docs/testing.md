@@ -202,6 +202,10 @@ Run `node tools/lab.js snapshot < status.json` on a saved `pipit-ctl status` res
 
 Run `node tests/lab.js` for the [R5010 read-only decoder](roaming.md#read-only-control-decoder), including signed thresholds, omitted fields, malformed inputs and the distinction between unknown and zero. Use `node tools/lab.js snapshot < status.json` to compare incoming roaming, neighbor and scan envelope counts within one AP session. An absent count is unknown. Keep this evidence separate from any observed movement.
 
+For [neighbor telemetry](roaming.md#inspect-ap-reports), run `make -j1 test` for controller, LuCI and lab fixtures. The loopback tests use synthetic events on Probe, Legacy and Modern. Check that complete 88 and 93 reports show separate aggregates, an older retry cannot replace them and 89 remains an envelope count. No extra AP command or association update should appear. Run `make -j1 test-churn` for nested count, truncation, eviction and expiry checks.
+
+On an authorized isolated AP, compare **Details → Radio observations** with the sanitized snapshot in the same session. Record the AP revision, report kind, row counts and age. Check the difference between missing and empty reports. For a known outbound stock result, use the [isolated 89 reader](roaming.md#inspect-a-stock-candidate-list) separately. Keep raw TLVs private. Compare explicit radio selections with the union size. Neither number establishes a radio exchange or move.
+
 Save one continuous local `pipit-ctl watch` session privately, starting with its snapshot. Stop after a complete line. Run `node tools/lab.js moves watch.jsonl` on the saved file (maximum 16 MiB). The tool checks sequence, instance and binding continuity. Discard broken sessions and start from a fresh snapshot. Never join files across reconnects.
 
 * A change of SSID or VLAN counts as a network change and resets the return history.

@@ -396,12 +396,27 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	currentAP.scheduled_off=['radio1_wlan2'];
 	currentAP.recovery={ready:false,set:['radio1_wlan1'],delete:['radio1_wlan2']};
 	currentAP.provision_failure={step:'wireless',completed:1,skipped:2,code:3};
+	const trigger={element:88,radio:1,age:119,station_rows:2,with_neighbors:1,observations:3,
+		rssi_min:-74,rssi_max:-60,noise_floor:-96,load_pct:0};
+	const neighbors={element:93,radio:2,age:0,neighbor_type:5,neighbor_rows:2,with_samples:0,
+		samples:0,rssi_min:null,rssi_max:null};
+	currentAP.neighbor_reports=[trigger,neighbors,{...neighbors,age:120},{...trigger,element:89}];
 	currentAP.multi_link_requests=[{mld:'02:00:00:00:00:ab',age:5,links:[
 		{radio:1,wlan:1,peer:'02:00:00:00:00:cd',rssi:-51},
 		{radio:2,wlan:3,peer:'02:00:00:00:00:ef',rssi:-63}]}];
 	await polls.at(-1).fn();
 	tree.button('Details').click();
-	assert.deepEqual(dialogTabs().map(t=>t.textContent),['Overview','Diagnostics','Traffic','Multi-link requests']);
+	assert.deepEqual(dialogTabs().map(t=>t.textContent),['Overview','Diagnostics','Traffic','Radio observations','Multi-link requests']);
+	dialogTabs()[3].click();
+	const observations=dialogPanes()[3];
+	assert(!observations.hidden && observations.textContent.includes('Roaming triggers (88)'));
+	assert(observations.textContent.includes('RRM neighbor measurements (93)'));
+	assert(observations.textContent.includes('cannot confirm a steering decision'));
+	assert.equal(observations.querySelectorAll('button').length,0);
+	assert.deepEqual(observations.querySelectorAll('tbody').map(t=>t.querySelectorAll('tr')
+		.map(row=>row.children.map(cell=>cell.textContent))),[
+		[['1','2','1','3','-74 … -60','0','-96','119']],[['2','5','2','0','0','–','0']]
+	]);
 	dialogTabs()[2].click();
 	assert(!dialogPanes()[2].hidden && dialogPanes()[2].textContent.includes('AP traffic history'));
 	assert(modal.textContent.includes('Provisioning stopped') && modal.textContent.includes('Wireless settings'));
@@ -427,6 +442,17 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(modal.textContent.includes('-63'));
 	delete currentAP.multi_link_requests;
 	delete currentAP.statistics;
+	currentAP.neighbor_reports=[{...trigger,age:120},{...neighbors,age:-1},{...trigger,element:89}];
+	tree.button('Details').click();
+	assert(!dialogTabs().some(t=>t.textContent==='Radio observations'));
+	currentAP.neighbor_reports=[{...neighbors,with_samples:1,samples:1,rssi_min:-83,rssi_max:-83}];
+	tree.button('Details').click();
+	assert(modal.textContent.includes('RRM neighbor measurements (93)') && modal.textContent.includes('-83'));
+	assert(!modal.textContent.includes('Roaming triggers (88)'));
+	currentAP.connected=false;
+	tree.button('Details').click();
+	assert(!dialogTabs().some(t=>t.textContent==='Radio observations'));
+	delete currentAP.neighbor_reports;
 	currentAP.connected=originalConnected;
 	const reported = currentAP.capabilities;
 	delete currentAP.capabilities;

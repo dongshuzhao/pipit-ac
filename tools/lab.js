@@ -152,6 +152,33 @@ function indicators(d) {
   return flags;
 }
 
+// Keep only the bounded numeric fields emitted by the two AP report readers.
+// Zero rows is an observation. No fresh sample is unknown.
+function neighborReports(d) {
+  const reports=d.neighbor_reports;
+  if (d.connected!==true || !Array.isArray(reports) || reports.length>16) return null;
+  const uint=(v,max)=>Number.isInteger(v) && v>=0 && v<=max;
+  const signed=v=>Number.isInteger(v) && v>=-128 && v<=127?v:null;
+  const result=[];
+  for (const r of reports) {
+    const trigger=r?.element===88;
+    if ((!trigger && r?.element!==93) || !uint(r.age,119) || !uint(r.radio,trigger?255:31)) continue;
+    const rows=trigger?r.station_rows:r.neighbor_rows;
+    const populated=trigger?r.with_neighbors:r.with_samples;
+    const entries=trigger?r.observations:r.samples;
+    if (!uint(rows,trigger?200:32) || !uint(populated,rows) ||
+        !uint(entries,populated*(trigger?12:255)) || entries<populated) continue;
+    const haveSignal=trigger?rows:entries;
+    const sample={element:r.element,radio:r.radio,age:r.age,
+      rssi_min:haveSignal?signed(r.rssi_min):null,rssi_max:haveSignal?signed(r.rssi_max):null};
+    result.push(trigger ? {...sample,load_pct:uint(r.load_pct,100)?r.load_pct:null,
+      noise_floor:signed(r.noise_floor),station_rows:rows,with_neighbors:populated,observations:entries} :
+      {...sample,neighbor_type:uint(r.neighbor_type,255)?r.neighbor_type:null,
+       neighbor_rows:rows,with_samples:populated,samples:entries});
+  }
+  return result.length?result:null;
+}
+
 function observer() {
   const aps = new Map(), clients = new Map();
   let instance, epoch = 0;
@@ -191,6 +218,7 @@ function observer() {
         shared_address: counts.get(d.source_ip) > 1,
         awaiting_discovery: d.awaiting_discovery === true,
         indicators: indicators(d),
+        neighborReports: neighborReports(d),
         roamingElements: Object.fromEntries([87,88,89,92,93,123,124,135,136,155,156,157].map(k=>{
           const count=number(d.vendor_elements?.[k]);
           return [k,count>=0 ? count : null];
@@ -307,18 +335,67 @@ function roamingControl(input) {
   };
 }
 
+// One R488 or R5010 outbound inner TLV. The bitmap can include the current AP
+// and unselected neighbors. Only the explicit radio list counts as selected.
+const resultLimit=4+10+128*6+128*(23+6*10);
+function roamingResult(input, model) {
+  const unsupported={status:'unsupported'};
+  if (!input.length) return {status:'missing'};
+  if (!['r488','r5010'].includes(model)) return unsupported;
+  if (input.length<14 || input.length>resultLimit || input.readUInt16BE(0)!==89 ||
+      input.readUInt16BE(2)!==input.length-4) return unsupported;
+  const current=input[4], stationRows=input.readUInt32BE(6), unionSize=input.readUInt32BE(10);
+  // The reviewed builder inserts the current AP first and omits empty lists.
+  if (current!==0 || !stationRows || stationRows>128 || !unionSize || unionSize>128 ||
+      14+6*unionSize+23*stationRows>input.length) return unsupported;
+  const unicast=i=>!(input[i]&1) && input.readUIntBE(i,6)!==0;
+  const aps=new Set();
+  let pos=14;
+  for (let i=0;i<unionSize;i++,pos+=6) {
+    if (!unicast(pos)) return unsupported;
+    aps.add(input.readUIntBE(pos,6));
+  }
+  if (aps.size!==unionSize) return unsupported;
+  let selectedRadios=0, otherApRadios=0, rowsWithOtherAp=0, rowsWithMultipleAps=0;
+  for (let i=0;i<stationRows;i++) {
+    if (pos+23>input.length || !unicast(pos)) return unsupported;
+    const bitmap=pos+6, includes=index=>input[bitmap+(index>>3)] & (1<<(index&7));
+    const count=input[pos+22];
+    pos+=23;
+    if (!count || count>6 || pos+10*count>input.length || !includes(current)) return unsupported;
+    for (let j=unionSize;j<128;j++) if (includes(j)) return unsupported;
+    const selected=new Set();
+    for (let j=0;j<count;j++,pos+=10) {
+      const index=input[pos];
+      if (index>=unionSize || !includes(index) || !unicast(pos+3)) return unsupported;
+      selected.add(index);
+      if (index!==current) otherApRadios++;
+    }
+    selectedRadios+=count;
+    if (selected.size>1) rowsWithMultipleAps++;
+    if (selected.size>1 || !selected.has(current)) rowsWithOtherAp++;
+  }
+  if (pos!==input.length) return unsupported;
+  return {status:'decoded',evidence:model+'_candidate_list_only',unionSize,stationRows,
+    selectedRadios,otherApRadios,rowsWithOtherAp,rowsWithMultipleAps,
+    advertisement:null,action:null,outcome:null};
+}
+
 async function main([cmd, arg, duration, ...extra]) {
   if (extra.length) throw Error();
-  if (cmd==='roam-control' && arg==='r5010' && duration===undefined) {
+  const control=cmd==='roam-control' && arg==='r5010';
+  const result=cmd==='roam-result' && ['r488','r5010'].includes(arg);
+  if ((control || result) && duration===undefined) {
     // One extra byte distinguishes an exact record from a long input.
-    const input=Buffer.alloc(41);
+    const input=Buffer.alloc((control?40:resultLimit)+1);
     let size=0;
     while (size<input.length) {
       const n=fs.readSync(0,input,size,input.length-size,null);
       if (!n) break;
       size+=n;
     }
-    const summary=roamingControl(input.subarray(0,size));
+    const bytes=input.subarray(0,size);
+    const summary=control?roamingControl(bytes):roamingResult(bytes,arg);
     if (summary.status!=='decoded') process.exitCode=2;
     return console.log(JSON.stringify(summary));
   }
@@ -363,8 +440,8 @@ async function main([cmd, arg, duration, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 < inner.tlv | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements };
+module.exports = { observer, movements, roamingResult };

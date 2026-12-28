@@ -424,6 +424,8 @@ struct Controller {
           d["statistics"] = a.session->statistics;
           d["statistics"]["age"] = age;
         }
+        if (a.online())
+          a.session->neighbors.appendTo(d, sampled);
         if (a.online() && !a.session->multiLinkRequests.empty()) {
           long now = nowSec();
           auto &requests = d["multi_link_requests"] = J::array();
@@ -1139,6 +1141,7 @@ struct Controller {
     if (t == 3 || t == 5 || t == 11) {
       if (t == 3) {
         s.statistics = nullptr;
+        s.neighbors = {};
         s.multiLinkRequests.clear();
         s.joinReport = readCapabilities(m, 16, a.invalidReports);
       }
@@ -1222,11 +1225,13 @@ struct Controller {
     }
     s.declined += batch.declined;
     s.rejected += batch.rejected;
-    if (!batch.statistics.is_null() &&
-        !(s.operation == "provision" && s.result == "pending")) {
-      s.statistics = move(batch.statistics);
-      s.statisticsAt = nowSec();
-      history.record(id, s.statistics.at("radios"));
+    if (!(s.operation == "provision" && s.result == "pending")) {
+      s.neighbors.update(batch.neighbors, nowSec());
+      if (!batch.statistics.is_null()) {
+        s.statistics = move(batch.statistics);
+        s.statisticsAt = nowSec();
+        history.record(id, s.statistics.at("radios"));
+      }
     }
     for (int p : batch.elements)
       if (s.elements.size() < 128 || s.elements.count(p))

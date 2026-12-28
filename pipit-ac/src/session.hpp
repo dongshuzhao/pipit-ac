@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "dtls.hpp"
+#include "neighbors.hpp"
 #include <chrono>
 #include <filesystem>
 #include <openssl/pem.h>
@@ -126,6 +127,7 @@ struct Session {
   unsigned declined = 0, completedSteps = 0;
   J provisionFailure;
   J joinReport, statistics;
+  NeighborReports neighbors;
   long statisticsAt = 0;
   // A session-local window of association attempts, never a DHCP binding.
   deque<pair<long, J>> multiLinkRequests;
@@ -345,6 +347,7 @@ struct Session {
       completedSteps = 0;
       provisionFailure = nullptr;
       statistics = nullptr;
+      neighbors = {};
       multiLinkRequests.clear();
       slots = J::object();
       configured = false;

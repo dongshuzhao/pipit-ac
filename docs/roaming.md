@@ -1,6 +1,6 @@
 # Stock multi-AP roaming
 
-Pipit can observe changes of association and inspect a stock controller's roaming settings offline. It cannot yet configure or verify 802.11k, 802.11v or 802.11r on an AP. Keep these claims separate for each AP revision, WLAN, band and client.
+Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock controller settings and candidate lists. It cannot yet configure or verify 802.11k, 802.11v or 802.11r on an AP. Keep these claims separate for each AP revision, WLAN, band and client.
 
 ## Evidence matrix
 
@@ -25,7 +25,7 @@ Scope is limited to the [listed firmware revisions](compatibility.md). An export
 | XAP3000GI V1 standard and V2 易展版 | Both register 87, 89, 92 and 93. Both have neighbor request/response, beacon request, BTM request/response and 11r setup paths. Both declare mesh. | Only V2 among this pair registers scan start (155) and roaming silence (157). Revision and firmware also differ, so the edition alone cannot explain this. |
 | XAP1807GC-PoE/DC V1 standard | Same four common registrations and k/v/r routine families. Diagnostics distinguish each band's trigger and removal fields. | No 155 or 157 in this table. This does not rule out AP-local behavior. |
 | 7AP5100HI V1 易展版 | Existing analysis confirms 155 and 157. | Scan and silence support cannot establish k/v/r or multi-link FT. No verified per-feature report here. |
-| AP306I V3 | The inspected Legacy registration list did not establish the XAP roaming path. | Unknown. Do not apply the XAP decoder or assume a negative capability. |
+| AP306I V3 | The inspected Legacy registration list did not establish the XAP roaming path. | Unknown. Synthetic Legacy tests exercise the event parser only. No AP306I emission or absence is established. |
 
 [Element 81](protocol.md#ap-capability-reports) reports selected device and radio properties. Pipit has no verified k/v/r support fields in that report. Model icons, mesh flags, WPA3 support and PHY generation are unsuitable substitutes. A stock check for models excluded from 11r does not provide Pipit with a positive support list.
 
@@ -54,6 +54,52 @@ R5010's serializer writes 21 individual bytes then copies a 15-byte block. Its d
 Out-of-range fields become null. Disabled settings can retain values. `advertisement`, `action` and `outcome` stay null even for a complete control. There is no encoder or live apply path. Keep original inputs private.
 
 The [snapshot tool](testing.md#e21--mesh-inventory) also summarizes incoming vendor envelope counts for 87–89, 92–93, 123–124, 135–136 and 155–157 (including scan report 156). These are session observations from events and echoes, not outbound control bodies. Missing or invalid counts are null. A nonzero count cannot establish a decoded payload, feature support or a successful move.
+
+## How the stock controller chooses neighbors
+
+The R5010 and R488 builds in the [compatibility matrix](compatibility.md) have separate WTP Event listeners for 88 and 93. Both build 89 for the AP. Their serializers, count limits, AP index and bitmap conventions agree for these three layouts. The selection stages below describe R5010 only.
+
+The standard and 易展 XAP3000GI builds and the standard XAP1807GC-PoE/DC have a dedicated 88 writer outside the named registration table, a registered 93 writer and a matching 89 reader. Static inspection cannot establish that a given AP sends reports with Pipit's configuration.
+
+| Element | Direction and purpose | What Pipit can observe |
+| --- | --- | --- |
+| 88 | AP → AC, roaming trigger on a radio | Load, noise floor, station rows, rows with neighbors, observation count and station RSSI range. Each row may have zero neighbors. |
+| 89 | AC → AP, calculated candidate list | The [offline result reader](#inspect-a-stock-candidate-list) counts explicit radio selections and distinguishes current and other APs. There is no live sender. |
+| 93 | AP → AC, radio resource management (RRM) neighbor measurements | Neighbor type code, rows, rows with samples, total samples and sample RSSI range. These are separate from station triggers. |
+
+### Selection stages
+
+1. **Check the source.** The roaming handler looks up the reporting AP and records load and noise. It checks each station against current association state and skips unknown stations and mismatched targets.
+2. **Build per-band lists.** The handler can consult stored station neighbors or resolve reported BSSIDs to AP and radio records. It checks how RCPI is represented. Lookups and rate estimates can fail and exclude an entry. A trigger row count cannot predict the size of the result.
+3. **Filter and order.** The selector compares candidate signal with the serving signal. It applies different margins across bands. One network mode adds minimum signal and maximum load checks. The comparator uses estimated rates when both are available, signal when neither is available and a signal difference test for mixed availability. Sorting by raw RSSI alone cannot reproduce this behavior.
+4. **Check admission.** For eligible stations the selector considers 5 GHz first, then uses remaining capacity for 2.4 GHz. Each station can have up to six selected radios. Configuration can lower that ceiling. A candidate must also pass the target AP, radio, WLAN and station-capacity checks and the stock admission checks.
+5. **Build the result.** The AC skips stations with no selection and omits a result with no stations. The message shares one AP list (the AP union) across station rows. It can include additional neighbors beyond the selected radios. The bitmap alone cannot establish a selection.
+
+The 93 listener follows a separate RRM path. It considers radio and AP eligibility and updates neighbor information for channel and power work. Its presence does not establish that the selector used a measurement for any specific station. No verified transaction ID ties 88, 89 and 93 together. Do not correlate them by arrival time alone.
+
+These steps explain the observed control flow. Exact rate estimation, signal conversion, runtime thresholds, mode mapping, tie breaking, AP execution and client response remain unverified. Pipit's [offline scoring exercise](testing.md#roaming) is independent of this algorithm.
+
+### Inspect AP reports
+
+Open **Access points → Details → Radio observations** on a connected AP. The tab shows the fresh samples available when you open the dialog. Reopen it for a new snapshot. The tables show separate station and RRM ranges. RSSI and noise are signed wire values, including any device-specific sentinel values. The type code has no assigned band or channel meaning in Pipit. A zero count comes from a complete report. A missing table, null range or expired sample cannot establish that there are no neighbors.
+
+The same aggregates appear under `devices[].neighbor_reports` in local status and `devices[].neighborReports` in the sanitized lab snapshot. Each sample has an element number, local radio ID and age in seconds. See the [record layout and retention limits](protocol.md#neighbor-telemetry). The controller does not request reports, identify nearby APs in the summary, feed these values into the planner, change admission or issue steering commands.
+
+### Inspect a stock candidate list
+
+Use one private, already isolated binary inner TLV from a known **outbound** R5010 or R488 context. Specify the source explicitly. The shared layout cannot identify or authenticate the controller. Run only the command for the known source. Without that material use `node tests/lab.js` for a synthetic example. The tool cannot recover a result from an encrypted capture.
+
+```sh
+node tools/lab.js roam-result r5010 < inner.tlv
+node tools/lab.js roam-result r488 < inner.tlv
+```
+
+The input starts with big-endian subtype 89 and a 16-bit body length. The command reads at most 11,407 bytes including one byte for overflow detection. It accepts the reviewed populated layout with the current AP first, unique unicast AP addresses, unicast station addresses and BSSIDs, valid union references and an exact length. Counts outside the supported range, malformed bitmaps, other layouts and trailing data return `unsupported`. Empty input returns `missing`. Both use exit 2. A supported record returns `decoded` and exit 0. An empty or absent record is never interpreted as a decision to stay.
+
+- `unionSize` includes the current AP and can include APs with no selection. `stationRows` counts records in this message, without deduplication across rows or packets.
+- `selectedRadios` counts explicit radio entries. `otherApRadios` counts those referencing an AP other than the current one. Two radios can point to the same AP.
+- `rowsWithOtherAp` counts rows with any such alternative. `rowsWithMultipleAps` requires more than one distinct AP in the explicit selection. A bitmap bit by itself contributes to neither.
+- Only aggregate counts leave the reader. `advertisement`, `action` and `outcome` remain null. Decoding a list cannot prove delivery, AP acceptance, an 802.11k report, BTM, FT, a roam or service continuity.
 
 ## Passive management-frame analyzer
 
@@ -102,5 +148,6 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
-3. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
-4. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.
+3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The offline reader counts stock AC selections. Test each direction separately before comparing them with radio evidence.
+4. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Record revision, band, security mode and client support. Correlate radio exchanges, controller observations and service gaps locally. Repeat for standard and 易展 editions before considering shared behavior.
+5. **Later controls.** Require verified capability sources, field semantics, AP acceptance, observable effects and rollback per driver and build. Treat FT provisioning as a separate compatibility question. Leave forced removal, steering and mesh controls off.

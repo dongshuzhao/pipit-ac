@@ -84,8 +84,8 @@ These firmware images informed the protocol implementation. Pipit replaces the c
 
 | Model | Hardware | Analyzed firmware | Evidence used |
 | --- | --- | --- | --- |
-| TL-R488GPM-AC | V3.0 | 1.0.7 Build 240311 Rel.64690n | Legacy association handling, echoed AP data and 38-byte station statistics |
-| TL-R5010PE-EN | V1.0 | 1.0.5 Build 250528 Rel.58934n | Legacy and extended association, WLAN security fields and station ownership checks |
+| TL-R488GPM-AC | V3.0 | 1.0.7 Build 240311 Rel.64690n | Legacy association handling, echoed AP data, 38-byte station statistics and [neighbor report formats](protocol.md#neighbor-telemetry) |
+| TL-R5010PE-EN | V1.0 | 1.0.5 Build 250528 Rel.58934n | Legacy and extended association, WLAN security fields, station ownership checks and [neighbor selection](roaming.md#how-the-stock-controller-chooses-neighbors) |
 
 ## AP database evidence
 

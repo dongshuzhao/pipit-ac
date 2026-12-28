@@ -905,6 +905,73 @@ void fragmentedReport(const string &path, bool modern) {
   cout << (modern ? "Modern" : "Legacy") << " fragmented reconnect passed" << endl;
 }
 
+// Exercise the production event parser with complete nested counts. The
+// largest fixture is under 3 KiB and no real time or radio is involved.
+void neighborBounds() {
+  auto batch = [](int element, const string &body) {
+    return EventBatch(msg(9, 1, tlv(37, word(0x12345678) + be(0) + tlv(element, body))),
+                      [](const StationEvent &) -> bool { throw runtime_error("unexpected admission"); });
+  };
+  auto read = [](const NeighborReports &reports, long now) {
+    J d = J::object();
+    reports.appendTo(d, now);
+    return d.value("neighbor_reports", J::array());
+  };
+  const string station = rawmac(id) + hexbin("018000");
+  const string neighbor = rawmac(id) + byte1(42);
+  const string trig = hexbin("01ffa0") + word(200);
+  string stations;
+  for (int i = 1; i < 200; ++i) stations += station + byte1(0);
+  stations += station + byte1(12) + string(12 * 9, 'x');
+  const string rrm = hexbin("1f030020");
+  string neighbors;
+  for (int i = 1; i < 32; ++i) neighbors += neighbor + byte1(0);
+  neighbors += neighbor + byte1(255) + string(255 * 3, char(127));
+  NeighborReports session;
+  auto add = [&](int element, const string &body, long now, bool ok = true) {
+    auto b = batch(element, body);
+    require(b.rejected == !ok && b.events.empty() && b.results.empty() &&
+            b.statistics.is_null() && !b.sync, "unexpected neighbor event effects");
+    session.update(b.neighbors, now);
+  };
+  add(88, trig + stations, 100);
+  add(93, rrm + neighbors, 101);
+  auto rows = read(session, 101);
+  require(rows.size() == 2 && rows[0]["station_rows"] == 200 &&
+          rows[0]["observations"] == 12 && rows[0]["with_neighbors"] == 1 &&
+          rows[0]["rssi_min"] == -128 && rows[0]["load_pct"].is_null() &&
+          rows[1]["neighbor_rows"] == 32 && rows[1]["samples"] == 255 &&
+          rows[1]["rssi_max"] == 127, "neighbor count limits");
+  // Even correctly sized over-limit lists must not replace prior samples.
+  add(88, trig.substr(0, 3) + word(201) + stations + station + byte1(0), 110, false);
+  add(88, trig.substr(0, 3) + word(1) + station + byte1(13) + string(13 * 9, 'x'), 110, false);
+  add(93, hexbin("1f030021") + neighbors + neighbor + byte1(0), 110, false);
+  add(93, hexbin("20030000"), 110, false);
+  for (int type : {88, 93}) {
+    auto body = type == 88 ? hexbin("01ffa000000001") + station + byte1(1) + string(9, 'x')
+                           : hexbin("1f030001") + neighbor + byte1(1) + string(3, 'x');
+    for (size_t n = 0; n < body.size(); ++n) add(type, body.substr(0, n), 110, false);
+    add(type, body + byte1(0), 110, false);
+  }
+  require(read(session, 101) == rows && read(session, 99).empty() &&
+          read(session, 219)[0]["age"] == 119 && read(session, 220).size() == 1 &&
+          read(session, 221).empty(), "neighbor freshness");
+  // Each input keeps its own eight newest keys. Replacing the most recent
+  // key at capacity must not evict another radio or the other report type.
+  for (unsigned i = 0; i < 16; ++i) {
+    add(88, byte1(i) + be(0) + word(0), 300);
+    add(93, byte1(1) + byte1(i) + be(0), 300);
+  }
+  add(88, byte1(15) + be(0) + word(0), 301);
+  rows = read(session, 301);
+  require(rows.size() == 16 && rows[0]["radio"] == 8 && rows[1]["neighbor_type"] == 8 &&
+          rows.back()["radio"] == 15 && rows.back()["age"] == 0 &&
+          rows.back()["rssi_min"].is_null() && rows[1]["rssi_max"].is_null() &&
+          rows[1]["samples"] == 0 && rows.back()["observations"] == 0,
+          "unbounded or mixed neighbor reports");
+  cout << "Neighbor telemetry bounds and expiry passed" << endl;
+}
+
 // Send complete synthetic datagrams through discovery and DTLS dispatch.
 // The low byte alone must never select a handler.
 void dispatchTypes(const string &path, const string &driver) {
@@ -1406,6 +1473,7 @@ int main(int argc, char **argv) {
     string path = string(argv[1]) + "/fixture.json";
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
     if (argc == 3) {
+      neighborBounds();
       for (auto driver : {"legacy","modern","probe"}) dispatchTypes(path,driver);
       for (bool modern : {false,true})
         for (unsigned code : {0u,3u}) retiredReply(path,modern,code);

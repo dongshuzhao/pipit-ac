@@ -629,6 +629,7 @@ async function exercise(){
    assert.equal(observed.stations.length,0);
    assert.equal(observed.apply_status,'observing');
    assert.equal((await call('associations')).associations.length,0);
+   await neighborReports();
    for(const op of ['reapply','led','reboot','factory_reset','country','assign'])
      assert((await call(op,id)).error);
    await delay(250);assert.equal(pos,received.length);
@@ -892,6 +893,79 @@ async function exercise(){
   h.writeUInt16BE(v.length,28);
   h[12]=seq;
   return Buffer.concat([h,v]);
+ }
+ // AP event writers use a zero reserved word before the nested subtype.
+ function neighborFrame(type,body,seq){
+  const frame=eventFrame(type,body,seq);
+  frame.writeUInt16BE(0,24);
+  return frame;
+ }
+ async function neighborReports(){
+  const before=await call('associations'), prior=await device(), saved=readState();
+  const trigger='0128a200000002'+'02000000000301b40202'+
+    '0200000000f11e4006'+'0200000000f2ff0095'+'0200000000f302d30100';
+  const rrm='01050002'+'0200000000f18002'+'0102bf'+'f0ffa1'+'0200000000f20b00';
+  const echo=neighborFrame(93,rrm,201);
+  echo[11]=13;
+  tls.stdin.write(echo);
+  assert.equal((await take())[11],14);
+  async function send(frame){
+   tls.stdin.write(frame);
+   const response=await take();
+   assert.equal(response.length,24);
+   assert.equal(response.readUInt32BE(8),10);
+   assert.equal(response[12],frame[12]);
+   assert.equal(response.readUInt16BE(16),33);
+   assert.equal(response.readUInt32BE(20),0);
+  }
+  // Other wrappers and a controller result in the wrong direction are
+  // inventory only. No such report can establish a decision or a client.
+  await send(eventFrame(88,trigger,202));
+  const result='00010000000100000001'+'0200000000f1'+'020000000003'+
+    '01'+'00'.repeat(15)+'01'+'0002010200000000f224';
+  await send(neighborFrame(89,result,203));
+  assert.equal((await device()).neighbor_reports,undefined);
+  const combined=Buffer.concat([neighborFrame(88,trigger,204),neighborFrame(93,rrm,204).subarray(16)]);
+  combined.writeUInt16BE(combined.length-13,13);
+  await send(combined);
+  const rows=[
+    {element:88,radio:1,load_pct:40,noise_floor:-94,station_rows:2,with_neighbors:1,
+     observations:2,rssi_min:-76,rssi_max:-45},
+    {element:93,radio:1,neighbor_type:5,neighbor_rows:2,with_samples:1,samples:2,
+     rssi_min:-95,rssi_max:-65}
+  ];
+  const check=(d,expected)=>{
+   assert(d.neighbor_reports.every(r=>Number.isInteger(r.age) && r.age>=0 && r.age<120));
+   assert.deepEqual(d.neighbor_reports.map(({age,...r})=>r),expected);
+  };
+  const status=await call('status');
+  check(status.devices[0],rows);
+  assert.deepEqual(require('../tools/lab').observer()(status).devices[0].neighborReports,
+    status.devices[0].neighbor_reports);
+  await send(neighborFrame(88,trigger+'00',205));
+  await send(neighborFrame(93,rrm.slice(0,-2),206));
+  check(await device(),rows);
+  // A complete empty trigger replaces only that radio's trigger. An old
+  // exact retry must not resurrect the earlier nonempty sample.
+  await send(neighborFrame(88,'01ffa200000000',207));
+  await send(combined);
+  const after=await device();
+  check(after,[rows[1],{element:88,radio:1,load_pct:null,noise_floor:-94,station_rows:0,
+   with_neighbors:0,observations:0,rssi_min:null,rssi_max:null}]);
+  assert.equal(after.rejected,prior.rejected+2);
+  assert.equal(after.duplicates,prior.duplicates+1);
+  assert.equal(after.vendor_elements[88],4);
+  assert.equal(after.vendor_elements[93],3);
+  assert.equal(after.vendor_elements[89],1);
+  assert.equal(after.apply_status,prior.apply_status);
+  assert.equal(after.remaining,prior.remaining);
+  const clients=d=>d.stations.filter(r=>r.evidence!=='left')
+   .map(r=>[r.mac,r.slot,r.generation,r.evidence,r.mapped,r.rssi]);
+  assert.deepEqual(clients(after),clients(prior));
+  const ownership=await call('associations');
+  assert.equal(ownership.sequence,before.sequence);
+  assert.deepEqual(ownership.associations.map(r=>r.generation),before.associations.map(r=>r.generation));
+  assert.equal(readState(),saved);
  }
  async function stationEvent(type,hex){
   tls.stdin.write(eventFrame(type,hex,sequence++));
@@ -1190,6 +1264,8 @@ async function exercise(){
  assert.equal(multi.readUInt16BE(34),4);
  assert.equal(multi.readUInt16BE(66),4);
  assert.equal((await call('associations')).associations.length,2);
+ // Check both live bindings before departure starts the cleanup timer.
+ await neighborReports();
  await stationEvent(3,'0101020000000004');
  assert.equal((await call('associations')).associations.length,1);
  const diag=(await call('status')).devices[0];
@@ -1199,6 +1275,10 @@ async function exercise(){
  assert((await call('reapply')).ok);
  const update=await take();
  assert.equal((await device()).statistics,undefined);
+ assert.equal((await device()).neighbor_reports,undefined);
+ tls.stdin.write(neighborFrame(93,'01050000',208));
+ assert.equal((await take())[11],10);
+ assert.equal((await device()).neighbor_reports,undefined);
  const reject=Buffer.from(update[11]===1?'00104300000000000033dd0200000b000021000400000003':'00104300000000000000000800000b000021000400000003','hex');
  // A wire value with the same low bits as the local timeout is still a reply.
  const rejectionCode=driver==="modern"?0xfffffffe:3;

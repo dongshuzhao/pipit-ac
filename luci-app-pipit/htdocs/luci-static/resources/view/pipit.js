@@ -608,6 +608,36 @@ function statisticsSection(s) {
 	return section(_('AP statistics'), rows);
 }
 
+function radioObservations(ap) {
+	if (!ap.connected || !Array.isArray(ap.neighbor_reports)) return null;
+	const fresh = ap.neighbor_reports.filter(r=>Number.isInteger(r?.age) && r.age >= 0 && r.age < 120);
+	const triggers = fresh.filter(r=>r.element === 88);
+	const neighbors = fresh.filter(r=>r.element === 93);
+	if (!triggers.length && !neighbors.length) return null;
+	function range(r) {
+		if (!Number.isInteger(r.rssi_min) || !Number.isInteger(r.rssi_max)) return null;
+		return r.rssi_min === r.rssi_max ? r.rssi_min : r.rssi_min+' … '+r.rssi_max;
+	}
+	const content = E('div',{},[
+		E('p',{class:'description'},[text(_('Latest AP reports from the last two minutes. RSSI and noise are signed values as reported. These reports cannot confirm a steering decision or a client move.'))])
+	]);
+	if (triggers.length)
+		content.append(section(_('Roaming triggers (88)'),[
+			table([_('Radio ID'),_('Station rows'),_('With neighbors'),_('Neighbor entries'),
+				_('Station RSSI'),_('Load (%)'),_('Noise floor'),_('Age (s)')],
+				triggers.map(r=>[r.radio,r.station_rows,r.with_neighbors,r.observations,
+					range(r),r.load_pct,r.noise_floor,r.age]))
+		]));
+	if (neighbors.length)
+		content.append(section(_('RRM neighbor measurements (93)'),[
+			table([_('Radio ID'),_('Type code'),_('Neighbor rows'),_('With samples'),
+				_('Samples'),_('Sample RSSI'),_('Age (s)')],
+				neighbors.map(r=>[r.radio,r.neighbor_type,r.neighbor_rows,r.with_samples,
+					r.samples,range(r),r.age]))
+		]));
+	return content;
+}
+
 function multiLinkSection(requests) {
 	const rows = requests.flatMap(request=>request.links.map(link=>[
 		request.mld, link.peer, link.radio, link.wlan, link.rssi, request.age
@@ -648,6 +678,8 @@ function showDetails(ap) {
 		]));
 	}
 	if (traffic.firstChild) panes.push(['traffic',_('Traffic'),traffic]);
+	const observations = radioObservations(ap);
+	if (observations) panes.push(['observations',_('Radio observations'),observations]);
 	if (ap.connected && ap.multi_link_requests?.length)
 		panes.push(['mlo',_('Multi-link requests'),multiLinkSection(ap.multi_link_requests)]);
 	details.append(dialogTabs('details',_('Details'),panes), E('div', {class:'right pipit-toolbar'}, [cancelButton(_('Close'))]));

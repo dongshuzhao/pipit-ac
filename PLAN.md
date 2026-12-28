@@ -151,6 +151,10 @@ The [roaming evidence matrix and roadmap](docs/roaming.md) separate Neighbor Rep
 
 The [offline analyzer](docs/roaming.md#passive-management-frame-analyzer) separates k/v/r advertisements, actions, matched exchanges and observed reassociation outcomes. Synthetic tests cover raw 802.11 and radiotap captures. The [frequency checks](docs/roaming.md#capture-frequency-evidence) reject contradictory pairs within a BSSID while preserving cross-channel A→B→A trials. Raw or missing channel metadata leaves frequency coverage unknown. Reused dialogs can undercount repeated moves. Independent coverage and service measurements remain necessary. Do not infer service continuity or enable steering from these counts.
 
+## Stock neighbor selection and read-only telemetry
+
+The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neighbors) separates station triggers (88), candidate lists (89) and RRM measurements (93). Bounded AP summaries and offline result inspection are simulation tested. Next, check which reports appear without stock controller configuration on wired standard and 易展 APs. Compare independently observed AP behavior with the selected radios and client outcomes. Keep active roaming and forced removal disabled.
+
 ## Keep integrations separate
 
 Preserve the association snapshot as a read-only interface. A future DHCP integration should measure when a client can send its first packet and how the provider handles delayed events. Any admission hook needs its own timing and failure tests. No DHCP adapter is part of this release.
