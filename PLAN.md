@@ -149,7 +149,7 @@ The [roaming evidence matrix and roadmap](docs/roaming.md) separate Neighbor Rep
 
 ## P9.2 Passive management-frame evidence
 
-The [offline analyzer](docs/roaming.md#passive-management-frame-analyzer) separates k/v/r advertisements, actions, matched exchanges and observed reassociation outcomes. Synthetic tests cover raw 802.11 and radiotap captures. Next extend offline evidence checks for channel gaps and ambiguous repeated moves before independent hardware validation. Do not infer service continuity or enable steering from these counts.
+The [offline analyzer](docs/roaming.md#passive-management-frame-analyzer) separates k/v/r advertisements, actions, matched exchanges and observed reassociation outcomes. Synthetic tests cover raw 802.11 and radiotap captures. The [frequency checks](docs/roaming.md#capture-frequency-evidence) reject contradictory pairs within a BSSID while preserving cross-channel A→B→A trials. Raw or missing channel metadata leaves frequency coverage unknown. Reused dialogs can undercount repeated moves. Independent coverage and service measurements remain necessary. Do not infer service continuity or enable steering from these counts.
 
 ## Keep integrations separate
 

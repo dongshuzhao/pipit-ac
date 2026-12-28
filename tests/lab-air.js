@@ -33,6 +33,10 @@ const capabilities=bytes(ie(0,Buffer.from('private-fixture')),ie(70,[2,0,0,0,0])
 const beacon=frame(8,a,sta,true,bytes(Buffer.alloc(12),capabilities));
 const radio=m=>bytes([0,0,9,0,2,0,0,0,0],m);
 
+// Flags followed by one pad byte, then little-endian Channel and flags.
+const on=(m,mhz)=>bytes([0,0,14,0,10,0,0,0,0,0,mhz&255,mhz>>8,0,0],m);
+const low=m=>on(m,2412), high=m=>on(m,5180);
+
 function capture(frames,link=105,le=true,nano=false) {
   const put=(b,p,v)=>le?b.writeUInt32LE(v,p):b.writeUInt32BE(v,p);
   const h=Buffer.alloc(24);
@@ -62,7 +66,9 @@ module.exports=function tests(dir,run) {
   const frames=[beacon,ask(),retry(ask()),answer(),action(a,sta,false,[10,6,2,0]),
     btm,accept,auth(false),auth(true),move(b,a,proof),done(b,proof)];
   const expected=read(frames);
-  assert.deepEqual(expected,{frames:11,truncated:0,malformed:0,protected:0,unsupported:0,
+  assert.deepEqual(expected,{channelEvidence:{withFrequency:0,withoutFrequency:11,
+    consistentPairs:0,unknownPairs:4,conflictingPairs:0,continuousVisibility:null},
+    frames:11,truncated:0,malformed:0,protected:0,unsupported:0,
     retries:1,timeReversals:0,ambiguous:0,unmatchedResponses:0,trackingLimited:false,
     reassociations:1,serviceContinuity:null,
     neighborReport:{advertisements:1,requests:1,responses:1,matched:1,empty:0,withCandidates:1,unresolved:0},
@@ -76,6 +82,49 @@ module.exports=function tests(dir,run) {
     assert.deepEqual(read(frames.map(radio),127,le,nano),expected);
   assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout),expected);
 
+  // The channel offset changes when only the TSFT field precedes it.
+  const timed=bytes([0,0,20,0,9,0,0,0],Buffer.alloc(8),[108,9,0,0],answer());
+  const aligned=read([low(ask()),high(retry(ask())),timed],127);
+  assert.equal(aligned.channelEvidence.consistentPairs,1);
+  assert.equal(aligned.neighborReport.matched,1);
+  assert.equal(read([low(ask()),on(answer(),2437)],127).channelEvidence.conflictingPairs,1);
+  const conflict=read([low(ask()),high(answer())],127);
+  assert.equal(conflict.neighborReport.matched,0,'contradictory frequencies matched');
+  assert.equal(conflict.neighborReport.unresolved,1);
+  assert.equal(conflict.ambiguous,1);
+  assert.equal(conflict.channelEvidence.conflictingPairs,1);
+  assert.equal(read([low(ask()),high(answer()),low(answer())],127).neighborReport.matched,0);
+  for (const trial of [[low(ask()),radio(answer())],[radio(ask()),high(answer())],
+      [on(ask(),0),low(answer())]]) {
+    const partial=read(trial,127);
+    assert.equal(partial.neighborReport.matched,1);
+    assert.deepEqual(partial.channelEvidence,{withFrequency:1,withoutFrequency:1,
+      consistentPairs:0,unknownPairs:1,conflictingPairs:0,continuousVisibility:null});
+  }
+  // Only pairs are local to a channel. BTM and FT over DS run on A,
+  // reassociation on B. Return via BTM on B and FT authentication on A.
+  const outward=[low(btm),low(accept),low(ds(false)),low(ds(true)),
+    high(move(b,a,proof)),high(done(b,proof))];
+  const back=[high(action(b,sta,true,[10,7,2,0,0,0,1])),
+    high(action(b,sta,false,bytes([10,8,2,0,0],mac(a)))),
+    ...[false,true].map(down=>low(frame(11,a,sta,down,bytes([2,0,down?2:1,0,0,0],proof)))),
+    low(move(a,b,proof)),low(done(a,proof))];
+  const roundTrip=read([...outward,...back],127,false,true);
+  assert.equal(roundTrip.btm.targetReassociations,2);
+  assert.equal(roundTrip.ft.successful,2);
+  assert.equal(roundTrip.reassociations,2);
+  assert.equal(roundTrip.ambiguous,0);
+  assert.deepEqual(roundTrip.channelEvidence,{withFrequency:12,withoutFrequency:0,
+    consistentPairs:6,unknownPairs:0,conflictingPairs:0,continuousVisibility:null});
+  assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout),roundTrip);
+  const repeated=read([...outward,...back,...outward,...back],127);
+  assert.equal(repeated.ft.successful,2);
+  assert.equal(repeated.btm.targetReassociations,2);
+  assert(repeated.ambiguous>0);
+  const incomplete=read([...outward,...back.slice(0,-1)],127);
+  assert.equal(incomplete.ft.acceptedWithoutObservedOutcome,1);
+  assert.equal(incomplete.btm.acceptedWithoutObservedMove,1);
+  assert.equal(incomplete.channelEvidence.conflictingPairs,0);
   const generic=frame(5,a,sta,true,bytes(Buffer.alloc(12),ie(70,[1,0,0,0,0]),
     ie(127,[0,0,4]),ie(54,[1,0,0])));
   const ads=read([generic]);
@@ -94,6 +143,28 @@ module.exports=function tests(dir,run) {
   assert.equal(orphan.btm.observedAccepts,1);
   assert.equal(orphan.btm.accepted,0);
   const reject=action(a,sta,false,[10,8,2,1,0]);
+  for (const response of [accept,reject]) {
+    const bad=read([low(btm),high(response),high(move()),high(done())],127);
+    assert.equal(bad.btm.unresolved,1);
+    assert.equal(bad.btm.accepted+bad.btm.rejected+bad.btm.targetReassociations,0);
+    assert.equal(bad.channelEvidence.conflictingPairs,1);
+    assert.equal(bad.reassociations,1);
+  }
+  const dsFailure=action(a,sta,true,bytes([6,2],mac(sta),mac(b),[1,0]));
+  for (const [request,response] of [[ds(false),ds(true)],[ds(false),dsFailure],
+      [auth(false),auth(true)],[auth(false),auth(true,[],1)]]) {
+    const bad=read([low(request),high(response),high(move(b,a,proof)),high(done(b,proof))],127);
+    assert.equal(bad.ft.exchangeAccepted+bad.ft.exchangeRejected+bad.ft.successful,0);
+    assert.equal(bad.ft.unresolved,1);
+    assert.equal(bad.channelEvidence.conflictingPairs,1);
+  }
+  for (const response of [done(b,proof),done(b,[],1)]) {
+    const bad=read([...outward.slice(0,-1),low(response)],127);
+    assert.equal(bad.ft.acceptedWithoutObservedOutcome,1);
+    assert.equal(bad.ft.successful+bad.ft.rejected+bad.reassociations,0);
+    assert.equal(bad.btm.acceptedWithoutObservedMove,1);
+    assert.equal(bad.channelEvidence.conflictingPairs,1);
+  }
   assert.equal(read([btm,reject]).btm.rejected,1);
   assert.equal(read([btm,accept]).btm.acceptedWithoutObservedMove,1);
   for (const trial of [[btm,reject,move(),done()],[btm,accept,move(c),done(c)],

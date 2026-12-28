@@ -23,12 +23,13 @@ function stripRadio(b) {
   const end=b.readUInt16LE(2), mask=b.readUInt32LE(4);
   check(end>=8 && end<=b.length);
   if (b[0] || mask>>>fields.length || (mask&0x40000)) return null;
-  let p=8, flags=0;
+  let p=8, flags=0, frequency=null;
   for (let i=0;i<fields.length;i++) if (mask&(1<<i)) {
     const [align,size]=fields[i];
     p=Math.ceil(p/align)*align;
     check(p+size<=end);
     if (i===1) flags=b[p];
+    if (i===3) frequency=b.readUInt16LE(p) || null;
     if (i===14) check(!(b.readUInt16LE(p)&2));
     p+=size;
   }
@@ -39,7 +40,7 @@ function stripRadio(b) {
     check(b.length>=4 && crc32(b.subarray(0,-4))===b.readUInt32LE(b.length-4));
     b=b.subarray(0,-4);
   }
-  return b;
+  return {packet:b,frequency};
 }
 
 function tags(b,p,visit) {
@@ -109,14 +110,16 @@ function analyzer() {
     authenticationResponses:0,overDsRequests:0,overDsResponses:0,matched:0,
     exchangeAccepted:0,exchangeRejected:0,reassociationRequests:0,reassociationResponses:0,
     successful:0,rejected:0};
-  const out={frames:0,truncated:0,malformed:0,protected:0,unsupported:0,retries:0,
+  const channelEvidence={withFrequency:0,withoutFrequency:0,consistentPairs:0,
+    unknownPairs:0,conflictingPairs:0,continuousVisibility:null};
+  const out={channelEvidence,frames:0,truncated:0,malformed:0,protected:0,unsupported:0,retries:0,
     timeReversals:0,ambiguous:0,unmatchedResponses:0,trackingLimited:false,
     reassociations:0,neighborReport:k,btm:v,ft:r,serviceContinuity:null};
 
   // Use a single bounded ledger. Never evict an earlier transaction and
   // then accidentally match its delayed response to a reused dialog.
   const ledger=new Map();
-  let epoch=0, now=0;
+  let epoch=0, now=0, frequency=null;
   function put(key,data) {
     if (out.trackingLimited) return;
     if (!ledger.has(key) && ledger.size>=maxEntries) {
@@ -138,11 +141,20 @@ function analyzer() {
       ledger.delete(slot);
       if (seen) { out.ambiguous++; return; }
       put(key,{});
-      put(slot,{key,...data});
+      put(slot,{key,frequency,...data});
     } else {
       if (!seen) put(key,{});
       const row=ledger.get(slot)?.key===key && take(slot);
-      if (!row) out.unmatchedResponses++;
+      if (!row) { out.unmatchedResponses++; return; }
+      // Compare only the two halves of this same-BSSID transaction.
+      // A later reassociation to a different AP may legitimately change band.
+      if (row.frequency===null || frequency===null) channelEvidence.unknownPairs++;
+      else if (row.frequency===frequency) channelEvidence.consistentPairs++;
+      else {
+        channelEvidence.conflictingPairs++;
+        out.ambiguous++;
+        return;
+      }
       return row;
     }
   }
@@ -285,8 +297,14 @@ function analyzer() {
     try {
       if (truncated) reason='truncated';
       else {
-        if (radio) b=stripRadio(b);
-        reason=!b || b.length>8192 ? 'unsupported' : frame(b);
+        const decoded=radio ? stripRadio(b) : {packet:b,frequency:null};
+        if (!decoded || decoded.packet.length>8192) reason='unsupported';
+        else {
+          frequency=decoded.frequency;
+          if (frequency===null) channelEvidence.withoutFrequency++;
+          else channelEvidence.withFrequency++;
+          reason=frame(decoded.packet);
+        }
       }
     } catch { reason='malformed'; }
     if (reason) {

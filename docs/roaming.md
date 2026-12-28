@@ -77,6 +77,20 @@ All values are observations in one input, never unique AP or client counts. Zero
 
 The top-level `reassociations` counts successful matched reassociations including ordinary ones. A client moving between two BSSIDs does not demonstrate FT. Outstanding requests and accepted exchanges without a subsequent observed outcome stay unresolved. An unsupported layout or missing evidence can prevent a match even when a real handoff succeeded.
 
+### Capture frequency evidence
+
+`channelEvidence` summarizes radiotap Channel metadata. It exports no frequencies, addresses or per-device histories. `withFrequency` and `withoutFrequency` count frames passed to the 802.11 parser, including unrelated traffic. The pair counters apply only after a request and response pass the identity and timing checks, before any further FT validation.
+
+| Counter | Meaning |
+| --- | --- |
+| `consistentPairs` | Both halves of the same BSSID dialog have equal nonzero capture frequencies. |
+| `unknownPairs` | At least one frequency is absent or zero. This includes raw 802.11. Other matching rules still apply. |
+| `conflictingPairs` | Two known capture frequencies disagree. The analyzer consumes the pending request, increments `ambiguous` and leaves the outcome unresolved. |
+
+An observed response can still contribute to frame counts such as `observedRejects` without establishing a matched rejection. The check applies separately to Neighbor Report, BTM, FT authentication, FT over the DS and reassociation. For example, the source AP can carry BTM and FT over the DS on one channel before the target AP answers a reassociation on another. The return move can use FT authentication on the original AP. Replaying these same identities in one capture cannot establish another round trip.
+
+A disagreement alone cannot explain a channel change or an error in capture metadata. Equal frequencies cannot establish continuous monitoring. `continuousVisibility` remains null, even if every pair agrees. Record coverage and missing intervals independently.
+
 ### Correlation limits
 
 - Match by direction, client, BSSID, action family and dialog token where present. FT over the DS also checks the embedded station and target. Use at most three seconds per request/response or FT follow-up and five seconds from BTM acceptance to the target request. These are conservative lab choices.
