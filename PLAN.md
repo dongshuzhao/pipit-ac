@@ -169,6 +169,16 @@ The [R5010 configuration trace](docs/roaming.md#wired-xap-configuration-path) di
 
 Next offline, verify the remaining 87 settings and preservation of unrelated fields, initial setup versus later WLAN security changes, and the rollback path. Trace how eligible neighbors reach a client's 11k reply, how the AP initiates BTM and respects refusal, and what both APs need for compatible FT. Keep live controls off until their complete transaction and safe recovery are evidenced. Prioritize these paths over studying 88 retries.
 
+## LuCI roaming and radio planning
+
+**Roaming** follows **Wireless networks** in LuCI. The [read-only page](docs/openwrt.md#roaming) shows fresh AP reports alongside the last recorded change for each mapped client. Keep these observations independent. Keep AP details available and require [E41–E44](docs/checklist.md#first-stable-release) for k/v/r.
+
+Keep the R5010 split between roaming policy and radio planning. Add basic k/v/r controls, separate band thresholds and advanced timing or exclusion rules only as their dependencies, application and rollback are verified. Existing signal warnings and per-radio settings cannot establish a roaming policy.
+
+Keep the `plan` tab ID and **Channel planner** label for channel previews and [manual TX trials](docs/openwrt.md#tx-power-trials). Rename it to **Radio optimization** (射频调优 / 射頻調校) when automatic power management is implemented. Update the label, translations, documentation and tests together.
+
+R5010 displays one current network mode on both pages. Pipit has no verified source for it. Never derive it from a planning strategy. Once available, show the same reported status on both pages. Reserve a single setting under **Controller** if configuration is supported.
+
 ## Stock neighbor selection and read-only telemetry
 
 The [R5010 decision path](docs/roaming.md#how-the-stock-controller-chooses-neighbors) separates station triggers (88), candidate lists (89) and RRM measurements (93). Bounded AP summaries, the [local source check for 88](docs/roaming.md#local-source-check-for-element-88) and offline result inspection are simulation tested. The check separates matching, elsewhere and unknown rows before event processing. It cannot establish stock admission or k/v/r outcomes.

@@ -145,7 +145,7 @@ When available, **Access points → Details → Traffic → AP statistics** show
 
 The matrix uses one row per adopted AP. Matching SSIDs share one heading with separate band columns. CH shows the configured channel on Modern APs, which may differ from the live operating channel. Legacy and Probe omit this value. Columns distinguish enabled assignments by effective slot, SSID, VLAN and security code. A network moved to another slot by profile merging can appear in two columns. Counts use connected client reports for each slot. Green highlights any positive count. The client limit applies to the whole radio and may span multiple SSIDs. A dash means unassigned. An offline AP retains its assignments without a live count. Assignments describe controller intent and do not confirm what an AP broadcasts.
 
-LuCI opens Overview on the first visit and remembers the active tab on reload. In Controller, choosing a network shows its resolved device in a disabled field. **Use direct device** restores the manual setting. An unavailable network stays selected until you change it. LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. Channel previews expire after 30 seconds without fresh data.
+LuCI opens Overview on the first visit and remembers the active tab on reload. In Controller, choosing a network shows its resolved device in a disabled field. **Use direct device** restores the manual setting. An unavailable network stays selected until you change it. LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. After 30 seconds without fresh data, LuCI clears the live Roaming tables and expires the channel preview.
 
 In **Details → Overview**, AP-reported capabilities appear above the hardware catalog reference. The Features table compares support by band. A dash means the AP omitted a value. A feature is hidden if no radio reported it. Diagnostics, Traffic and Multi-link requests appear only when the AP has corresponding data.
 
@@ -160,6 +160,14 @@ Wireless networks, Radio overrides and Controller share a draft. **Save** in the
 - A profile reserves its slots before AP filtering, including disabled entries. Across profiles the controller can move collisions during merging. LuCI checks known overlapping targets to avoid that relocation. Unknown devices and future profile changes can introduce conflicts. Resolve flagged assignments before saving. A fresh UCI comparison detects intervening edits but cannot lock other writers.
 - Radio overrides inherit individual fields from the shared rule and then the controller template. Explicit Off overrides On. Only Modern sends these settings. The planner uses online Modern APs, configured channels and reported client counts. The planner assigns the busiest radios first, adding one unit per radio plus one per client. When weights tie and every selected channel has a fresh load sample, it prefers the lower peak reported load. Otherwise it breaks ties by configured channel, then pool order. Measurements require a matching join report and a radio sample less than 120 seconds old. It performs no RF scan or regulatory check and writes no settings.
 - English is the source language. LuCI selects the installed translation for its current language. The SDK builds Simplified Chinese (`luci-i18n-pipit-zh-cn`) and Traditional Chinese (`luci-i18n-pipit-zh-tw`) separately.
+
+## Roaming
+
+Open **Network → AP Controller → Roaming** with either read or write access. The page uses the existing status poll. The [AP report tables](roaming.md#inspect-ap-reports) separate station triggers (88) from radio neighbor measurements (93). Select **Details** on a report to inspect that AP’s snapshot and any association checks. A dash indicates missing data. An empty report can contain measured zeros.
+
+**Client movement** shows the latest recorded change for each connected client with a confirmed mapping, newest first. Filter by **Between APs** or **Within one AP**. The age is the time since the last change at refresh. The SSID belongs to the current slot. The previous SSID is unknown. Select **Details** to compare slots. This list can include changes between WLANs, so its counts can differ from the [offline same-network analysis](testing.md#e22--roaming-baseline).
+
+**802.11k/v/r readiness** lists the hardware evidence needed for each feature. Pipit has no live k/v/r controls or verified shared network mode. The strategy in **Channel planner** only affects its local preview.
 
 ## Client movement
 

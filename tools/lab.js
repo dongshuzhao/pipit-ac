@@ -188,6 +188,17 @@ function neighborReports(d) {
   return result.length?result:null;
 }
 
+// Compare the controller's last mapped change with the LuCI filters.
+// Never expose the previous AP identifier or infer a move from two polls.
+function lastMove(d,c) {
+  const m=c.movement;
+  if (d.connected!==true || d.status!=='adopted' || c.mapped!==true || c.evidence!=='join' ||
+      !slot(c.slot) || !slot(m?.slot) || typeof m.ap!=='string' || !m.ap ||
+      !Number.isSafeInteger(m.age) || m.age<0 || !Number.isSafeInteger(m.count) || m.count<1 ||
+      (m.ap===d.identity && m.slot===c.slot)) return;
+  return {scope:m.ap===d.identity ? 'within_ap' : 'between_aps', age:m.age};
+}
+
 function observer() {
   const aps = new Map(), clients = new Map();
   let instance, epoch = 0;
@@ -274,7 +285,7 @@ function observer() {
         })),
         stations: d.stations.map(c => ({
           signal_age: number(c.signal_age), moves: number(c.movement?.count), previous_slot: slot(c.movement?.slot),
-          alternative_slot: slot(c.alternative_slot),
+          last_move: lastMove(d,c), alternative_slot: slot(c.alternative_slot),
           client: alias(clients, c.mac), slot: slot(c.slot), mapped: c.mapped === true,
           evidence: pick(c.evidence, ['join','sample','left'])
         }))

@@ -109,7 +109,7 @@ msgid "Command"
 msgstr "命令"
 
 msgid "Slot"
-msgstr "插槽"
+msgstr "槽位"
 
 msgid "Element"
 msgstr "元素"
@@ -1551,3 +1551,75 @@ msgstr "收到報告時的關聯比對"
 
 msgid "Pipit compares each row with associations confirmed before this event. Unknown includes unmapped radio or WLAN IDs. These counts cannot confirm stock admission decisions or 802.11k/v/r outcomes."
 msgstr "Pipit 會將每筆記錄與本次事件前已確認的關聯進行比對。無法對應射頻或 WLAN ID 的記錄列入「未知」。這些計數無法確認原廠控制器的准入決策或 802.11k/v/r 的執行結果。"
+
+msgid "Current slot"
+msgstr "目前槽位"
+
+msgid "Client"
+msgstr "用戶端"
+
+msgid "Current access point"
+msgstr "目前存取點"
+
+msgid "Current SSID"
+msgstr "目前 SSID"
+
+msgid "Between APs"
+msgstr "跨存取點切換"
+
+msgid "Within one AP"
+msgstr "同一存取點內切換"
+
+msgid "Name, MAC, AP or SSID"
+msgstr "名稱、MAC、AP 或 SSID"
+
+msgid "No moves recorded for currently mapped clients."
+msgstr "目前已確認關聯的用戶端尚無切換紀錄。"
+
+msgid "Latest change per connected client with a confirmed mapping. The count includes slot changes on the same AP."
+msgstr "每個已確認關聯的線上用戶端僅顯示最近一次切換。切換次數包含同一存取點內的槽位變化。"
+
+msgid "802.11k/v/r readiness"
+msgstr "802.11k/v/r 支援狀態"
+
+msgid "Pipit cannot yet configure or verify these features. An AP report or a client move alone cannot confirm them."
+msgstr "Pipit 目前無法設定或驗證這些功能。僅憑存取點報告或用戶端切換紀錄無法確認功能是否生效。"
+
+msgid "Feature"
+msgstr "功能"
+
+msgid "Required evidence on two wired APs"
+msgstr "使用兩個有線存取點所需的驗證依據"
+
+msgid "802.11k Neighbor Report"
+msgstr "802.11k 鄰居報告"
+
+msgid "A matched reply lists the other AP as a usable neighbor."
+msgstr "與請求相符的回覆中將另一個存取點列為可用鄰居。"
+
+msgid "802.11v BSS Transition Management"
+msgstr "802.11v BSS 轉換管理"
+
+msgid "Match requests and responses for acceptance and refusal. Check movement to the target separately."
+msgstr "分別核對用戶端接受和拒絕時的請求與回應。另行確認用戶端是否切換到目標存取點。"
+
+msgid "802.11r Fast Transition"
+msgstr "802.11r 快速 BSS 轉換"
+
+msgid "Confirm a successful FT reassociation with the target AP using an FT authentication suite."
+msgstr "確認用戶端使用 FT 驗證套件成功與目標存取點完成 FT 重新關聯。"
+
+msgid "Resume LuCI polling to refresh roaming data."
+msgstr "請恢復 LuCI 輪詢以更新漫遊資料。"
+
+msgid "Waiting for a managed access point to connect."
+msgstr "正在等候受管存取點連線。"
+
+msgid "No recent roaming triggers or radio measurements available."
+msgstr "目前沒有近期的漫遊觸發報告或射頻量測資料。"
+
+msgid "At the last refresh, these reports were under two minutes old. Station rows can repeat. Open Details for the association check on each trigger report."
+msgstr "以下報告均在上次更新前兩分鐘內收到。用戶端項目可能重複。開啟「詳情」可查看各觸發報告的關聯比對結果。"
+
+msgid "Controller status unavailable. See Overview for details."
+msgstr "無法取得控制器狀態。請在「概覽」中查看詳細資訊。"

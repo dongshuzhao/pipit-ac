@@ -60,6 +60,7 @@
 }
 
 .pipit-overview > section + section,
+.pipit-roaming > section + section,
 .pipit-controller > section + section {
 	margin-block-start: 1.5rem;
 }

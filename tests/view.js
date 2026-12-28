@@ -107,7 +107,7 @@ const form = { Map: class {
 let modal, call, admin = true, statusOverride;
 const dialogPanes = ()=>[...modal.walk()].filter(n=>n.role==='tabpanel');
 const dialogTabs = ()=>[...modal.walk()].filter(n=>n.role==='tab');
-let routerCalls = 0;
+let routerCalls = 0, statusReads = 0;
 let checkboxId = 0;
 const nativeUI = {
 	tabs:{initTabGroup(panes) {
@@ -158,6 +158,7 @@ const rpc = {declare(spec) {
 		if (spec.object === "system") { routerCalls++; return {uptime:100,load:[65536],memory:{free:1024,total:2048}}; }
 		if (spec.object === "network.device") return {eth0:{up:true,statistics:{rx_bytes:42,tx_bytes:53}}};
 		if (spec.method === 'status') {
+			statusReads++;
 			if (statusOverride instanceof Error) throw statusOverride;
 			return statusOverride ?? data;
 		}
@@ -182,6 +183,116 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	form, E, {createTextNode: s => s, createDocumentFragment: () => E('fragment')}, Element, s => s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }},
 	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path});
+const trigger={element:88,radio:1,age:119,station_rows:7,with_neighbors:1,observations:3,
+	source_match:4,source_elsewhere:1,source_unknown:2,
+	rssi_min:-74,rssi_max:-60,noise_floor:-96,load_pct:0};
+const neighbors={element:93,radio:2,age:0,neighbor_type:5,neighbor_rows:2,with_samples:0,
+	samples:0,rssi_min:null,rssi_max:null};
+
+async function testRoaming(monitor) {
+	const pane = [...monitor.walk()].find(n=>n.id==='pipit-panel-roaming');
+	const tabs = [...monitor.walk()].filter(n=>n.role==='tab');
+	assert.deepEqual(tabs.map(t=>t.textContent),['Overview','Access points','Roaming','Channel planner','Clients','Events']);
+	const live = polls.at(-1), reads = statusReads;
+	assert.equal(polls.length,1);
+	tabs[2].click();
+	assert(!pane.hidden && view.settingsActions.hidden);
+	assert.equal(pane.querySelectorAll('h3')[0].textContent,'Roaming');
+	assert.equal(pane.querySelectorAll('a').length,0);
+	assert(pane.textContent.includes('Waiting for a managed access point'));
+	const rows = label=>[...pane.walk()].find(n=>n.role==='region' && n['aria-label']===label)
+		?.querySelector('tbody').children.map(tr=>tr.children.map(td=>td.textContent));
+	const support = rows('802.11k/v/r readiness');
+	assert.deepEqual(support.map(r=>r[0]),['802.11k Neighbor Report','802.11v BSS Transition Management','802.11r Fast Transition']);
+	assert.match(support[0][1],/usable neighbor/);
+	assert.match(support[1][1],/acceptance and refusal.*target separately/);
+	assert.match(support[2][1],/successful FT reassociation/);
+	assert.equal(statusReads,reads);
+	const ap = (identity,name)=>({identity,name,status:'adopted',connected:true,driver:'modern',
+		profiles:[],stations:[],networks:[],radios:[],model:'Test AP'});
+	const a = ap('AP1','Hall'), b = ap('AP2','Study');
+	const move = {mac:'02:00:00:00:00:12',name:'Phone',evidence:'join',mapped:true,slot:'radio2_wlan1',
+		ssid:'Lab',movement:{ap:a.identity,slot:'radio1_wlan1',count:3,age:181}};
+	b.stations=[move,{...move,mac:'02:00:00:00:00:13',name:'Tablet',movement:{...move.movement,ap:b.identity,count:1,age:0}},
+		...['left','sample','unmapped','incomplete'].map((name,i)=>({...move,mac:'ignored'+i,name,
+			evidence:i<2 ? name : 'join',mapped:i!==2,movement:i===3 ? {count:1} : move.movement}))];
+	a.neighbor_reports=[trigger,{...trigger,element:89},{...trigger,age:120,radio:3},neighbors,
+		{...neighbors,neighbor_type:6,with_samples:1,samples:2,rssi_min:-54,rssi_max:-51}];
+	b.neighbor_reports=[{...trigger,age:0,station_rows:0,observations:0,with_neighbors:0,
+			source_match:0,source_unknown:0,source_elsewhere:0,rssi_min:null,rssi_max:null},
+		{...trigger,age:24}, {...neighbors,age:-1}];
+	const offline = {...ap('AP3','Offline'),connected:false,neighbor_reports:[trigger],stations:[move]};
+	statusOverride={devices:[a,b,offline],events:[{identity:move.mac,title:'Moved to AP2',time:1}]};
+	const before = JSON.stringify(statusOverride);
+	await live.fn();
+	await live.fn();
+	assert.equal(statusReads,reads+2);
+	assert.equal(JSON.stringify(statusOverride),before);
+	assert.deepEqual(rows('Roaming triggers (88)'),[
+		['Hall','1','7','1','3','-74 … -60','119','Details'],['Study','1','0','0','0','–','0','Details']]);
+	assert.deepEqual(rows('RRM neighbor measurements (93)'),[
+		['Hall','2','5','2','0','0','–','0','Details'],['Hall','2','6','2','1','2','-54 … -51','0','Details']]);
+	assert.deepEqual(rows('Client movement'),[
+		['1','Tablet','Study2.4 GHz · Slot 1','Study5 GHz · Slot 1','Lab','1','0','Details'],
+		['2','Phone','Hall2.4 GHz · Slot 1','Study5 GHz · Slot 1','Lab','3','181','Details']]);
+	assert.deepEqual(rows('802.11k/v/r readiness'),support);
+	assert(pane.textContent.includes('cannot yet configure or verify'));
+	assert(pane.querySelectorAll('input').every(n=>n.type==='search'));
+	assert(pane.querySelectorAll('button').every(n=>['Details','Next','Previous'].includes(n.textContent)));
+	pane.button('Details').click();
+	const active = dialogPanes().find(n=>!n.hidden);
+	assert.equal(active['data-tab'],'observations');
+	assert(active.textContent.includes('AP and slot match'));
+	const filter = pane.querySelector('select');
+	filter.value='ap'; filter.onchange();
+	assert.deepEqual(rows('Client movement').map(r=>r[1]),['Phone']);
+	pane.querySelectorAll('button').filter(btn=>btn.textContent==='Details').at(-1).click();
+	assert.match(modal.textContent,/Current slotradio2_wlan1.*Previous access pointHall.*Previous slotradio1_wlan1/);
+	filter.value='slot'; filter.onchange();
+	assert.deepEqual(rows('Client movement').map(r=>r[1]),['Tablet']);
+	filter.value=''; filter.onchange();
+	assert.equal(call,undefined);
+	assert.equal(configReads,0);
+	assert.equal(polls.length,1);
+	assert.equal(timers.size,1);
+	tabs[3].click();
+	await live.fn();
+	[...timers][0].fn();
+	tabs[2].click();
+	assert(pane.textContent.includes('Resume LuCI polling to refresh roaming data.'));
+	assert(!pane.textContent.includes('Phone') && !rows('Roaming triggers (88)') && !rows('RRM neighbor measurements (93)'));
+	await live.fn();
+	assert.equal(rows('Client movement').length,2);
+	tabs[3].click();
+	// A later snapshot replaces the last change, even with an older event log.
+	a.neighbor_reports=[{...neighbors,age:120}];
+	b.neighbor_reports=[];
+	a.stations=[{...move,slot:'radio1_wlan1',movement:{ap:b.identity,slot:move.slot,count:4,age:1}}];
+	b.stations=[];
+	await live.fn();
+	tabs[2].click();
+	assert(pane.textContent.includes('No recent roaming triggers'));
+	assert.deepEqual(rows('Client movement'),[['1','Phone','Study5 GHz · Slot 1','Hall2.4 GHz · Slot 1','Lab','4','1','Details']]);
+	a.stations=[];
+	await live.fn();
+	assert(!rows('Client movement') && pane.textContent.includes('No moves recorded'));
+	assert.deepEqual(rows('802.11k/v/r readiness'),support);
+	assert.equal(statusReads,reads+6);
+	// Only the ten visible records get row controls. Filtering applies to all pages.
+	b.stations=Array.from({length:11},(_,i)=>({...move,name:'Device '+i,
+		mac:'02:00:00:00:01:'+String(i).padStart(2,'0'),movement:{...move.movement,age:i}}));
+	await live.fn();
+	assert.equal(rows('Client movement').length,10);
+	pane.button('Next').click();
+	assert.deepEqual(rows('Client movement').map(row=>row[1]),['Device 10']);
+	const query=pane.querySelector('input');
+	query.value='Device 5'; query.oninput();
+	assert.deepEqual(rows('Client movement').map(row=>row[1]),['Device 5']);
+	statusOverride={error:'Connection refused'};
+	await live.fn();
+	assert(!rows('Client movement') && !pane.textContent.includes('Device 5'));
+}
+
 (async () => {
 	const acl=JSON.parse(fs.readFileSync('luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json'));
 	assert(!acl['luci-app-pipit'].read.uci);
@@ -320,6 +431,7 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	const pendingIcon=monitor.querySelector('.pipit-device-icon');
 	assert(pendingIcon.firstChild.class.includes('generic'));
 	assert.equal(catalogRequests,1);
+	await testRoaming(monitor);
 	statusOverride=undefined;
 	delete data.devices[0].capabilities;
 	assert(![...monitor.walk()].some(n => n['data-tab']==='controller'));
@@ -410,11 +522,6 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	currentAP.scheduled_off=['radio1_wlan2'];
 	currentAP.recovery={ready:false,set:['radio1_wlan1'],delete:['radio1_wlan2']};
 	currentAP.provision_failure={step:'wireless',completed:1,skipped:2,code:3};
-	const trigger={element:88,radio:1,age:119,station_rows:7,with_neighbors:1,observations:3,
-		source_match:4,source_elsewhere:1,source_unknown:2,
-		rssi_min:-74,rssi_max:-60,noise_floor:-96,load_pct:0};
-	const neighbors={element:93,radio:2,age:0,neighbor_type:5,neighbor_rows:2,with_samples:0,
-		samples:0,rssi_min:null,rssi_max:null};
 	currentAP.neighbor_reports=[trigger,neighbors,{...neighbors,age:120},{...trigger,element:89}];
 	currentAP.multi_link_requests=[{mld:'02:00:00:00:00:ab',age:5,links:[
 		{radio:1,wlan:1,peer:'02:00:00:00:00:cd',rssi:-51},
@@ -670,9 +777,21 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	assert(JSON.stringify(modal).includes('1.2.3 Lab'));
 	assert(JSON.stringify(modal).includes('3.0'));
 	const names = [...tree.walk()].filter(e=>e.role==="tabpanel").map(e=>e['data-tab']);
-	assert.deepEqual(names,['overview','aps','wireless','plan','radio','clients','events','controller']);
+	// Keep "plan" and Channel planner until automatic power management ships,
+	// then rename to Radio optimization (射频调优 / 射頻調校) in all catalogs.
+	assert.deepEqual(names,['overview','aps','wireless','roaming','plan','radio','clients','events','controller']);
+	assert.equal(tab('plan').textContent,'Channel planner');
+	assert.equal(tab('roaming').textContent,'Roaming');
+	tab('wireless').click();
+	assert(!view.settingsActions.hidden);
+	tab('wireless').keydown({key:'ArrowRight',preventDefault() {}});
+	assert(!panel('roaming').hidden && view.settingsActions.hidden);
+	assert(!panel('roaming').button('Calculate preview'));
+	assert.equal(polls.length,2);
+	tab('roaming').keydown({key:'ArrowRight',preventDefault() {}});
+	assert(!panel('plan').hidden && view.settingsActions.hidden);
 	for (const [key,title] of [['overview','Controller status'],['wireless','Wireless networks'],
-		['plan','Channel planner'],['radio','Radio overrides']]) {
+		['roaming','Roaming'],['plan','Channel planner'],['radio','Radio overrides']]) {
 		const section = panel(key).firstChild;
 		assert(section.class.includes('cbi-section'));
 		assert.equal(section.firstChild.tag,'h3');
@@ -857,6 +976,8 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	statusOverride={error:'Connection refused'};
 	await live.fn();
 	assert(tree.textContent.includes('Controller is not running'));
+	assert(panel('roaming').textContent.includes('Live data will appear here'));
+	assert(!panel('roaming').textContent.includes('Connection refused'));
 	assert(panel('overview').textContent.includes('Technical details'));
 	assert(!tree.button('Refresh'));
 	assert(!tree.textContent.includes('Auto refresh'));
@@ -867,10 +988,14 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	statusOverride = new Error('Access denied');
 	await live.fn();
 	assert(tree.textContent.includes('You do not have permission to view controller status.'));
+	assert(panel('roaming').textContent.includes('Controller status unavailable. See Overview'));
+	assert(!panel('roaming').textContent.includes('Access denied'));
 	assert(!tree.textContent.includes('Controller is not running'));
 	statusOverride = {devices:[],events:[]};
 	await live.fn();
 	assert(panel('aps').textContent.includes('Access points · 0'));
+	tab('roaming').click();
+	assert(panel('roaming').textContent.includes('Waiting for a managed access point'));
 	assert(panel('aps').textContent.includes('No access points discovered yet'));
 	statusOverride = {...data, events:[{identity:'AP1',title:'Probe joined',time:1},
 		{identity:'AP1',title:'WLAN deletion acknowledged but not saved',slot:'radio1_wlan2',time:2}]};
@@ -1323,6 +1448,17 @@ const view = new Function('setTimeout','clearTimeout','policy','catalog','view',
 	actionError=null;
 	await modal.button('Save').click();
 	assert.deepEqual(call,['client_name',id,'New name']);
+	// The initial status can expire while the administrator's settings load.
+	form.Map = class extends formMap {
+		async render(){ [...timers].at(-1).fn(); return super.render(); }
+	};
+	const delayed = await view.render();
+	const slowTab = id=>[...delayed.walk()].find(n=>n.id===id);
+	slowTab('pipit-tab-roaming').click();
+	assert(slowTab('pipit-panel-roaming').textContent.includes('Resume LuCI polling'));
+	assert(slowTab('pipit-panel-plan').textContent.includes('Resume LuCI polling'));
+	await polls.at(-1).fn();
+	assert(!slowTab('pipit-panel-roaming').textContent.includes('Resume LuCI polling'));
 	form.Map = formMap;
 	console.log('LuCI mock render and actions passed');
 })();
@@ -1334,6 +1470,8 @@ for (const lang of ['zh_Hans','zh_Hant']) {
 	const catalog = fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
 	const translations = new Set([...catalog.matchAll(/^msgid "(.+)"\nmsgstr ".+"$/gm)].map(m=>m[1]));
 	assert(translations.has('AP Controller'));
+	assert(catalog.includes('msgid "Roaming"\nmsgstr "'+(lang==='zh_Hans'?'漫游':'漫遊')+'"'));
+	assert(catalog.includes('msgid "Channel planner"\nmsgstr "'+(lang==='zh_Hans'?'信道规划':'頻道規劃')+'"'));
 	for (const path of [file,file.replace('view/pipit.js','pipit/policy.js')]) {
 		for (const [,key] of fs.readFileSync(path,'utf8').matchAll(/_\('([^']+)'\)/g))
 			assert(translations.has(key),'Missing translation for '+key);

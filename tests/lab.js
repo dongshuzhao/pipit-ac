@@ -764,6 +764,21 @@ try {
   assert.deepEqual(snapshotDevice.provision_failure,{step:'wireless',slot:null,completed:2,skipped:1,code:3});
   assert.equal(snapshotDevice.stations[0].moves,2);
   assert.equal(snapshotDevice.stations[0].previous_slot,'radio2_wlan1');
+  assert.equal(snapshotDevice.stations[0].last_move,undefined); // Older, missing age.
+  const observedMove=(movement={},station={},ap={})=>{
+    const d=state.devices[0], c=d.stations[0];
+    const report=observer()({...state,devices:[{...d,...ap,stations:[{...c,
+      movement:{...c.movement,age:0,...movement},...station}]}]});
+    assert(!JSON.stringify(report).includes(secret));
+    return report.devices[0].stations[0].last_move;
+  };
+  assert.deepEqual(observedMove(),{scope:'within_ap',age:0});
+  assert.deepEqual(observedMove({ap:secret+'2',age:181,slot:'radio1_wlan1'}),{scope:'between_aps',age:181});
+  for (const fields of [{age:-1},{age:secret},{count:0},{ap:null},{slot:secret},{slot:'radio1_wlan1'}])
+    assert.equal(observedMove(fields),undefined);
+  for (const row of [{mapped:false},{evidence:'left'},{evidence:'sample'},{slot:secret}])
+    assert.equal(observedMove({},row),undefined);
+  assert.equal(observedMove({},{},{connected:false}),undefined);
   assert.equal(snapshotDevice.stations[0].alternative_slot,null);
   const diag = snapshotDevice.dtls;
   assert.equal(diag.last_failure.reason,'certificate');

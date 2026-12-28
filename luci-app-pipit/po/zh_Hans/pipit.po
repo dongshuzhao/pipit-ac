@@ -1551,3 +1551,75 @@ msgstr "收到报告时的关联核对"
 
 msgid "Pipit compares each row with associations confirmed before this event. Unknown includes unmapped radio or WLAN IDs. These counts cannot confirm stock admission decisions or 802.11k/v/r outcomes."
 msgstr "Pipit 将每条记录与本次事件前已确认的关联进行核对。无法映射射频或 WLAN ID 的记录计入“未知”。这些计数无法确认原厂控制器的准入决策或 802.11k/v/r 的执行结果。"
+
+msgid "Current slot"
+msgstr "当前槽位"
+
+msgid "Client"
+msgstr "客户端"
+
+msgid "Current access point"
+msgstr "当前接入点"
+
+msgid "Current SSID"
+msgstr "当前 SSID"
+
+msgid "Between APs"
+msgstr "跨接入点切换"
+
+msgid "Within one AP"
+msgstr "同一接入点内切换"
+
+msgid "Name, MAC, AP or SSID"
+msgstr "名称、MAC、AP 或 SSID"
+
+msgid "No moves recorded for currently mapped clients."
+msgstr "当前已确认关联的客户端暂无切换记录。"
+
+msgid "Latest change per connected client with a confirmed mapping. The count includes slot changes on the same AP."
+msgstr "每个已确认关联的在线客户端仅显示最近一次切换。切换次数包含同一接入点内的槽位变化。"
+
+msgid "802.11k/v/r readiness"
+msgstr "802.11k/v/r 支持情况"
+
+msgid "Pipit cannot yet configure or verify these features. An AP report or a client move alone cannot confirm them."
+msgstr "Pipit 暂时无法配置或验证这些功能。仅凭接入点报告或客户端切换记录无法确认功能是否生效。"
+
+msgid "Feature"
+msgstr "功能"
+
+msgid "Required evidence on two wired APs"
+msgstr "使用两个有线接入点所需的验证依据"
+
+msgid "802.11k Neighbor Report"
+msgstr "802.11k 邻居报告"
+
+msgid "A matched reply lists the other AP as a usable neighbor."
+msgstr "与请求匹配的回复中将另一个接入点列为可用邻居。"
+
+msgid "802.11v BSS Transition Management"
+msgstr "802.11v BSS 转换管理"
+
+msgid "Match requests and responses for acceptance and refusal. Check movement to the target separately."
+msgstr "分别核对客户端接受和拒绝时的请求与响应。另行确认客户端是否切换到了目标接入点。"
+
+msgid "802.11r Fast Transition"
+msgstr "802.11r 快速 BSS 转换"
+
+msgid "Confirm a successful FT reassociation with the target AP using an FT authentication suite."
+msgstr "确认客户端使用 FT 认证套件成功与目标接入点完成 FT 重新关联。"
+
+msgid "Resume LuCI polling to refresh roaming data."
+msgstr "请恢复 LuCI 轮询以刷新漫游数据。"
+
+msgid "Waiting for a managed access point to connect."
+msgstr "正在等待受管接入点连接。"
+
+msgid "No recent roaming triggers or radio measurements available."
+msgstr "暂无近期漫游触发报告或射频测量数据。"
+
+msgid "At the last refresh, these reports were under two minutes old. Station rows can repeat. Open Details for the association check on each trigger report."
+msgstr "以下报告均在上次刷新前两分钟内收到。终端条目可能重复。打开“详情”可查看各触发报告的关联比对结果。"
+
+msgid "Controller status unavailable. See Overview for details."
+msgstr "无法获取控制器状态。请在“概览”中查看详情。"
