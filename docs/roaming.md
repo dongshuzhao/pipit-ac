@@ -604,6 +604,34 @@ Two radio flags in this builder control name replacement and scan dispatch. The 
 
 **Inference for E41.** A peer on the serving channel could be learned without going off channel. For a different channel, establish an actual visit, delivery of the peer's frame on that radio, insertion and a surviving eligible row separately. Neither a Join flag, registration or telemetry for 155/156, nor an 88/89 steering decision supplies these observations. The effective FIT settings, dwell, service continuity and [matched client reply](testing.md#neighbor-reports-across-channels) remain unknown.
 
+### Does a peer survive scan completion?
+
+**A peer can remain eligible on both builds.** The reviewed completion and home-channel events do not themselves clear the database. A later scan can clear it before that scan even starts. A cache walk during completion can also expire an entry before the [Neighbor Request](#omitted-and-empty-ssid-elements). These are firmware paths. Neither Join nor a completion indication establishes retention under Pipit.
+
+| Wired FIT TL-XAP3000GI-PoE | Completion and return | Invalidation | E41 |
+| --- | --- | --- | --- |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Traced event selection, target dispatch, ACS, CBS and RRM callbacks and the AP channel setter | Traced pre-start flushes, a pending ACS report, valid-entry traversal and intervening aging | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently matched those events and callbacks. An extra scan hook follows the pending-report check. Its wired FIT effect is unknown. | Independently confirmed the same flush order, invalidation and read-time checks | Untested |
+
+**What the events establish**
+
+1. The ordinary [AP scan paths](#can-a-serving-radio-hear-a-peer-on-another-channel) inherit separate home-channel and completion notifications from `ucfg_scan_psoc_open` through `wlan_scan_init_default_params`. The target interface requests and decodes them separately. Neither a home indication nor a foreign-channel exit establishes a final return or resumed client service. Startup ACS can select a new operating channel.
+2. `tgt_scan_event_handler` queues event work. `scm_scan_event_handler` checks the active scan, scan ID and requester before dispatch. A home event can reach listeners without ending the scan. Completion, dequeue and start failure can remove the serialized command. Removing that command and freeing a queued event or received frame are separate from invalidating a linked entry.
+3. Check the completion **reason**. A rejected queued start can generate a local completion with internal failure. A failed target start in `scm_scan_serialize_callback` can generate one with cancellation. Neither requires a successful scan. Beacon and probe-response work is posted separately. Independent observations of reception, return and completion cannot order the actual insertion against a flush or selection.
+
+**What can change the result**
+
+| Point in processing order | Effect on the serving radio |
+| --- | --- |
+| Before a new start | Ordinary ACS and ACS reports after list preparation, the first CBS launch in a cycle and the RRM measurement scan can call `ucfg_scan_flush_results` with no filter before starting. They proceed without testing its result. A later failure cannot undo a completed flush. Earlier guards can stop the attempt before the flush. The later CBS steps reviewed do not repeat that initial flush on every frequency. |
+| During completion | Successful completion can run `scm_11d_decide_country_code` before listener dispatch when host country processing applies. Successful ACS processing, CBS ranking and a pending RRM beacon report can each walk the scan database. Each such walk can run [ordinary aging](#scan-cache-after-a-peer-change). A pass that removed a row still matters if the limit or exemption changes later. |
+| At ACS handoff | A failed ACS report request can leave a pending flag. After clearing the busy state, `ieee80211_acs_scan_evhandler` can retry that report. If the new attempt reaches its pre-start flush, it can invalidate the preceding scan's results. A channel change with CBS enabled can also lead to a new cycle. |
+| Channel setting or reset | ACS callbacks can use `wlan_set_ieee80211_channel` without an unconditional database flush. Separately, `ieee80211_ucfg_set_freq_internal` has an AP path that flushes after its channel checks and before applying the change. A qualifying PHY-mode change and `ic_reset_params` can also flush. The valid-channel filter can invalidate rows whose stored frequency is missing from its list, but no invocation from ordinary return was verified. |
+
+**When removal counts.** `scm_flush_results` needs valid radio and scan context. A null filter visits all valid entries on that radio. With a filter only matches are invalidated. The walk clears validity under the database lock and drops a reference. A fresh iterator skips invalid entries even if their storage remains referenced. The lock does not cover the entire walk or a reply callback already holding a row. An overlapping insertion or selection requires ordering evidence. A later successful link can repopulate the cache.
+
+**Inference for E41.** With a complete interval from insertion to the iterator, no intervening invalidation and a surviving row, the normal name and space checks can still select the peer. [Replay that order](#replay-scan-completion-and-return) independently of scan progress. Only a [matched reply and a current usable peer](testing.md#neighbor-reports-across-channels) can establish the hardware result.
+
 ### Scan cache after a peer change
 
 **A channel change can replace a row. A visible rename can leave two rows for one BSSID.** These are static findings for ordinary infrastructure BSSes on the [driver scan path](#omitted-and-empty-ssid-elements). The [named service inventory](#how-a-peer-bss-reaches-the-selector) has separate records and aging. The Join flags and a successful WLAN edit cannot establish cache freshness.
@@ -751,7 +779,8 @@ Expect `driverPath.coverage.eligible:true`, `completed:true`, `stage:"unknown"` 
 | All scan sources | `triggered` records entry into the relevant path after its initial enable and context checks. Use false for a confirmed non-start such as a disabled timer. `prepared` is `includes` or `excludes` for the peer frequency in the initial list, or `empty` for failed list preparation. `custom` is `none`, `includes` or `excludes`. For a measurement without a custom list supply the radio fallback list comparison in `prepared`. |
 | Submission checks | `allowed` means the frequency survives the remaining scan filters. Supply `interfaces` as a complete synthetic set of 1–16 virtual interface states on this radio and `apCac` for the running AP CAC check. Leave missing states unknown. The size bound is for the fixture. |
 | Scan progress | `eligible` describes this opportunity only. Supply target submission `submitted`, scan completion `completed` and a confirmed channel visit `visited` independently. A link can precede completion. |
-| Any source | `frame` is `beacon`, `probe` or `none` for a confirmed miss. `linked` records insertion success or failure. Leave missing observations out. A stop or unknown prerequisite prevents credit for later steps. |
+| Completion and return | Optionally record a matched local `callbackReason` of `success`, `cancelled`, `internal_failure` or `timed_out`. A failure callback can precede target submission. `homeEvent` records the driver's home-channel indication and `backOnChannel` an independent observation on the serving channel. These observations and `completed` remain visible even with gaps in the start path. None changes the cache. |
+| Any source | `frame` is `beacon`, `probe` or `none` for a confirmed miss. `linked` records insertion success or failure. Leave missing observations out. A stop or unknown prerequisite prevents attributing a link to this opportunity. |
 
 The comparison runs only on the scan branch. It never adds or clears a row, starts a scan or sets `observedReply` or `usablePeer`. Top-level `scan_complete` describes completion of the **cache walk**.
 
@@ -789,13 +818,49 @@ Expect two records in `driverPath.histories[0]`. The old name still matches the 
 | --- | --- |
 | `nameLengths` | Up to 16 distinct visible names represented by byte lengths 1–32. Index from zero. Equal lengths at different indices mean different bytes. Use ordinary nonblank names. |
 | `filterName`, `currentName`, `currentChannel` | Compare a slot with the effective filter and independently with the peer's current name. Use `"other"` for a known different name. The current channel is also independent. Neither current value changes selection. |
-| `events` | Up to 16 events in processing order. `"absent"` establishes an empty baseline for this BSSID. `"gap"` loses completeness until another confirmed absence. `{"event":"removed","name":0}` confirms removal of one stored name. |
+| `events` | Up to 16 events in database processing order through selection. `"absent"` establishes an empty baseline for this BSSID. `"gap"` loses completeness until another confirmed absence or full flush. `{"event":"removed","name":0}` confirms removal of one stored name. |
 | `"beacon_linked"`, `"probe_linked"` | A completed cache insertion from that frame, including normal replacement on a match. Supply the name index or `"hidden"`, local entry time `atMs`, resolved `channel` and optional Country and class fields as above. A frame sighting alone is insufficient. |
 | `frequency`, `channelInfo`, `rssi` | Optional parsed frequency in MHz, presence of either DS Parameter Set or HT Operation information, and signed receive level. These rehearse the later numeric correction separately from the resolved channel. |
 | `"rejected"`, `"allocation_failed"` | A confirmed stop before cache mutation, or a failed node allocation. Record any prior eviction separately. Use a gap for uncertain outcomes. |
-| `aging`, `ageExempt` | Use one synthetic pass with a common clock sample `nowMs`, an independently supplied `limitMs` (0–200999) and a known exemption result per history. Times are unsigned 32-bit milliseconds. An unknown that affects membership leaves it unresolved. |
+| `aging`, `ageExempt` | For the final walk use a common clock sample `nowMs`, an independently supplied `limitMs` (0–200999) and a known exemption result per history. Times are unsigned 32-bit milliseconds. An unknown that affects membership leaves it unresolved. |
+| `"flush"`, `"age_pass"` | Optional [intervening operations](#replay-scan-completion-and-return) before the final walk. |
 
 The 128-row lab bound counts at least one row per history and reserves space for every name slot. The byte limit stays at 8,192. The summary distinguishes `absent`, `aged_out`, `present` and `unknown`. Compare `ageMs` with `nameAgeMs` on hidden updates. Records show the last change, aging decision and independent channel and name comparisons. A filtered or expired row need not appear in `entries`. All results are simulated. Actual replies and peer usability remain unknown.
+
+### Replay scan completion and return
+
+Use only synthetic histories with a known processing order. The following example has a confirmed full flush, a later insertion and an intervening cache walk. The earlier walk retains the peer at age 800 ms. At selection the row is still within the supplied limit. Run it on both reviewed XAP3000GI profiles.
+
+```sh
+node tools/lab.js roam-reply xap3000gi-v1-20211209 <<'JSON'
+{
+  "request":"omitted",
+  "driverPath":{
+    "hook":"normal", "rrmFilter":false, "frameAllocated":true,
+    "radioMode":"direct", "servingBytes":6,
+    "aging":{"nowMs":1900,"limitMs":1000},
+    "scan":[{
+      "origin":"other_ap", "nameLengths":[6], "filterName":0, "ageExempt":false,
+      "events":[
+        "absent",
+        {"event":"flush","sameRadio":true,"outcome":"all"},
+        {"event":"probe_linked","name":0,"atMs":1000,"channel":40},
+        {"event":"age_pass","nowMs":1800,"limitMs":1000,"ageExempt":false}
+      ]
+    }]
+  }
+}
+JSON
+```
+
+Expect channel 40 with either `omitted` or `empty`. Add the [coverage example](#replay-channel-coverage) with `"homeEvent":true` and `"backOnChannel":true`. Keep those observations fixed while varying only the history.
+
+* Move the flush **after** the link to produce an empty walk. A later link can add the peer again. For a new scan with `submitted:false`, compare the same full flush with `outcome:"stopped"` for a confirmed stop before mutation. A failed start alone tells you neither outcome.
+* Supply `sameRadio:false` for another radio or `outcome:"no_match"` for a filter known to exclude every name in this history. Both leave its rows alone. For a targeted removal use `removed`. Omit an uncertain flush outcome. Use `all` only for a confirmed complete flush without overlapping writers. Include its effect in each affected history.
+* Change only the earlier `age_pass.limitMs` to 800. This removes the peer before the final walk. Supply the clock, limit and exemption for each actual pass independently. Completion alone cannot establish a pass.
+* Append `"gap"` for missing coverage through selection or uncertain ordering with the reply iterator. Expect `entries:null`. Do not sort asynchronous observations by log time to create a history.
+
+`driverPath.histories[].passes` gives the zero-based event position, operation, result and removed count where known. A later `present` state can represent reinsertion. A prior loss leaves the row absent even when the final age check alone would have retained it. The [hardware check](testing.md#neighbor-reports-across-channels) still requires independent evidence.
 
 ### Replay a peer BSS history
 

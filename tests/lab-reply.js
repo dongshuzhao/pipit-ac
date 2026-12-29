@@ -82,11 +82,57 @@ function scanCoverage(run,secret,build,replay) {
   assert.deepEqual(check(missing,{scan:[]}).entries,[]);
   assert.equal(check(missing,{scan:'unavailable'}).stage,'scan_unavailable');
 
+  const flush={event:'flush',sameRadio:true,outcome:'all'};
+  const linked={event:'probe_linked',name:0,channel:40};
+  const sample=events=>({scan:[{origin:'other_ap',nameLengths:[6],filterName:0,ageExempt:true,events}]});
+  for (const scan of [startup,background,report,cbs,measurement]) {
+    const returned={...scan,completed:true,homeEvent:true,backOnChannel:true};
+    assert.equal(check(returned).entries,null);
+    assert.equal(check(returned,sample([linked])).entries,null);
+    assert.equal(check(returned,sample([flush,linked,'gap'])).entries,null);
+    for (const form of ['omitted','empty']) {
+      const retained=check(returned,sample([flush,linked]),form);
+      const cleared=check(returned,sample([flush,linked,flush]),form);
+      assert.deepEqual(retained.driverPath.coverage,cleared.driverPath.coverage);
+      assert.deepEqual(retained.entries,[entry]);
+      assert.deepEqual(cleared.entries,[]);
+      assert.equal(cleared.stage,'scan_complete');
+      assert.equal(cleared.observedReply,null);
+      assert.equal(retained.usablePeer,null);
+    }
+    // A later failed start cannot tell us whether its pre-start flush ran.
+    const failed={...scan,submitted:false,callbackReason:'cancelled'};
+    const old=['absent',linked];
+    assert.equal(trace(failed).callbackReason,'cancelled');
+    assert.equal(trace(failed).completed,null);
+    assert.equal(trace(failed).stage,'not_submitted');
+    assert.deepEqual(check(failed,sample([...old,flush])).entries,[]);
+    assert.deepEqual(check(failed,sample([...old,{...flush,outcome:'stopped'}])).entries,[entry]);
+    assert.equal(check(failed,sample([...old,{...flush,outcome:null}])).entries,null);
+  }
+  const event=trace({...missing,homeEvent:true});
+  assert.equal(event.homeEvent,true);
+  assert.equal(event.backOnChannel,null);
+  assert.equal(event.frame,null);
+  const partial={source:'startup_acs',completed:true,callbackReason:'success',homeEvent:true};
+  assert.deepEqual(trace(partial),{...partial,stage:'unknown',eligible:null,
+    backOnChannel:null,visited:null,frame:null,linked:null});
+  assert.equal(check(partial).entries,null);
+  const back=trace({...background,backOnChannel:true});
+  assert.equal(back.homeEvent,null);
+  assert.equal(back.completed,null);
+  assert.equal(back.backOnChannel,true);
+  assert.equal(trace({...background,completed:true,homeEvent:true,backOnChannel:false}).backOnChannel,false);
+  for (const callbackReason of ['success','cancelled','internal_failure','timed_out']) {
+    const out=check({...background,callbackReason,visited:null});
+    assert.equal(out.driverPath.coverage.callbackReason,callbackReason);
+    assert.equal(out.driverPath.coverage.completed,null);
+    assert.equal(out.entries,null);
+  }
+
   // Compare the opportunity with independent evidence at selection time.
-  const history={origin:'other_ap',nameLengths:[6],filterName:0,ageExempt:true,
-    events:['absent',{event:'probe_linked',name:0,channel:40}]};
   for (const form of ['omitted','empty']) {
-    const fixture=plan(background,{scan:[history]},form);
+    const fixture=plan(background,sample(['absent',linked]),form);
     const found=replay(fixture,build);
     assert.deepEqual(found.entries,[entry]);
     assert.equal(found.driverPath.coverage.stage,'linked');
@@ -105,7 +151,9 @@ function scanCoverage(run,secret,build,replay) {
     assert.equal(out.driverPath.coverage,undefined);
   const bad={status:'unsupported'};
   for (const c of [[],{},false,{source:null},{source:'neighbor_request'},{source:'constructor'},
-    {...home,completed:true},{...startup,stations:false},{...report,reused:false},{...cbs,radar:1},
+    {...home,completed:true},{...home,homeEvent:true},{...startup,backOnChannel:1},{...cbs,homeEvent:secret},
+    {...home,callbackReason:'success'},{...background,callbackReason:secret},
+    {...startup,stations:false},{...report,reused:false},{...cbs,radar:1},
     {...measurement,mode:3},{...background,controlBits:8},{...background,prepared:'all'},
     {...background,custom:'empty'},{...background,completed:1},{...home,frame:secret},
     {...startup,interfaces:[]},{...startup,interfaces:Array(17).fill({})},{...startup,apCac:1},
@@ -216,6 +264,57 @@ function scanHistories(run,secret,build,replay) {
   const cleared=check([...changed,'absent']);
   assert.deepEqual(history(cleared),{row:0,state:'absent',records:[]});
   assert.deepEqual(cleared.entries,[]);
+  const flush={event:'flush',sameRadio:true,outcome:'all'};
+  const pass={event:'age_pass',nowMs:1900,limitMs:900,ageExempt:false};
+  const flushed=check([...changed,flush],{ageExempt:true});
+  assert.deepEqual(history(flushed),{row:0,state:'absent',records:[],
+    passes:[{position:3,event:'flush',result:'flushed',removed:2}]});
+  for (const [patch,result] of [[{sameRadio:false},'other_radio'],[{outcome:'no_match'},'no_match'],
+    [{outcome:'stopped'},'stopped']]) {
+    const out=check([...changed,{...flush,...patch}],{}, {},'empty');
+    assert.deepEqual(out.entries,[before,after]);
+    assert.deepEqual(history(out).passes,[{position:3,event:'flush',result,removed:0}]);
+  }
+  // An earlier aging walk can remove the old name even when the later
+  // walk exempts it. The independent exemption works in both directions.
+  const early=check([...changed,pass],{ageExempt:true},{},'empty');
+  assert.deepEqual(early.entries,[after]);
+  assert.deepEqual(history(early).passes,[{position:3,event:'age_pass',result:'aged_out',removed:1}]);
+  assert.deepEqual(check([...changed,pass],{ageExempt:true}).entries,[]);
+  assert.deepEqual(check([...changed,{...pass,nowMs:1899}]).entries,[before]);
+  const later=check([...changed,{...pass,ageExempt:true}],{},boundary);
+  assert.equal(history(later).passes[0].result,'retained');
+  assert.equal(first(later).aging,'aged_out');
+  assert.deepEqual(later.entries,[]);
+  assert.equal(history(check([flush,pass])).passes[1].result,'empty');
+  // A late link can repopulate the radio after a full flush. No prior
+  // visible name, age or frequency can be inherited across that flush.
+  const delayed=['gap',flush,old,flush,next];
+  for (const form of ['omitted','empty']) {
+    const out=check(delayed,{}, {},form);
+    assert.deepEqual(out.entries,[after]);
+    assert.equal(first(out).change,'added');
+    assert.deepEqual(history(out).passes.map(p=>p.removed),[null,1]);
+    assert.deepEqual(check(['absent',old,flush,hidden],{}, {},form).entries,[]);
+    assert.deepEqual(check([...delayed,flush,'allocation_failed'],{}, {},form).entries,[]);
+    const cli=run(command,JSON.stringify(plan(delayed,{}, {},form)));
+    assert.equal(cli.status,0);
+    assert.deepEqual(JSON.parse(cli.stdout),out);
+  }
+  for (const event of [{...flush,sameRadio:null},{...flush,outcome:null},{event:'flush'},
+    {...pass,ageExempt:null},{...pass,limitMs:null},{...pass,nowMs:null}]) {
+    const out=check([...changed,event]);
+    assert.equal(out.stage,'unknown');
+    assert.equal(out.entries,null);
+    assert.equal(history(out).passes[0].result,'unknown');
+    assert.equal(history(out).passes[0].removed,null);
+    assert.deepEqual(check([...changed,event,flush,next]).entries,[after]);
+  }
+  assert.equal(check(['absent',old,'gap',next]).entries,null);
+  assert.equal(check(['gap',{...flush,sameRadio:false},next]).entries,null);
+  assert.equal(check(['absent',old,flush,'gap']).entries,null);
+  assert.deepEqual(check([flush,{event:'flush'}]).entries,[]);
+  assert.equal(first(check(['absent',old,flush,weak])).frequency,5200);
   const removed={event:'removed',name:0};
   assert.deepEqual(check([...changed,removed],{}, {},'empty').entries,[after]);
   assert.deepEqual(check(['absent',old,removed,hidden]).entries,[]);
@@ -253,7 +352,9 @@ function scanHistories(run,secret,build,replay) {
   for (const patch of [{origin:'same_ap'},{events:null},{nameLengths:[0]},{nameLengths:[6,33]},
     {nameLengths:Array(17).fill(1)},{currentChannel:0},{currentName:2},{filterName:secret},{ageExempt:1}])
     assert.deepEqual(check(linked,patch),bad);
-  for (const event of [null,{},'scan',{event:'beacon'},{event:'removed'},{...removed,channel:36},
+  for (const event of [null,{},'scan','completed','home_channel',{event:'beacon'},{event:'removed'},
+    {...removed,channel:36},{...flush,sameRadio:1},{...flush,outcome:'requested'},
+    {...flush,ssid:secret},{...pass,ageExempt:1},{...pass,nowMs:-1},{...pass,limitMs:201000},
     {...old,atMs:-1},{...next,name:2},{...old,atMs:0x100000000},
     {...old,countryPresent:false},{...old,rssi:-129},{...old,frequency:65536},{...next,channelInfo:1}])
     assert.deepEqual(check(['absent',event]),bad);
@@ -262,6 +363,9 @@ function scanHistories(run,secret,build,replay) {
     assert.deepEqual(check(linked,{}, {aging}),bad);
   assert.deepEqual(check([],{}, {scan:[...Array(127).fill({}),{...base,events:changed}]}),bad);
   const invalid=plan([],{}, {scan:[...rows,{...base,events:['gap',{...old,ssid:secret}]}]});
+  const ignored=run(command,JSON.stringify(plan([{...flush,identifier:secret}],{}, {},'listed')));
+  assert.equal(ignored.status,2);
+  assert.deepEqual(JSON.parse(ignored.stdout),bad);
   const refused=run(command,JSON.stringify(invalid));
   assert.equal(refused.status,2);
   assert.deepEqual(JSON.parse(refused.stdout),bad);

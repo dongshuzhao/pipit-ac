@@ -38,6 +38,8 @@ function validScanRow(row) {
 }
 
 const clockMs=x=>Number.isInteger(x) && x>=0 && x<=0xffffffff;
+// Upper bound of the two reviewed builds' millisecond setter.
+const ageLimits={nowMs:clockMs,limitMs:n=>clockMs(n) && n<=200999};
 const elapsed=(now,then)=>now==null || then==null ? null : (now-then)>>>0;
 const channelNumber=x=>byte(x) && x>0;
 
@@ -57,6 +59,9 @@ function validScanHistory(row) {
   return row.events.every(e=>{
     if (['absent','gap','rejected','allocation_failed'].includes(e)) return true;
     if (e?.event==='removed') return name(e.name) && fields(e,{event:x=>x==='removed',name});
+    if (e?.event==='flush') return fields(e,{event:x=>x==='flush',sameRadio:flag,
+      outcome:x=>['all','no_match','stopped'].includes(x)});
+    if (e?.event==='age_pass') return fields(e,{event:x=>x==='age_pass',...ageLimits,ageExempt:flag});
     return linked(e?.event) && fields(e,{event:linked,name,
       atMs:clockMs,channel:channelNumber,countryPresent:flag,classResult:byte,
       frequency:x=>Number.isInteger(x) && x>0 && x<=65535,
@@ -84,15 +89,47 @@ function ageScanRow(ageMs,limitMs,exempt) {
   return exempt===false?'aged_out':'unknown';
 }
 
+// Ordered operations on the radio's database, independent of scan events.
+// A full flush can establish an empty baseline even after a gap.
+function cachePass(cache,step) {
+  if (step.event==='flush') {
+    if (step.sameRadio===false) return {cache,result:'other_radio'};
+    if (step.outcome==='stopped' || step.outcome==='no_match') return {cache,result:step.outcome};
+    if (step.sameRadio && step.outcome==='all') return {cache:[],result:'flushed'};
+    // An uncertain deletion can only affect a nonempty cache.
+    return {cache:cache?.length===0?cache:null,result:'unknown'};
+  }
+  if (!cache) return {cache:null,result:'unknown'};
+  if (!cache.length) return {cache,result:'empty'};
+  const kept=[];
+  for (const record of cache) {
+    const age=ageScanRow(elapsed(step.nowMs,record.atMs),step.limitMs,step.ageExempt);
+    if (age==='unknown') return {cache:null,result:'unknown'};
+    if (age!=='aged_out') kept.push(record);
+  }
+  return {cache:kept,result:kept.length===cache.length?'retained':'aged_out'};
+}
+
 function scanHistory(row,index,aging) {
   // A confirmed absence starts a complete interval. A gap can hide
   // additional names for this BSSID, even after another successful link.
+  const passes=[];
+  const result=(state,records,rows)=>({
+    summary:{row:index,state,records,...(passes.length?{passes}:{})},rows
+  });
   let cache=null;
-  for (const frame of row.events) {
+  for (const [position,frame] of row.events.entries()) {
     if (frame==='absent') { cache=[]; continue; }
     if (frame==='gap') { cache=null; continue; }
+    for (const record of cache ?? []) record.change='retained';
+    if (frame.event==='flush' || frame.event==='age_pass') {
+      const pass=cachePass(cache,frame);
+      passes.push({position,event:frame.event,result:pass.result,
+        removed:cache && pass.cache?cache.length-pass.cache.length:null});
+      cache=pass.cache;
+      continue;
+    }
     if (!cache) continue;
-    for (const record of cache) record.change='retained';
     if (frame==='rejected' || frame==='allocation_failed') continue;
     if (frame.event==='removed') {
       const i=cache.findIndex(r=>r.name===frame.name);
@@ -114,7 +151,7 @@ function scanHistory(row,index,aging) {
     if (old) cache[slot]=record;
     else cache.push(record);
   }
-  if (!cache) return {summary:{row:index,state:'unknown',records:null},rows:[{}]};
+  if (!cache) return result('unknown',null,[{}]);
   const rows=[];
   const records=cache.map(r=>{
     const ageMs=elapsed(aging?.nowMs,r.atMs);
@@ -133,7 +170,7 @@ function scanHistory(row,index,aging) {
   });
   const state=!records.length?'absent':!rows.length?'aged_out':
     rows.some(r=>r.uncertain)?'unknown':'present';
-  return {summary:{row:index,state,records},rows};
+  return result(state,records,rows);
 }
 
 function validScan(scan) {
@@ -169,7 +206,8 @@ function validCoverage(c) {
     custom:x=>includesPeer(x) || x==='none',allowed:flag,
     interfaces:x=>Array.isArray(x) && x.length>0 && x.length<=16 &&
       x.every(v=>fields(v,{state:byte,substate:byte})),
-    apCac:flag,submitted:flag,completed:flag,visited:flag
+    apCac:flag,submitted:flag,completed:flag,homeEvent:flag,backOnChannel:flag,visited:flag,
+    callbackReason:x=>['success','cancelled','internal_failure','timed_out'].includes(x)
   };
   return fields(c,{source:x=>x===c.source,sameRadio:flag,...coverageSources[c.source],...scan,
     frame:x=>['beacon','probe','none'].includes(x),linked:flag});
@@ -183,8 +221,16 @@ function interfaceAllowsScan({state,substate}) {
 }
 
 function scanCoverage(c) {
-  const out={source:c.source,stage:'unknown',eligible:null,completed:null,
+  // Matched observations can be available even with gaps in the start
+  // path. A local failure callback can precede target submission. None
+  // of these establishes dwell, reception or the order of cache work.
+  const out={source:c.source,stage:'unknown',eligible:null,completed:c.completed ?? null,
     visited:null,frame:null,linked:null};
+  if (Object.hasOwn(c,'callbackReason')) out.callbackReason=c.callbackReason;
+  if (Object.hasOwn(c,'homeEvent') || Object.hasOwn(c,'backOnChannel')) {
+    out.homeEvent=c.homeEvent ?? null;
+    out.backOnChannel=c.backOnChannel ?? null;
+  }
   const blocked=stage=>({...out,stage,eligible:false});
   if (c.sameRadio==null) return out;
   if (!c.sameRadio) return blocked('other_radio');
@@ -245,8 +291,6 @@ function scanCoverage(c) {
     out.eligible=true;
     if (c.submitted==null) return out;
     if (!c.submitted) return {...out,stage:'not_submitted'};
-    // Completion gives no evidence of dwell on this particular channel.
-    out.completed=c.completed ?? null;
     if (c.visited==null) return out;
     out.visited=c.visited;
     if (!c.visited) return {...out,stage:'not_visited'};
@@ -265,8 +309,7 @@ function validDriverPath(path) {
     rrmFilter:flag,eventHandler:flag,frameAllocated:flag,
     radioMode:x=>['direct','restore','skip'].includes(x),
     servingBytes:nameBytes,requestedBytes:x=>nameBytes(x) && x>0,
-    // Upper bound of the two reviewed builds' millisecond setter.
-    aging:x=>fields(x,{nowMs:clockMs,limitMs:n=>clockMs(n) && n<=200999}),
+    aging:x=>fields(x,ageLimits),
     coverage:validCoverage,scan:validScan
   });
 }
