@@ -60,7 +60,7 @@ The XAP1800GI and XAP1807GC use a MIPS userspace AP service with a built-in radi
 | AP build | Station IP (77) | Security (99) | Private template envelope (118) | Roaming observations |
 | --- | --- | --- | --- | --- |
 | XAP1800GI V1 and XAP1807GC V1 | Listed | Listed | Entry absent | [XAP reporting](roaming.md#how-wired-xaps-prepare-element-88). Join flag 18 clear and [direct FT setter](roaming.md#per-bss-setup) has no effect. |
-| XAP3000GI V1 and 易展 V2 | Listed | Listed | Listed | Same XAP reporting. Join flag 18 set and [FT setup depends on security](roaming.md#xap3000gi-ft-constraints). Only V2 of this pair lists scan start (155) and silence (157). |
+| XAP3000GI V1 and 易展 V2 | Listed | Listed | Listed | Same XAP reporting. Join flag 18 set and [FT setup depends on security](roaming.md#xap3000gi-ft-constraints). Both [domain writers](roaming.md#compare-two-wired-bsses) use the same fixed ID. E43 untested. Only V2 of this pair lists scan start (155) and silence (157). |
 | AP1200GI V3 | Entry absent | Listed | Entry absent | [Different control layout and row preparation](roaming.md#wi-fi-5-ap1200gi) |
 
 The [wired profile comparison](roaming.md#compare-wired-builds) uses the product IDs and revisions below. The Join and setup observations in this table describe static code paths only. Working k/v/r requires separate [hardware evidence](testing.md#wired-roaming-validation) for each exact combination. [E41–E44](checklist.md#first-stable-release) remain untested on all models.

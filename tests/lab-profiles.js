@@ -48,6 +48,7 @@ module.exports = (run,secret)=>{
   assert.deepEqual(cli(stub),index.byId.get(stub));
   assert.deepEqual(cli(stub,standard).differences,{
     'btm.path':[null,'ac_first_three'],
+    'ft.domainWriter':[null,0x0041],
     'join.ft18':[false,true],'setup.k':['rrm','neighbor_bit'],
     'setup.v':['interface_btm','main_bss'],'setup.r':['ft_stub','ft_checked']});
   assert.deepEqual(cli(standard,edition).differences,{
@@ -55,6 +56,7 @@ module.exports = (run,secret)=>{
   assert.deepEqual(describe(edition,standard).differences['neighborReply.empty'],
     ['token_only_possible','empty_suppressed']);
   assert.deepEqual(describe(edition,other).differences['btm.path'],['ac_first_three',null]);
+  assert.deepEqual(describe(edition,other).differences['ft.domainWriter'],[0x0041,null]);
   assert.equal(describe(standard,edition).sameProductAndRevision,false);
   assert.equal(describe(stub,other).sameProductAndRevision,true);
   assert.deepEqual(describe(stub,other).differences['join.ft18'],[false,null]);

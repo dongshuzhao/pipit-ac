@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Offline, one anonymous client BSS. No assumed order between AP callbacks.
+// Offline, anonymous client BSSes. No assumed order between AP callbacks.
 'use strict';
+
+// Literal MDID at the reviewed driver writers. Never fill in a missing
+// advertisement from this table or infer one from an FT switch.
+const writers=new Map([
+  ['xap3000gi-v1-20211209',0x0041],
+  ['xap3000gi-v2-20230209',0x0041]
+]);
+const domainWriter=build=>writers.get(build)??null;
+
+// Shared with roam-air. The third MDIE octet is a separate policy byte.
+const domainId=b=>b.readUInt16LE(0);
+const ftSelector=(b,p=0)=>b.readUIntBE(p,3)===0x000fac &&
+  [3,4,9,13,16,17,19].includes(b[p+3]) ? b[p+3] : 0;
 
 const fields=(o,keys)=>o!==null && typeof o==='object' && !Array.isArray(o) &&
   Object.keys(o).every(k=>keys.includes(k));
@@ -71,11 +84,11 @@ function securitySteps(b,sharedR) {
   return [...steps,call('shared',sharedR,b)];
 }
 
-function replayFt(plan,build,setup) {
+function replayFt(plan,build,setup,observations) {
   const bad={status:'unsupported'};
   // Other builds may have a similar switch handler but different reload paths.
-  if (!['xap3000gi-v1-20211209','xap3000gi-v2-20230209'].includes(build) ||
-      setup.r!=='ft_checked' || !fields(plan,['cachedR','sharedR','acMarker','events']) ||
+  if (domainWriter(build)===null || setup?.r!=='ft_checked' ||
+      !fields(plan,['cachedR','sharedR','acMarker','events']) ||
       ![plan.cachedR,plan.sharedR].every(x=>x==null || bit(x)) || !flag(plan.acMarker) ||
       !Array.isArray(plan.events) || !plan.events.length || plan.events.length>16) return bad;
   let {cachedR=null,sharedR=null,acMarker=null}=plan;
@@ -83,6 +96,22 @@ function replayFt(plan,build,setup) {
   for (const e of plan.events) {
     const steps=[];
     switch (e?.event) {
+      case 'beacon':
+      case 'probeResponse':
+        if (!observations || !observations.sample(e)) return bad;
+        break;
+      case 'gap':
+      case 'rejoin':
+        if (!observations || !fields(e,['event'])) return bad;
+        // Loss of evidence. Neither a reset nor cache survival is proven.
+        cachedR=sharedR=acMarker=null;
+        break;
+      case 'vdevCreate':
+        if (!observations || !fields(e,['event'])) return bad;
+        // Explicit driver object creation only. A slot allocation, reload
+        // or CAPWAP rejoin alone cannot establish this event.
+        steps.push({step:'initial_ft_flag',value:false});
+        break;
       case 'control': {
         if (e.r==='failed') {
           if (!fields(e,['event','r'])) return bad;
@@ -161,10 +190,97 @@ function replayFt(plan,build,setup) {
         break;
       default: return bad;
     }
+    if (observations && e.event!=='beacon' && e.event!=='probeResponse')
+      observations.invalidate();
     events.push({event:e.event,cachedR,sharedR,acMarker,steps});
   }
   return {status:'simulated',evidence:'synthetic_ft_setup_only',build,events,
     eligibility:null,applied:null,effective:null,advertisement:null,action:null,outcome:null};
 }
 
-module.exports={validReads,checkFt,replayFt};
+const octets=(a,n)=>Array.isArray(a) && a.length===n &&
+  a.every(x=>Number.isInteger(x) && x>=0 && x<=255);
+
+// Only a synthetic MDIE body and complete RSN AKM selectors from ONE
+// advertisement. Never accept an RSN payload or combine partial frames.
+// Prior samples in this window can veto conflicting data, never fill gaps.
+function observationsForBss() {
+  let state='missing', domain=null, suites=null, seenDomain=null, seenSuites=null;
+  function invalidate() {
+    if (state!=='missing') state='stale';
+    domain=suites=seenDomain=seenSuites=null;
+  }
+  function sample(e) {
+    const {mdie,akms}=e;
+    if (!fields(e,['event','mdie','akms']) ||
+        (mdie!=null && !octets(mdie,3) && !octets(mdie,0)) ||
+        (akms!=null && (!Array.isArray(akms) || akms.length>16 ||
+          !akms.every(s=>octets(s,4))))) return false;
+    domain=mdie==null?null:mdie.length?domainId(Buffer.from(mdie)):'absent';
+    suites=akms==null?null:0;
+    for (const selector of akms??[]) {
+      const type=ftSelector(Buffer.from(selector));
+      if (type) suites|=1<<type;
+    }
+    if (state==='inconsistent' || (domain!=null && seenDomain!=null && domain!==seenDomain) ||
+        (suites!=null && seenSuites!=null && suites!==seenSuites)) {
+      state='inconsistent';
+      domain=suites=null;
+    } else {
+      state='current';
+      seenDomain=domain??seenDomain;
+      seenSuites=suites??seenSuites;
+    }
+    return true;
+  }
+  return {sample,invalidate,latest:()=>({state,domain,suites})};
+}
+
+// Only FT-802.1X and FT-PSK additions are traced on these builds.
+// A different FT suite recognized by roam-air stays outside this check.
+const reviewed=(1<<3)|(1<<4);
+function suiteEvidence(suites) {
+  if (suites==null) return 'unknown';
+  if (!suites) return 'missing';
+  switch (suites & reviewed) {
+    case 1<<3: return 'ft_8021x';
+    case 1<<4: return 'ft_psk';
+    case reviewed: return 'both';
+    default: return 'unreviewed';
+  }
+}
+
+function compareSuites(a,b) {
+  if (a===0 || b===0) return 'missing';
+  if (a==null || b==null) return 'unknown';
+  const shared=a & b;
+  if (shared & reviewed) return 'shared';
+  if (shared || !(a & reviewed) || !(b & reviewed)) return 'unreviewed';
+  return 'disjoint';
+}
+
+function compareFt(plan,build,setup,peerSetup) {
+  const bad={status:'unsupported'};
+  if (!fields(plan,['peer','pair']) || !Array.isArray(plan.pair) || plan.pair.length!==2)
+    return bad;
+  const sides=[], samples=[];
+  for (const [i,side] of plan.pair.entries()) {
+    const observations=observationsForBss();
+    const result=replayFt(side,i===0?build:plan.peer,i===0?setup:peerSetup,observations);
+    if (result.status!=='simulated') return bad;
+    const sample=observations.latest();
+    samples.push(sample);
+    const mdid=sample.domain==null?'unknown':sample.domain==='absent'?'absent':
+      sample.domain===domainWriter(result.build)?'matches_writer':'differs_from_writer';
+    sides.push({build:result.build,events:result.events,state:sample.state,
+      mdid,suite:suiteEvidence(sample.suites)});
+  }
+  const [a,b]=samples;
+  const domain=a.domain==='absent' || b.domain==='absent'?'absent':
+    a.domain==null || b.domain==null?'unknown':a.domain===b.domain?'match':'different';
+  const suite=compareSuites(a.suites,b.suites);
+  return {status:'simulated',evidence:'synthetic_ft_pair_only',sides,domain,suite,
+    eligibility:null,applied:null,effective:null,advertisement:null,negotiated:null,action:null,outcome:null};
+}
+
+module.exports={validReads,checkFt,replayFt,compareFt,domainWriter,domainId,ftSelector};

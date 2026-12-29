@@ -155,4 +155,115 @@ module.exports=(run,secret,builds)=>{
   assert.equal(invalid.status,2);
   assert.deepEqual(JSON.parse(invalid.stdout),bad);
   assert.equal(invalid.stderr,'');
+
+  // Two anonymous BSS histories. Only the MDIE body and complete RSN
+  // AKM selectors from a single synthetic frame enter each observation.
+  const rsn=type=>[0,15,172,type];
+  const beacon={event:'beacon',mdie:[65,0,0],akms:[rsn(2),rsn(4)]};
+  const probe={...beacon,event:'probeResponse'};
+  const other={...probe,mdie:[0,65,0]};
+  const enterprise={...probe,akms:[rsn(3)]};
+  const join={event:'rejoin'},gap={event:'gap'},create={event:'vdevCreate'};
+  const pair=(a,b,peer=edition)=>({peer,pair:[{...on,events:a},{events:b}]});
+  const compare=(a,b=[probe])=>replay(pair(a,b));
+  const summary=(a,b)=>{
+    const {domain,suite}=compare(a,b);
+    return [domain,suite];
+  };
+  const shared=['match','shared'],unknownPair=['unknown','unknown'];
+  for (const left of [standard,edition]) for (const right of [standard,edition]) {
+    const fixture=pair([control,reload(psk),beacon],[probe],right);
+    const result=replay(fixture,left);
+    assert.deepEqual(result,{
+      status:'simulated',evidence:'synthetic_ft_pair_only',sides:[
+        {build:left,state:'current',mdid:'matches_writer',suite:'ft_psk',events:[
+          {event:'control',...on,steps:[skip('unchanged')]},
+          {event:'reload',...on,steps:[...base,add('shared')]},
+          {event:'beacon',...on,steps:[]}]},
+        {build:right,state:'current',mdid:'matches_writer',suite:'ft_psk',
+          events:[{event:'probeResponse',cachedR:null,sharedR:null,acMarker:null,steps:[]}]}
+      ],domain:'match',suite:'shared',eligibility:null,applied:null,effective:null,advertisement:null,
+      negotiated:null,action:null,outcome:null
+    });
+  }
+  // Compare both octets, independently of policy. Equality can also
+  // contradict BOTH static profiles. Never output the supplied ID.
+  assert.deepEqual(summary([beacon],[other]),['different','shared']);
+  assert.deepEqual(summary([beacon],[{...probe,mdie:[65,1,0]}]),['different','shared']);
+  assert.deepEqual(summary([beacon],[{...probe,mdie:[65,0,1]}]),shared);
+  const foreign={...beacon,mdie:[199,187,0]};
+  const different=compare([foreign],[foreign]);
+  assert.equal(different.domain,'match');
+  assert.deepEqual(different.sides.map(s=>s.mdid),['differs_from_writer','differs_from_writer']);
+  assert.doesNotMatch(JSON.stringify(different),/199|187|48071|172/);
+  assert.deepEqual(summary([{...beacon,mdie:[]}]),['absent','shared']);
+  assert.deepEqual(summary([{...beacon,mdie:null}]),['unknown','shared']);
+  for (const akms of [[],[rsn(1),rsn(2)],[[1,15,172,4]]])
+    assert.deepEqual(summary([{...beacon,akms}]),['match','missing']);
+  assert.deepEqual(summary([{...beacon,akms:null}]),['match','unknown']);
+  assert.deepEqual(summary([beacon],[enterprise]),['match','disjoint']);
+  const both={...beacon,akms:[rsn(3),rsn(4),rsn(2)]};
+  assert.deepEqual(summary([both],[enterprise]),shared);
+  assert.deepEqual(summary([both],[probe]),shared);
+  assert.deepEqual(summary([both,{...both,akms:[rsn(4),rsn(3)]}]),shared);
+  const ftSae={...beacon,akms:[rsn(9)]};
+  assert.deepEqual(summary([ftSae],[ftSae]),['match','unreviewed']);
+  assert.deepEqual(summary([{...beacon,akms:[rsn(4),rsn(9)]}],
+    [{...probe,akms:[rsn(3),rsn(9)]}]),['match','unreviewed']);
+
+  // An FT setup attempt cannot supply missing evidence. Partial samples
+  // never complete one another, and a conflict sticks until a boundary.
+  const domainOnly={event:'beacon',mdie:beacon.mdie};
+  const suiteOnly={event:'probeResponse',akms:probe.akms};
+  assert.equal(compare([start,reload(psk)]).sides[0].state,'missing');
+  assert.deepEqual(summary([start,reload(psk)]),unknownPair);
+  assert.deepEqual(summary([domainOnly,suiteOnly]),['unknown','shared']);
+  assert.deepEqual(summary([suiteOnly,domainOnly]),['match','unknown']);
+  for (const conflict of [other,enterprise]) {
+    const ambiguous=[beacon,{event:'beacon'},conflict,probe];
+    assert.equal(compare(ambiguous).sides[0].state,'inconsistent');
+    assert.deepEqual(summary(ambiguous),unknownPair);
+    assert.deepEqual(summary([...ambiguous,gap,probe]),shared);
+  }
+  for (const change of [create,join,gap,{event:'allocate'},start,stop,control,{event:'control',r:'failed'},
+    {event:'radioChange',r:0},reload(sae),reload({...psk,akm:'failed'}),toggle(false,false)]) {
+    const stale=[beacon,change];
+    assert.deepEqual(summary(stale),unknownPair);
+    assert.deepEqual(summary([beacon],stale),unknownPair);
+    assert.deepEqual(compare(stale).sides.map(s=>s.state),['stale','current']);
+    assert.deepEqual(summary([...stale,probe]),shared);
+  }
+  const rebuild=compare([beacon,create,reload(sae),reload(psk)]);
+  assert.deepEqual(rebuild.sides[0].events.map(e=>e.steps),[[],[{step:'initial_ft_flag',value:false}],
+    [write('akm',1026),write('wpa',2),clear('security_off')],[...base,add('shared')]]);
+  assert.equal(rebuild.sides[0].state,'stale');
+  for (const boundary of [join,gap]) {
+    const after=compare([beacon,boundary,control,reload(psk)]);
+    assert.deepEqual(after.sides[0].events.slice(1).map(e=>e.steps),[
+      [],[unknown('previous_control')],[...base,ft('shared',null,null)]]);
+    assert.equal(after.domain,'unknown');
+  }
+
+  const good=pair([beacon],[probe],standard);
+  const exact=JSON.stringify(good).padEnd(4096);
+  const cli=run(args,exact);
+  assert.equal(cli.status,0);
+  assert.deepEqual(JSON.parse(cli.stdout),replay(good,edition));
+  assert.deepEqual(roamingSetup(Buffer.from(exact+' '),edition),bad);
+  assert.deepEqual(summary(Array(16).fill(beacon),Array(16).fill(probe)),shared);
+  assert.deepEqual(summary([{...beacon,akms:Array(16).fill(rsn(4))}]),shared);
+  for (const peer of [small,panel,'xap3000gi-v2-20230210',null,undefined]) {
+    assert.deepEqual(replay({...good,peer}),bad);
+    if (peer) assert.deepEqual(replay(good,peer),bad);
+  }
+  for (const plan of [{pair:[]}, {...good,pair:[good.pair[0]]},{...good,pair:[...good.pair,good.pair[1]]},
+    {...good,events:[]},pair([beacon],Array(17).fill(probe)),{events:[beacon]},{events:[join]},
+    ...[null,{...create,enabled:true},{...join,r:1},{...beacon,ssid:secret},
+      ...[[65,0],[65,0,0,0],[-1,0,0],[0,256,0],['65',0,0],secret].map(mdie=>({...beacon,mdie})),
+      ...[secret,Array(17).fill(rsn(4)),[4],[[0,15,172]],[[0,15,172,4.5]]].map(akms=>({...probe,akms}))]
+      .map(e=>pair([beacon],[e]))]) assert.deepEqual(replay(plan),bad);
+  const privateField=run(args,JSON.stringify(pair([beacon],[{...probe,raw:secret}])));
+  assert.equal(privateField.status,2);
+  assert.deepEqual(JSON.parse(privateField.stdout),bad);
+  assert.equal(privateField.stderr,'');
 };

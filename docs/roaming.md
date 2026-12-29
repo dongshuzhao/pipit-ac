@@ -10,7 +10,7 @@ This is a summary of static firmware inspection, the stock Smart Roaming page an
 | --- | --- | --- | --- |
 | 802.11k Neighbor Report | Separate k switch. The [XAP reply path](#how-a-wired-xap-answers-a-neighbor-request) can select up to five entries from an AP-local inventory. | Check the specific Neighbor Report capability and a matched request and response. A beacon measurement or an AC steering result is insufficient. | Verify a usable entry for the second AP. Another BSSID can belong to the same AP. The client can stay on the first AP. |
 | 802.11v BSS Transition Management (BTM) | Separate v switch. The [XAP3000GI request path](#how-a-wired-xap-initiates-btm) can use the first three entries from an AC selection. A refusal alone does not end the reviewed path. | Check BSS Transition capability and distinguish query, request and matching response, including rejection. | Record acceptance separately from subsequent association at the proposed target and recovery of client traffic. A forced disconnect or later move alone cannot establish BTM. |
-| 802.11r Fast Transition (FT) | Separate r switch. The [XAP setup paths](#per-bss-setup) include a no-op and a security-dependent setter. R5010 warns about models missing a Join flag. | Check Mobility Domain and FT authentication suite advertisements across both APs. Look for FT authentication or over-the-DS FT exchange and the corresponding reassociation. | Verify successful FT reassociation on the target and measure independent service continuity. A shared SSID, short outage or ordinary reassociation is insufficient. |
+| 802.11r Fast Transition (FT) | Separate r switch. The [XAP setup paths](#per-bss-setup) include a no-op and a security-dependent setter. R5010 warns about models missing a Join flag. | [Compare both BSSes](#compare-two-wired-bsses) for a common Mobility Domain ID and FT authentication suite. Look for FT authentication or over-the-DS FT exchange and the corresponding reassociation. | Verify successful FT reassociation on the target and measure independent service continuity. A shared SSID, short outage or ordinary reassociation is insufficient. |
 
 Use the [E22 movement baseline](testing.md#e22--roaming-baseline) for AP and band changes. A mesh link describes backhaul. 易展 pairing and its automatic roaming setting do not establish client k/v/r behavior. A mirrored Ethernet CAPWAP capture can show transport activity but cannot supply over-the-air management frames. Missing, protected, off-channel or truncated evidence leaves the result unknown.
 
@@ -153,7 +153,7 @@ node tools/lab.js roam-profiles xap3000gi-v1-20211209 xap3000gi-v2-20230209
 
 With no argument the tool lists all registry records. One ID returns its record. Two IDs return each changed evidence field as a pair ordered left to right. For XAP1800GI the expected writer flag 18 changes from `false` to `null`, and the FT path from `ft_stub` to `null`. This means **less evidence** about the later build.
 
-The two-ID comparison also checks host-only evidence. The XAP3000GI pair agrees on Join, setup and the [BTM path](#how-a-wired-xap-initiates-btm) (`btm.path` is `ac_first_three`), but differs on [Neighbor Report replies](#how-a-wired-xap-answers-a-neighbor-request) (`neighborReply.empty` is `empty_suppressed` versus `token_only_possible`). Unreviewed paths remain null. The lab keeps these driver branches separate from LuCI's compatibility preview and hardware results.
+The two-ID comparison also checks host-only evidence. The XAP3000GI pair agrees on Join, setup, the [BTM path](#how-a-wired-xap-initiates-btm) (`btm.path` is `ac_first_three`) and the [driver's fixed domain ID](#compare-two-wired-bsses) (`ft.domainWriter` is 65). It differs on [Neighbor Report replies](#how-a-wired-xap-answers-a-neighbor-request) (`neighborReply.empty` is `empty_suppressed` versus `token_only_possible`). Unreviewed paths remain null. The lab keeps these driver branches separate from LuCI's compatibility preview and hardware results.
 
 | Evidence | How the comparison works |
 | --- | --- |
@@ -195,7 +195,7 @@ On both XAP3000GI builds the setters require a valid virtual AP and steering con
 
 1. **Read the current security state.** The AP checks the authentication and key management (AKM) mask, then the WPA mode. Either failed read stops this setter, even on disable. The WPA read combines two mode flags. Bit 0 corresponds to the WPA element builder and bit 1 to the RSN builder. An SAE bit in the AKM mask (`0x400`, including PSK plus SAE) or WPA mode exactly 1 (WPA1 only) changes an enable request to disable. Mixed WPA1/WPA2 mode 3 passes the WPA comparison. This alone cannot establish a supported mode.
 2. **Adjust the FT suites.** For a wired client BSS with a valid FT context the driver reads the AKM mask again. On enable, exactly 1 adds the FT-802.1X bit and exactly 2 adds FT-PSK. Other masks, including masks already containing an FT bit, add nothing through this helper. Disable clears the FT-802.1X, FT-PSK and FT-SAE bits. The helper can succeed without adding a suite. Do not copy the earlier mask into the second read.
-3. **Check the advertisement path separately.** The driver can update the BSS FT flag even when no suite was added. The probe response builder calls the Mobility Domain element writer only with the FT flag set and the open-authentication check clear. That check is independent of the first WPA comparison. No transmitted advertisement, compatible domain across APs, client negotiation or FT reassociation follows from this static path alone.
+3. **Check the advertisement path separately.** The driver can update the BSS FT flag even when no suite was added. The reviewed beacon and probe response builders call the [Mobility Domain element writer](#compare-two-wired-bsses) only with the FT flag set and the open-authentication check clear. That check is independent of the first WPA comparison. No transmitted advertisement, compatible domain across APs, client negotiation or FT reassociation follows from this static path alone.
 
 ### Rehearse a switch change
 
@@ -279,6 +279,56 @@ Expect `unchanged`, a conditional `clear_ft_bits`, `no_direct_ft` and a conditio
 The paired `security.mode` labels are `wpa_psk`, `rsn_psk`, `wpa_rsn_psk`, `rsn_psk_sae`, `wpa_8021x`, `rsn_8021x` and `wpa_rsn_8021x`. Supply `akmWrite` and `wpaWrite` as synthetic success booleans. Use `auth_only` with `authWrite` for the single-write branch. These labels describe local setter inputs and carry no compatibility claim. An empty `security` object leaves the mode unknown. The `akm` step requests a replacement mask (1 for 802.1X, 2 for PSK or 1026 for PSK plus SAE). A false or missing write result ends that group with `ok` false or null respectively. True represents only a successful return.
 
 For each FT call supply independent `akm`, `wpa`, `driverAkm` and `openAuth` samples [as above](#rehearse-a-switch-change). Read `steps` in order. `security_off` is an explicit off request. `forced_disable` means a known enable was suppressed by the later reads. Even an unknown request can be suppressed if both reads establish the guard. `ifDriverSucceeds` describes a conditional contribution only. Effective state, application, advertisement and client outcomes stay null. [Synthetic regressions](../tests/lab-ft.js) include divergent requests, partial writes and failed reads.
+
+### Compare two wired BSSes
+
+**A domain match is a weak prerequisite on these builds.** The inspected driver supplies the same literal ID wherever it calls its Mobility Domain element writer. Even unrelated WLANs can therefore produce an equal ID. Check a specific client BSS on each of two known wired APs. Compare the ID and the advertised FT suites independently.
+
+| TL-XAP3000GI-PoE in wired FIT mode | Static driver evidence | Hardware |
+| --- | --- | --- |
+| V1.0 1.0.13 Build 20211209 Rel.59759 | All six direct calls pass `0x0041`. Beacon and probe response both gate the write on per-BSS state. | E43 untested |
+| 易展版 V2.0 1.0.3 Build 20230209 Rel.37843 | Independently traced the same literal at all six calls and the same two advertisement gates. | E43 untested |
+
+The writer emits element 54 with a three-octet body. The first two octets carry the ID (`41 00` on these little-endian builds). The last octet carries capability and policy separately. The reviewed beacon and probe response branches pass zero there after the open-authentication check. Compare both ID octets even when policy differs. A different observed ID warrants checking the exact image, BSS and actual writer.
+
+| Transition | What survives and what needs checking |
+| --- | --- |
+| FT or security change | The literal resides in the driver code. A successful setter can adjust suites, set the per-BSS enable flag and request a beacon update, in that order. The [WLAN replay](#replay-a-wlan-rebuild) explains why a cached request cannot establish either advertised field. |
+| Driver object replacement | Deletion detaches and frees the FT component. Creation clears the new component's enable flag. An allocated service slot, name change or reload alone cannot establish that the driver replaced the object. A fresh enable and the advertisement checks still matter. |
+| Wired reconnect | The same writer would still supply the literal on the same image. No unconditional object recreation, preservation of the old flag or successful replay on every rejoin was established. Recheck the BSS and both advertised fields. |
+
+**Refresh can be skipped.** Both drivers set a separate temporary marker around the beacon update request and clear it on return. The request path checks whether the virtual AP is running and can return early. When the beacon update handler sees the marker it takes a rebuild branch using the same body builder as initial beacon allocation. Whether the callback ran in time and a fresh frame went on air remains unknown.
+
+The trace ends at the local writer. The reviewed R5010 settings, element 87 switch path and Join flags supply no verified way to choose or read back this ID. The opaque settings tail remains unresolved. A controller mapping needs evidence linking a specific field through the AP receiver to an active writer or independent BSS readback. No R488, AC100 or adjacent firmware behavior fills that gap.
+
+#### Two-AP rehearsal
+
+Use synthetic data only. The command selects the first build and `peer` selects the second. Each side accepts the [existing setup events](#replay-a-wlan-rebuild). The whole input is limited to 4,096 bytes with 1–16 events per side.
+
+```sh
+node tools/lab.js roam-setup r5010 xap3000gi-v1-20211209 <<'JSON'
+{
+  "peer":"xap3000gi-v2-20230209",
+  "pair":[
+    {"sharedR":1,"events":[
+      {"event":"reload","security":{"mode":"rsn_psk","akmWrite":true,"wpaWrite":true,
+        "akm":2,"wpa":2,"driverAkm":2,"openAuth":false}},
+      {"event":"beacon","mdie":[65,0,0],"akms":[[0,15,172,2],[0,15,172,4]]}
+    ]},
+    {"events":[
+      {"event":"probeResponse","mdie":[65,0,0],"akms":[[0,15,172,4]]}
+    ]}
+  ]
+}
+JSON
+```
+
+Expect `domain: match` and `suite: shared`. Change the last selector type from 4 (FT-PSK) to 3 (FT-802.1X) for `disjoint` or to 2 (ordinary PSK) for `missing`. The domain still matches. Append a `rejoin` event to the second side to make only its sample stale.
+
+- One `beacon` or `probeResponse` represents a single synthetic frame. Supply only the three-byte `mdie` body and the complete list of up to 16 four-byte RSN AKM selectors in `akms`. An empty array declares known absence. Omission or null means unknown. Never supply full packets, network identifiers or RSN payloads.
+- Use contemporaneous observations from one uninterrupted configuration on each side. Each setup event invalidates earlier samples on that side, even if a handler skipped a write. Use `vdevCreate` only for known driver object creation. Use `rejoin` or `gap` to discard earlier samples and cached setup knowledge. These are evidence boundaries with no assumed timeout or AP reset.
+- The latest frame stands alone. Conflicting IDs or recognized FT suite sets within one window make that side `inconsistent` until a new window. The summary compares each ID to its exact writer independently. Two equal unexpected IDs can both differ from the firmware trace. Supplied IDs stay private.
+- `shared` requires a common FT-PSK or FT-802.1X selector. Other recognized FT suites alone remain `unreviewed`. `missing` means a complete list contains no recognized FT selector. A predicted suite addition never supplies an observation. The rehearsal leaves effective state, actual advertisements, negotiation and client outcome unknown. Follow [E43](testing.md#ft-after-a-wlan-rebuild) for independent checks.
 
 ### Rehearse exact change and restore
 

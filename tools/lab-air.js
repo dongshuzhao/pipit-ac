@@ -4,6 +4,7 @@
 'use strict';
 const fs = require('node:fs');
 const {crc32} = require('node:zlib');
+const {domainId,ftSelector} = require('./lab-ft');
 
 const maxBytes=16*1024*1024, maxFrames=100000, maxEntries=4096;
 function check(ok) { if (!ok) throw Error(); }
@@ -62,8 +63,7 @@ function ftSuite(b) {
   p+=2;
   check(pairwise && n && p+4*n<=b.length);
   let ft=0;
-  for (let i=0;i<n;i++,p+=4)
-    if (b.readUIntBE(p,3)===0x000fac && [3,4,9,13,16,17,19].includes(b[p+3])) ft=b[p+3];
+  for (let i=0;i<n;i++,p+=4) ft=ftSelector(b,p) || ft;
   if (p<b.length) p+=2;
   if (p<b.length) p+=2+16*b.readUInt16LE(p);
   check(p===b.length || p+4===b.length);
@@ -79,7 +79,7 @@ function elements(b,p) {
     if (id===70) { check(d.length===5); info.k=!!(d[0]&2); }
     if (id===127) { check(d.length); info.v=d.length>=3 && !!(d[2]&8); }
     if (id===48) Object.assign(info,ftSuite(d));
-    if (id===54) { check(d.length===3); info.domain=d.readUInt16LE(0); }
+    if (id===54) { check(d.length===3); info.domain=domainId(d); }
     if (id===55) info.ftie=d;
   });
   if (info[55]) {

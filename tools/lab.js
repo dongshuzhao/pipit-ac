@@ -411,7 +411,7 @@ function roamingJoin(input) {
     eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
 }
 
-// The changed-switch subscriber and a separate one-BSS FT event replay.
+// Changed-switch subscriber, single BSS FT replay and two-BSS comparison.
 // Missing information stays unknown. Do not substitute a WLAN template,
 // the Join flags or the first security read for a later driver read.
 const setupLimit=4096;
@@ -422,6 +422,8 @@ function roamingSetup(input,build) {
   if (!input.length) return {status:'missing'};
   let plan;
   try { plan=JSON.parse(input); } catch { return unsupported; }
+  if (plan?.pair!==undefined)
+    return require('./lab-ft').compareFt(plan,build,setup,setupFor(plan.peer));
   if (plan?.events!==undefined) return require('./lab-ft').replayFt(plan,build,setup);
   return inspectSetup(plan,build,setup);
 }
