@@ -62,6 +62,15 @@ module.exports = (run,secret)=>{
     assert.equal(differences['hardware.v'],undefined);
   }
   assert.deepEqual(cli(other,stub).differences['btm.refusal'],[null,'pending_can_retry']);
+  const wifi5='ap1200gi-v3-20200812';
+  assert.deepEqual(cli(wifi5),index.byId.get(wifi5));
+  assert.equal(describe(wifi5).setup,null);
+  assert.equal(describe(wifi5).join,null);
+  assert.equal(describe(wifi5).hardware.v,null);
+  const btm=cli(wifi5,standard).differences;
+  assert.deepEqual(btm['btm.path'],['radio_countdown','ac_first_three']);
+  assert.deepEqual(btm['btm.refusal'],['wnm_default_return','pending_can_retry']);
+  assert.deepEqual(describe(other,wifi5).differences['btm.refusal'],[null,'wnm_default_return']);
   assert.deepEqual(describe(edition,other).differences['ft.domainWriter'],[0x0041,null]);
   assert.deepEqual(describe(edition,other).differences['ft.rsnWriter'],['xap3000gi_generated',null]);
   assert.equal(describe(standard,edition).sameProductAndRevision,false);

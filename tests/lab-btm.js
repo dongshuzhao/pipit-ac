@@ -2,18 +2,125 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {btmPath,btmRefusal,replayBtm,limit}=require('../tools/lab-btm');
+const ap1200='ap1200gi-v3-20200812';
+const encode=p=>Buffer.from(JSON.stringify(p));
+const bad={status:'unsupported'};
+
+function ap1200Tests(run,secret,xaps) {
+  const args=['roam-btm','r5010',ap1200];
+  assert.equal(btmPath(ap1200),'radio_countdown');
+  assert.equal(btmRefusal(ap1200),'wnm_default_return');
+  const row={localAp:true,radio:2,maxRadios:2,channels:[36,14,149,52,100,165],
+    context:'fresh_ac',rowDelivered:true,stationReady:true,configReady:true,
+    stationBtm:true,vEnabled:true,radioBtm:true,bssInRange:true,exclusionEnabled:false};
+  const replay=patch=>replayBtm(encode({...row,...patch}),ap1200);
+  const off={event:'policy',signalRemoval:false,rateRemoval:false};
+  const candidates=[{operatingClass:115,phy:9,preference:128},{operatingClass:81,phy:7,preference:128},
+    {operatingClass:125,phy:9,preference:128}];
+  const request={mode:3,disassociationTimer:0,validityInterval:255,candidates};
+  const ready={status:'simulated',stage:'builder',storedCandidates:6,projectedRequest:request,
+    exclusionOnReturn:false,sender:null,countdown:null,action8:null,policyCheck:null,
+    responseMarker:null,finishWouldMarkSuccess:null,observedRequest:null,matchedResponse:null,
+    targetReassociation:null,serviceContinuity:null};
+  const pending={...ready,stage:'pending',sender:'submitted',countdown:3};
+  for (const radio of [1,2]) {
+    const band={radio,bssInRange:radio===2?true:undefined};
+    const steps=(...events)=>replay({...band,events});
+    assert.deepEqual(steps(),ready);
+    for (const size of [1,2,3,4,5,6]) {
+      const result=replay({...band,channels:row.channels.slice(0,size)});
+      assert.deepEqual(result,{...ready,storedCandidates:size,projectedRequest:{
+        ...request,mode:size===2?2:3,candidates:candidates.slice(0,size)}});
+    }
+    assert.deepEqual(replay({...band,channels:[52,165,169]}).projectedRequest.candidates,
+      [{operatingClass:0,phy:9,preference:128},candidates[2],{operatingClass:0,phy:0,preference:128}]);
+    assert.deepEqual(steps('submitted'),pending);
+    assert.deepEqual(steps('buffer_failed'),{...pending,sender:'buffer_failed'});
+    // The sender result does not guard the counter write. No response is
+    // necessary to reach the local check and no pass invokes a retry.
+    const passes=['pass','pass','pass'];
+    const checked={...pending,stage:'removal_check',policyCheck:'countdown',countdown:1};
+    const closed={...checked,stage:'removal_disabled',countdown:0};
+    assert.deepEqual(steps('submitted',...passes),checked);
+    assert.deepEqual(steps('submitted',...passes,off),closed);
+    assert.deepEqual(steps('buffer_failed',...passes,off),{...closed,sender:'buffer_failed'});
+    // The ordinary dispatcher has no status reader. A gap in status alone
+    // does not imply a gap in our observations of the radio countdown.
+    for (const status of [0,1,8,null,undefined]) {
+      const response={event:'action8',status};
+      const local={...pending,action8:'default_return'};
+      const trace=['submitted',response];
+      assert.deepEqual(steps(...trace),local);
+      assert.deepEqual(steps(...trace,'held'),local);
+      assert.deepEqual(steps(...trace,'pass','held'),{...local,countdown:2});
+      assert.deepEqual(steps('submitted','pass','pass',response),{...local,countdown:1});
+      assert.deepEqual(steps(...trace,'gap'),{...local,stage:'unknown',countdown:null});
+      if (status==null) continue;
+      const cli=run(args,encode({...row,...band,events:[...trace,...passes,off]}));
+      assert.equal(cli.status,0);
+      assert.deepEqual(JSON.parse(cli.stdout),{...closed,action8:'default_return'});
+    }
+    assert.deepEqual(steps('submitted',...Array(11).fill('held'),...passes,off),closed);
+    const unresolved={...checked,stage:'later_policy',countdown:null};
+    for (const signalRemoval of [true,null,undefined])
+      assert.deepEqual(steps('submitted',...passes,{...off,signalRemoval}),unresolved);
+    for (const rateRemoval of [true,null,undefined])
+      assert.deepEqual(steps('submitted',...passes,{...off,rateRemoval}),radio===2?unresolved:closed);
+    for (const gate of ['stationBtm','vEnabled','radioBtm']) {
+      const fallback={...ready,stage:'removal_check',projectedRequest:null,policyCheck:'immediate'};
+      assert.deepEqual(replay({...band,[gate]:false}),fallback);
+      assert.deepEqual(replay({...band,[gate]:false,events:[off]}),{...fallback,stage:'removal_disabled'});
+    }
+  }
+  for (const [patch,stage] of [[{localAp:false},'other_ap'],[{radio:3},'radio_out_of_range'],
+    [{channels:[]},'no_selection'],[{rowDelivered:false},'handoff_failed'],
+    [{stationReady:false},'no_station'],[{configReady:false},'no_config'],
+    [{context:'other'},'outside_ac_path'],[{context:'overlap'},'unknown'],
+    [{radio:3,maxRadios:3},'unknown'],[{bssInRange:false},'bss_out_of_range']]) {
+    const result=replay(patch);
+    assert.equal(result.stage,stage);
+    assert.equal(result.projectedRequest,null);
+    assert.equal(result.countdown,null);
+  }
+  for (const field of Object.keys(row).filter(k=>k!=='exclusionEnabled'))
+    for (const value of [null,undefined]) assert.equal(replay({[field]:value}).stage,'unknown');
+  assert.equal(replay({configReady:false}).storedCandidates,6);
+  assert.equal(replay({stationReady:false}).storedCandidates,null);
+  assert.deepEqual(replay({exclusionEnabled:null}),{...ready,exclusionOnReturn:null});
+  assert.equal(replay({rowDelivered:false,exclusionEnabled:true}).exclusionOnReturn,true);
+  assert.equal(replay({localAp:false,exclusionEnabled:true}).exclusionOnReturn,null);
+  assert.equal(replay({channels:[],exclusionEnabled:true}).exclusionOnReturn,null);
+  assert.deepEqual(replay({events:['submitted'],exclusionEnabled:true}),{...pending,exclusionOnReturn:true});
+  for (const build of xaps) assert.deepEqual(replayBtm(encode(row),build),bad);
+  for (const events of [['pass'],['submitted','submitted'],['submitted','timeout'],['submitted','queued'],
+    ['submitted','finish'],['submitted','pass',off],['submitted','pass','pass','pass','pass'],
+    ['submitted',{event:'action8',status:9}],['submitted',{event:'action8',status:1,token:secret}],
+    [{event:'policy',signalRemoval:1}],['submitted',...Array(16).fill('held')],[null]])
+    assert.deepEqual(replay({events}),bad);
+  for (const patch of [{channels:Array(7).fill(1)},{channels:[256]},{radio:0},{rowDelivered:1},
+    {stationMask:3},{station:secret},{events:['submitted',{source:'current',handlerReady:true,status:1}]}])
+    assert.deepEqual(replay(patch),bad);
+  assert.equal(replayBtm(Buffer.from(JSON.stringify(row).padEnd(limit)),ap1200).stage,'builder');
+  for (const input of [JSON.stringify(row).padEnd(limit+1),encode({...row,token:secret}),'[']) {
+    const cli=run(args,input);
+    assert.equal(cli.status,2);
+    assert.deepEqual(JSON.parse(cli.stdout),bad);
+  }
+  assert.deepEqual(JSON.parse(run(args,'').stdout),{status:'missing'});
+  assert.equal(run(['roam-btm','r488',ap1200],encode(row)).status,1);
+}
 
 module.exports=function tests(run,secret,builds) {
+  ap1200Tests(run,secret,builds);
   // One selected station row, ordered by the AC. None of the AP-local
   // conditions below can be recovered from the selection itself.
   const fixture={localAp:true,radio:1,maxRadios:2,channels:[36,1,149,52,100,14],
     stationFound:true,context:'fresh_ac',stationMask:3,vEnabled:true,servingBss:true,events:[]};
-  const encode=p=>Buffer.from(JSON.stringify(p));
+  assert.deepEqual(replayBtm(encode(fixture),ap1200),bad);
   const accepted={source:'current',handlerReady:true,status:0};
   const refused={...accepted,status:1};
   const candidates=[{operatingClass:115,preference:255},{operatingClass:81,preference:254},
     {operatingClass:125,preference:253}];
-  const bad={status:'unsupported'};
   const off={event:'timeout',signalRemoval:false,rateRemoval:false};
   const reset={event:'reset',post:'disabled'};
   const [gi,panel,standard,edition]=builds;
@@ -187,7 +294,7 @@ module.exports=function tests(run,secret,builds) {
   }
   assert.deepEqual(JSON.parse(run(args,'').stdout),{status:'missing'});
   for (const unreviewed of ['xap1800gi-v1-20220704',panel+'-other',
-    'ap1200gi-v3-20200812',gi+'-other',secret]) {
+    ap1200+'-other','ap306i-v3-20200813',gi+'-other',secret]) {
     assert.equal(btmPath(unreviewed),null);
     assert.equal(btmRefusal(unreviewed),null);
     assert.deepEqual(replayBtm(encode(fixture),unreviewed),bad);

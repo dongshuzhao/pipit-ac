@@ -9,7 +9,7 @@ This is a summary of static firmware inspection, the stock Smart Roaming page an
 | Mechanism | Stock evidence | Advertisement or action to look for | What would establish the outcome |
 | --- | --- | --- | --- |
 | 802.11k Neighbor Report | Separate k switch. The [named XAP path](#how-a-wired-xap-answers-a-neighbor-request) can select five entries from an AP-local inventory. [Omitted and empty names](#omitted-and-empty-ssid-elements) can reach a different source. | Check the specific Neighbor Report capability and a matched request and response. A beacon measurement or an AC steering result is insufficient. | Verify a usable entry for the second AP. Another BSSID can belong to the same AP. The client can stay on the first AP. |
-| 802.11v BSS Transition Management (BTM) | Separate v switch. The [wired XAP request path](#how-a-wired-xap-initiates-btm) can use the first three entries from an AC selection. [Refusal leaves retries possible](#what-ends-an-ac-request-after-refusal). | Check BSS Transition capability and distinguish query, request and matching response, including rejection. | Record acceptance separately from subsequent association at the proposed target and recovery of client traffic. A forced disconnect or later move alone cannot establish BTM. |
+| 802.11v BSS Transition Management (BTM) | The [wired XAPs](#how-a-wired-xap-initiates-btm) can [retry after refusal](#what-ends-an-ac-request-after-refusal). On [AP1200GI V3](#btm-on-ap1200gi-v3) the ordinary action handler ignores the response and a separate countdown can reach a removal check. | Check BSS Transition capability and distinguish query, request and matching response, including rejection. | Record acceptance separately from subsequent association at the proposed target and recovery of client traffic. A forced disconnect or later move alone cannot establish BTM. |
 | 802.11r Fast Transition (FT) | Separate r switch. The [XAP setup paths](#per-bss-setup) include a no-op and a security-dependent setter. R5010 warns about models missing a Join flag. | [Compare both BSSes](#compare-two-wired-bsses) for a common Mobility Domain ID and FT authentication suite. Look for FT authentication or over-the-DS FT exchange and the corresponding reassociation. | Verify successful FT reassociation on the target and measure independent service continuity. A shared SSID, short outage or ordinary reassociation is insufficient. |
 
 Use the [E22 movement baseline](testing.md#e22--roaming-baseline) for AP and band changes. A mesh link describes backhaul. 易展 pairing and its automatic roaming setting do not establish client k/v/r behavior. A mirrored Ethernet CAPWAP capture can show transport activity but cannot supply over-the-air management frames. Missing, protected, off-channel or truncated evidence leaves the result unknown.
@@ -23,7 +23,7 @@ Scope is limited to the [listed firmware revisions](compatibility.md). An export
 | R488 and R5010 stock controllers | Both registries include roaming control, trigger and result (87–89), NDP and RRM neighbor data (92–93) and silence parameters (157). R5010 separates neighbor selection from control. | The 36-byte layout below is checked only for R5010. A result or neighbor list does not identify a BTM exchange or k report. |
 | R488 compared with R5010 | Station roaming report and trigger control (123–124) and enhanced AP neighbor control and list (135–136) appear in the R488 inventory. | These entries were absent from the examined R5010 table. Do not substitute one generation's registry for another. |
 | XAP1800GI V1 standard | Registers 87, 89, 92 and 93. The k/v/r setup callbacks, neighbor request, beacon and BTM paths are present. | Static inspection of 1.0.9. No 155 or 157 entry. No radio or 1.0.11 behavior established. |
-| AP1200GI V3 | Registers 87, 89, 92 and 93. Its 89 reader and 93 writer use the same record shapes described in [protocol notes](protocol.md#neighbor-telemetry). | Different control layout and 88 preparation. No XAP strategy or physical k/v/r support inferred. |
+| AP1200GI V3 | Registers 87, 89, 92 and 93. Its 89 reader and 93 writer use the same record shapes described in [protocol notes](protocol.md#neighbor-telemetry). | Different control layout, 88 preparation and [BTM handling](#btm-on-ap1200gi-v3). No XAP strategy or physical k/v/r support inferred. |
 | XAP3000GI V1 standard and V2 易展版 | Both register 87, 89, 92 and 93. Both have neighbor request/response, beacon request, BTM request/response and 11r setup paths. Both declare mesh. | Only V2 among this pair registers scan start (155) and roaming silence (157). Revision and firmware also differ, so the edition alone cannot explain this. |
 | XAP1807GC-PoE/DC V1 standard | Same four common registrations and k/v/r routine families. Diagnostics distinguish each band's trigger and removal fields. | No 155 or 157 in this table. This does not rule out AP-local behavior. |
 | 7AP5100HI V1 易展版 | Existing analysis confirms 155 and 157. | Scan and silence support cannot establish k/v/r or multi-link FT. No verified per-feature report here. |
@@ -153,7 +153,7 @@ node tools/lab.js roam-profiles xap3000gi-v1-20211209 xap3000gi-v2-20230209
 
 With no argument the tool lists all registry records. One ID returns its record. Two IDs return each changed evidence field as a pair ordered left to right. For XAP1800GI the expected writer flag 18 changes from `false` to `null`, and the FT path from `ft_stub` to `null`. This means **less evidence** about the later build.
 
-The two-ID comparison also checks host-only evidence. All four [reviewed XAP builds](#how-a-wired-xap-initiates-btm) agree on `btm.path` (`ac_first_three`) and `btm.refusal` (`pending_can_retry`). Both fields change to `null` for XAP1800GI 1.0.11. The XAP3000GI pair agrees on Join, setup, the [driver's fixed domain ID](#compare-two-wired-bsses) (`ft.domainWriter` is 65) and the [generated RSN list](#rsn-selectors-after-a-wlan-change) (`ft.rsnWriter` is `xap3000gi_generated`). It differs on [Neighbor Report replies](#how-a-wired-xap-answers-a-neighbor-request) (`neighborReply.empty` is `empty_suppressed` versus `token_only_possible`). Unreviewed paths remain null. The lab keeps these driver branches separate from LuCI's compatibility preview and hardware results.
+The two-ID comparison also checks host-only evidence. All four [reviewed XAP builds](#how-a-wired-xap-initiates-btm) agree on `btm.path` (`ac_first_three`) and `btm.refusal` (`pending_can_retry`). [AP1200GI V3 1.0.4](#btm-on-ap1200gi-v3) has `radio_countdown` and `wnm_default_return` respectively. Both fields change to `null` for XAP1800GI 1.0.11. The XAP3000GI pair agrees on Join, setup, the [driver's fixed domain ID](#compare-two-wired-bsses) (`ft.domainWriter` is 65) and the [generated RSN list](#rsn-selectors-after-a-wlan-change) (`ft.rsnWriter` is `xap3000gi_generated`). It differs on [Neighbor Report replies](#how-a-wired-xap-answers-a-neighbor-request) (`neighborReply.empty` is `empty_suppressed` versus `token_only_possible`). Unreviewed paths remain null. The lab keeps these driver branches separate from LuCI's compatibility preview and hardware results.
 
 | Evidence | How the comparison works |
 | --- | --- |
@@ -1372,6 +1372,64 @@ Expect `finished`, `timer` set to `removed`, `markerAtFinish` set to `refused` a
 
 The tool reads up to 4,096 JSON bytes plus an overflow check, with at most 16 events. Unknown fields, malformed data and invalid transitions return `unsupported`. Empty input returns `missing`. Both use exit 2. A bounded rehearsal returns `simulated` and exit 0. Keep identifiers and captures out of this input.
 
+## BTM on AP1200GI V3
+
+**A quiet outcome is possible, but the refusal does not cause it.** This static trace covers wired FIT **TL-AP1200GI-PoE V3.0 1.0.4 Build 20200812 Rel.43255** with a fresh selection from **TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n**. Both radio implementations have a countdown that can reach a weak-client removal check without resending BTM. With the relevant removal switches off that check cannot remove the client. Neither a refusal-driven stop nor protection from separate steering work is established. Keep live steering disabled. Join, switch readback and [E42 on hardware](testing.md#btm-after-refusal) remain unverified.
+
+### From selection to the radio
+
+1. **Receive 89.** With nonempty station and AP tables, `cwvendor_roam_result_parse` and `cwvendor_roam_result_setData` resolve the current AP index and compare its address with the local AP. The local branch needs a radio in range and a nonempty selection for this station. It passes the station and ordered BSSID/channel pairs to the radio, converting the one-based index to zero-based. Radio 1 selects 2.4 GHz and 2 selects 5 GHz. Keep other APs and other-radio list work separate.
+2. **Find the station.** After allocation and delivery, both radio handlers require a matching station record of type 1. They copy up to six pairs before checking for the per-radio configuration. Missing configuration can therefore leave a stored list. No request follows from that copy alone.
+3. **Choose the branch.** Both test the stored station BTM capability, effective v setting (87 offset 1) and radio BTM enable bit. Each radio configuration handler derives that bit from the v setting. Check actual state at selection independently of any requested change. With a nonempty list, a failed capability or enable check leads directly to the weak-client check. The 5 GHz sender also needs a serving interface index below 16. The 2.4 GHz branch has no corresponding index test. The AP reads 87 as 20 individual octets and four words. The XAP strategy interpretation cannot be applied here.
+4. **Build the request.** Each sender takes the first three pairs at most, in order. WNM action 7 uses a driver dialog token, zero disassociation timer and validity interval 255. Mode is `2 | (count & 1)` after the cap. With two entries the preferred-list bit is clear even though the sender writes both entries. One or three give mode 3. Each element 52 has preference 128. For channels below 15 the class is 81, for 36–48 it is 115 and for 149–165 it is 125. PHY is 7 below 15 and 9 for 36–165. Other values in each mapping stay zero. These comparisons provide no regulatory or target validation.
+5. **Leave work pending.** Both callers write 3 to the station countdown when the sender returns, even after a management buffer allocation failure. A failure delivering the row to the radio occurs earlier. Submission cannot establish transmission.
+
+**Separate exclusion.** After the local row handoff, even if it fails, a nonzero effective `blacklist_time` (87 offset 19) requests a serving-radio list addition. Zero skips it. This operation is independent of the weak-client switches. Installation, duration, subsequent admission and continued service require separate evidence.
+
+### Refusal and pending work on AP1200GI
+
+**The ordinary response path ends at dispatch.** In each radio, the AP management classifier routes action frames by category with the high bit masked. The action table starts with a default return. Registration replaces entries including radio measurement (5) but leaves WNM (10) at that return. A BTM Response (action 8) reaching this dispatcher gets no token, status or target check. Acceptance and refusal both leave the countdown unchanged. No handler connecting this response to a finish, reset or cancellation of the 89 work was found. The service's separate post-association BTM timer has no established connection to this selection.
+
+**Count only eligible visits.** A separately enabled periodic worker must run through its timer, queue and FIT dispatch. Follow the same type 1 station with a nonzero association ID, valid configuration, usable signal sample and, on 5 GHz, a serving interface. The countdown test also needs a retained candidate list, an idle report countdown and no removal holdoff. Earlier work can defer the test or clear the list without clearing the pending byte. Neither a timer setting nor elapsed time proves a visit.
+
+| Evidence in order | Effect on this work |
+| --- | --- |
+| First and second eligible visits | Decrement 3 to 2 and 2 to 1. No resubmission. |
+| Third eligible visit | Enter the weak-client check at 1 and decrement on return. No comparison with a BTM status. |
+| 2.4 GHz weak-client check | The effective signal removal switch (87 offset 5) gates removal at or below the adjusted signal threshold. This helper does not consult a rate removal switch. |
+| 5 GHz weak-client check | Signal removal (offset 12) and rate removal (offset 15) are independent. Either the signal test or a nonzero measured rate below its threshold can qualify with the corresponding switch enabled. |
+
+A fresh Beacon Measurement Report can take another path. The worker checks a separate FIT flag and report upload enable. Both must be set for that report branch to go toward the AC. Otherwise a local decision can reach the sender again and reload 3. R5010 delivery of those settings, a new AC selection and overlap with the original countdown remain unresolved. A second request alone cannot identify its cause. There is no verified guarantee of voluntary behavior.
+
+### Rehearse an AP1200GI request
+
+```sh
+node tools/lab.js roam-btm r5010 ap1200gi-v3-20200812 <<'EOF'
+{
+  "localAp": true, "radio": 2, "maxRadios": 2, "channels": [36, 149, 52, 100],
+  "context": "fresh_ac", "rowDelivered": true, "stationReady": true, "configReady": true,
+  "stationBtm": true, "vEnabled": true, "radioBtm": true, "bssInRange": true,
+  "exclusionEnabled": false,
+  "events": ["submitted", {"event":"action8","status":1}, "pass", "pass", "pass",
+             {"event":"policy","signalRemoval":false,"rateRemoval":false}]
+}
+EOF
+```
+
+Expect four stored pairs, three projected candidates with classes 115, 125 and 0, `action8` set to `default_return` and `removal_disabled` with countdown 0. Replace status 1 with 0 or omit the action entirely. All three reach the same policy decision. Stop just after the response to see 3 pending. Use radio 1 without `bssInRange` for 2.4 GHz.
+
+Supply one fresh local row and independent observations in order. `rowDelivered` includes allocation and delivery to the radio handler. Use false only for a failure before handler entry. `stationReady` includes the type check. `exclusionEnabled` supplies the separate list condition. `exclusionOnReturn` predicts only the attempt. The [input size and event bounds](#rehearse-a-btm-request) also apply here.
+
+| Event | Evidence supplied by the fixture |
+| --- | --- |
+| `submitted` or `buffer_failed` | Sender reached management submission or returned after allocation failed. Both start the countdown. |
+| `action8` with optional status 0–8 | The response reaches ordinary WNM dispatch. Status 0 represents acceptance, 1–8 refusal and omission an unknown value. No match or stored marker is assumed. |
+| `pass` or `held` | The same station reached the pending test or independently stayed behind a holdoff without new work. |
+| `policy` | Effective switches at the immediate or countdown check. If a relevant switch is enabled or unknown, `later_policy` leaves the outcome unresolved. |
+| `gap` | Lost ordering, possible replacement work or lost station context. The remaining count is unknown. |
+
+Omit unknown inputs. Do not supply captures or identifiers. The observed request, matched response, target reassociation and service continuity stay unknown even when the local count reaches zero.
+
 ## Passive management-frame analyzer
 
 Use a private, already collected management-frame capture from an isolated wired AP trial. The tool cannot identify an installation, vendor, model, SSID, wired uplink or capture channel coverage. Scope the input locally to the intended APs and client before interpreting aggregate counts. Standard and 易展 APs are both in scope when connected by Ethernet. Mesh operation remains deferred.
@@ -1454,5 +1512,5 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
 3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab replays XAP station updates and compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
-4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. The [restore rehearsal](#rehearse-exact-change-and-restore) checks byte preservation and the [FT replay](#replay-a-wlan-rebuild) traces local setup attempts. The [Neighbor Report replay](#rehearse-a-neighbor-report-reply) starts from a supplied inventory. The [BTM rehearsal](#rehearse-a-btm-request) follows an AC selection through the local response, timeout, finish and reset checks. Prioritize wired peer inventory and freshness, independent readback, recovery after WLAN changes, safe cancellation on refusal and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
+4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. The [restore rehearsal](#rehearse-exact-change-and-restore) checks byte preservation and the [FT replay](#replay-a-wlan-rebuild) traces local setup attempts. The [Neighbor Report replay](#rehearse-a-neighbor-report-reply) starts from a supplied inventory. The BTM rehearsals follow an AC selection through the [XAP response and timeout checks](#rehearse-a-btm-request) or the [AP1200GI radio countdown](#rehearse-an-ap1200gi-request). Prioritize wired peer inventory and freshness, independent readback, recovery after WLAN changes, safe cancellation on refusal and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
 5. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Use that evidence to guide opt-in implementation. Test the resulting Pipit build independently against [E41–E44](testing.md#wired-roaming-validation) for the first stable release. Record standard and 易展 results separately.

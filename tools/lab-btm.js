@@ -9,7 +9,9 @@ const limit=4096;
 // evidence for selection, response handling or a timeout lookup failure.
 const ac={path:'ac_first_three',refusal:'pending_can_retry'};
 const ac1800={...ac,timeoutLookupTraced:true};
+const ap1200={path:'radio_countdown',refusal:'wnm_default_return'};
 const profiles=new Map([
+  ['ap1200gi-v3-20200812',ap1200],
   ['xap1800gi-v1-20211202',ac1800],
   ['xap1807gc-v1-20211202',ac1800],
   ['xap3000gi-v1-20211209',ac],
@@ -18,6 +20,96 @@ const profiles=new Map([
 const btmPath=build=>profiles.get(build)?.path ?? null;
 const btmRefusal=build=>profiles.get(build)?.refusal ?? null;
 const timeoutMiss=e=>e==='timeout_no_state' || e==='timeout_no_work';
+const rowFields={
+  localAp:flag,radio:x=>byte(x) && x>0,maxRadios:x=>byte(x) && x>0,
+  channels:x=>Array.isArray(x) && x.length<=6 && x.every(byte),
+  context:x=>['fresh_ac','other','overlap'].includes(x)
+};
+
+// Both AP1200GI radios use these comparisons on the selected channel byte.
+// An unmapped field stays zero. This is not a regulatory check.
+function ap1200Candidate(channel) {
+  const operatingClass=channel<15 ? 81 : channel>=36 && channel<=48 ? 115 :
+    channel>=149 && channel<=165 ? 125 : 0;
+  const phy=channel<15 ? 7 : channel>=36 && channel<=165 ? 9 : 0;
+  return {operatingClass,phy,preference:128};
+}
+
+function ap1200Event(e) {
+  if (typeof e==='string') return ['submitted','buffer_failed','pass','held','gap'].includes(e);
+  if (e?.event==='action8') return fields(e,{event:x=>x==='action8',status:x=>byte(x) && x<=8});
+  return e?.event==='policy' && fields(e,{event:x=>x==='policy',signalRemoval:flag,rateRemoval:flag});
+}
+
+// One fresh local row. The station counter belongs to the radio's periodic
+// checks. It is independent of the XAP service's submission/timer sequence.
+function replayAp1200(p,bad) {
+  if (!fields(p,{...rowFields,rowDelivered:flag,stationReady:flag,configReady:flag,
+    stationBtm:flag,vEnabled:flag,radioBtm:flag,bssInRange:flag,exclusionEnabled:flag,
+    events:x=>Array.isArray(x) && x.length<=16 && x.every(ap1200Event)
+  })) return bad;
+  const out={status:'simulated',stage:'unknown',storedCandidates:null,projectedRequest:null,
+    exclusionOnReturn:null,sender:null,countdown:null,action8:null,policyCheck:null,
+    responseMarker:null,finishWouldMarkSuccess:null,observedRequest:null,matchedResponse:null,
+    targetReassociation:null,serviceContinuity:null};
+  const stop=stage=>({...out,stage});
+  if (!p.channels) return out;
+  if (!p.channels.length) return stop('no_selection');
+  if (p.localAp==null) return out;
+  if (!p.localAp) return stop('other_ap');
+  if (p.radio==null || p.maxRadios==null) return out;
+  if (p.radio>p.maxRadios) return stop('radio_out_of_range');
+  if (p.radio>2 || !p.context || p.context==='overlap') return out;
+  if (p.context!=='fresh_ac') return stop('outside_ac_path');
+  // This predicts a separate list operation on return, including after a
+  // failed delivery. It says nothing about installation or disconnection.
+  out.exclusionOnReturn=p.exclusionEnabled ?? null;
+  if (p.rowDelivered==null) return out;
+  if (!p.rowDelivered) return stop('handoff_failed');
+  if (p.stationReady==null) return out;
+  if (!p.stationReady) return stop('no_station');
+  out.storedCandidates=p.channels.length;
+  if (p.configReady==null) return out;
+  if (!p.configReady) return stop('no_config');
+  const five=p.radio===2;
+  const gates=[p.vEnabled,p.stationBtm,p.radioBtm];
+  if (gates.includes(false)) {
+    out.stage='removal_check';
+    out.policyCheck='immediate';
+  } else {
+    if (gates.some(x=>x==null) || (five && p.bssInRange==null)) return out;
+    if (five && !p.bssInRange) return stop('bss_out_of_range');
+    const candidates=p.channels.slice(0,3).map(ap1200Candidate);
+    out.projectedRequest={mode:2|(candidates.length&1),disassociationTimer:0,validityInterval:255,candidates};
+    out.stage='builder';
+  }
+  for (const e of p.events ?? []) {
+    if (e==='gap') return {...out,stage:'unknown',countdown:null};
+    if (out.stage==='builder' && (e==='submitted' || e==='buffer_failed')) {
+      // The caller writes three on return even if buffer allocation failed.
+      out.sender=e;
+      out.countdown=3;
+      out.stage='pending';
+    } else if (out.stage==='pending' && e.event==='action8') {
+      // The ordinary action dispatcher returns without reading status.
+      out.action8='default_return';
+    } else if (out.stage==='pending' && e==='held') {
+      continue;
+    } else if (out.stage==='pending' && e==='pass') {
+      if (out.countdown>1) out.countdown--;
+      else {
+        out.stage='removal_check';
+        out.policyCheck='countdown';
+      }
+    } else if (out.stage==='removal_check' && e.event==='policy') {
+      // Only the 5 GHz helper also tests the rate removal switch.
+      const off=e.signalRemoval===false && (!five || e.rateRemoval===false);
+      out.stage=off?'removal_disabled':'later_policy';
+      out.countdown=off && out.policyCheck==='countdown' ? 0 : null;
+    } else return bad;
+  }
+  return out;
+}
 
 function validEvent(e,profile) {
   if (timeoutMiss(e)) return profile.timeoutLookupTraced===true;
@@ -66,11 +158,10 @@ function replayBtm(input,build) {
   if (!input.length) return {status:'missing'};
   let p;
   try { p=JSON.parse(input); } catch { return bad; }
+  if (profile===ap1200) return replayAp1200(p,bad);
   if (!fields(p,{
-    localAp:flag,radio:x=>byte(x) && x>0,maxRadios:x=>byte(x) && x>0,
-    channels:x=>Array.isArray(x) && x.length<=6 && x.every(byte),
+    ...rowFields,
     stationFound:flag,stationMask:x=>byte(x) && x<=7,vEnabled:flag,servingBss:flag,
-    context:x=>['fresh_ac','other','overlap'].includes(x),
     events:x=>Array.isArray(x) && x.length<=16 && x.every(e=>validEvent(e,profile))
   })) return bad;
 
