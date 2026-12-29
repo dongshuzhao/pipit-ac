@@ -645,6 +645,8 @@ For 5 GHz the reviewed groups step by four primary channel numbers across 36–6
 
 **Preference and space.** `ieee80211_send_neighbor_resp` sets the shared preference byte to zero before the scan walk. The callback copies it unchanged on each visit. There is no descending sequence like the [BTM request](#how-a-wired-xap-initiates-btm). Keep zero distinct from an absent subelement. The two subelements consume 5 and 3 bytes including their headers. Element 52 therefore declares 21 bytes and advances by 23 with its own header. The 24-byte room check leaves 11 of 2,472 bytes after 107 entries. A further eligible row stops the walk. Requests carrying additional measurements are outside this calculation.
 
+Use [matched entry counts](#compare-matched-neighbor-report-entries) to compare these predictions with an existing private air capture. Keep firmware inspection, AP Join evidence and client observations separate.
+
 ### Can a serving radio hear a peer on another channel?
 
 **Both drivers have conditional paths to scan while an AP interface is active.** A station on that radio vetoes some timer branches. Other branches can reach scan submission without that check. We have no evidence of routine off-channel coverage with clients under wired FIT control. A plain Neighbor Request reads existing results on the [scan branch](#omitted-and-empty-ssid-elements). It does not schedule any of the scans below.
@@ -1312,7 +1314,7 @@ All values are observations in one input, never unique AP or client counts. Zero
 | `btm` | BSS Transition bit in Extended Capabilities | Queries, requests and response statuses are counted independently. `accepted` and `rejected` require matching requests. `targetReassociations` additionally requires the client to name the old AP in a reassociation request to the accepted target and a successful response from that target. This does not establish causation or traffic recovery. |
 | `ft` | Mobility Domain and an FT AKM in the same frame. Separate counts show either alone. | FT authentication and over-the-DS actions are separate. An accepted exchange needs matching single FT AKM, mobility domain and structurally present FT elements. `successful` requires these again in a matched target reassociation and success response. Over-the-DS also checks the original AP. Explicit failure statuses are counted separately at exchange and reassociation stages. |
 
-`neighborReport.byRequest` splits requests by SSID element form (`named`, `emptySsid`, `omitted`). It counts each matched reply in the original request's group. `withOtherBssid` is the subset of `withCandidates` listing at least one BSSID different from the responder. Repeated entries count once per reply here. `aboveFive` counts matched replies with more than five entries, including duplicates. These exceed the [service selector](#from-request-to-response) limit. The [driver scan](#omitted-and-empty-ssid-elements) has a separate space limit. Neither the count nor request form alone identifies a branch. Verify the second AP independently in [E41](testing.md#compare-neighbor-request-forms).
+`neighborReport.byRequest` splits requests by SSID element form (`named`, `emptySsid`, `omitted`). It counts each matched reply in the original request's group. `withOtherBssid` is the subset of `withCandidates` listing at least one BSSID different from the responder. Repeated entries count once per reply here. `aboveFive` counts matched replies with more than five entries, including duplicates. These exceed the [service selector](#from-request-to-response) limit. The [driver scan](#omitted-and-empty-ssid-elements) has a separate space limit. Neither the count nor request form alone identifies a branch. Use [the subelement counts](#compare-matched-neighbor-report-entries) for a per-entry comparison. Verify the second AP independently in [E41](testing.md#compare-neighbor-request-forms).
 
 `btm.shortList` is a subset of the existing BTM dialogs with the [reviewed request shape](#how-a-wired-xap-initiates-btm). It requires mode 3, timer zero, validity 255 and one to three Neighbor Report entries with one preference each, starting at 255 and descending by one. The shape cannot identify firmware, the controller, or which policy ran.
 
@@ -1322,6 +1324,31 @@ All values are observations in one input, never unique AP or client counts. Zero
 `btm.requestsAfterRefusal` counts a new request for the same client from the same BSSID within three seconds of a matched refusal. It covers all BTM request shapes. The next request must have a previously unseen dialog token for that pair. Conflicting known frequencies, an intervening BTM query or response for that client, an association attempt, a disconnect or a [correlation gap](#correlation-limits) can break the chain. Retry-marked frames are ignored. The analyzer uses its existing three-second matching window. A positive count cannot identify the AP timer or controller intent. Zero cannot establish cancellation or continued service.
 
 The top-level `reassociations` counts successful matched reassociations including ordinary ones. A client moving between two BSSIDs does not demonstrate FT. Outstanding requests and accepted exchanges without a subsequent observed outcome stay unresolved. An unsupported layout or missing evidence can prevent a match even when a real handoff succeeded.
+
+### Compare matched Neighbor Report entries
+
+Read `neighborReport.byRequest` under `named`, `emptySsid` or `omitted`. Each group's `subelements` counts come only from complete responses that pass the [dialog checks](#correlation-limits) for that **original request**. Token-only replies contribute no entries. Orphans, mismatches, retries and BTM lists contribute nothing to these counts.
+
+The reference is the [plain scan layout](#wide-bandwidth-and-candidate-preference) traced separately on wired FIT TL-XAP3000GI-PoE standard V1 1.0.13 Build 20211209 and 易展 V2 1.0.3 Build 20230209. The reader compares **each element 52** with that layout. A named reply, a reply with additional measurements or another writer can legitimately differ. Treat the comparison as descriptive even for omitted and empty SSID requests.
+
+| Counters in `subelements` | What counts once per entry |
+| --- | --- |
+| `entries` | Every element 52, including repeated and serving BSSIDs. |
+| `ordered` | A 21-byte body with just Wide Bandwidth Channel (6, length 3) then Candidate Preference (3, length 1). Values are checked separately. |
+| `reversed`, `extra` | A single correctly sized pair in reverse order, or any other nested subelement ID, respectively. Both can apply. |
+| `missingBandwidth`, `duplicateBandwidth`, `wrongBandwidthLength` | No field 6, more than one, or any payload length other than 3. A duplicate can also have a wrong length. |
+| `missingPreference`, `duplicatePreference`, `wrongPreferenceLength` | The same checks for field 3 with required length 1. |
+| `zeroPreference`, `nonzeroPreference` | Exactly one field 3 of length 1, classified by value. Two zeros count only as a duplicate. No BTM ranking applies. |
+| `unexpectedWidth`, `unknownPrimary` | For a single correctly sized field 6, the width falls outside codes 0–4, or the width is recognized but the reported primary is outside the reviewed channel groups. Neither gives a center comparison. |
+| `consistentCenters`, `differentCenters` | The two centers agree or disagree with the width and **reported primary** using the replay's channel geometry. Capture frequency, operating class and PHY do not supply the peer's mode. |
+| `full160`, `paired160` | Subsets of `consistentCenters` for width 3. At primary 36, 50 and 0 fit the VHT160 layout, while 42 and 50 fit HE160. Neither identifies the actual channel flags. |
+| `matches` | `ordered`, `zeroPreference` and `consistentCenters` all apply to this same entry. |
+
+Two counters count **replies**. `allEntriesMatch` requires a nonempty list with every entry matching. `mixedReplies` requires both a matching and a nonmatching entry. For example, two ordered entries with consistent centers but preferences zero and nonzero give one `matches` and one `mixedReplies`. Subtract both reply counters from `withCandidates` to count lists without a match.
+
+A wrong payload length contained within an entry leaves the dialog readable. A truncated header, overrun or short base makes the entire frame malformed and breaks pending correlations. No partial result survives from that frame. The reader keeps fixed-size totals and applies its [frame limits](#correlation-limits) independently of the 107-entry plain writer bound. It exports no per-entry values or identifiers.
+
+The counts exclude other top-level elements from the comparison. Even full agreement cannot identify firmware, the dispatch path, a second physical AP or a usable peer. [Verify the peer privately for E41](testing.md#check-the-peer-description-in-element-52).
 
 ### Capture frequency evidence
 

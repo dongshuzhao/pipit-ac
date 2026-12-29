@@ -183,9 +183,16 @@ function scanBandwidth(d) {
   return {...wide,width,center1:d.center1 ?? null,center2:d.center2 ?? null};
 }
 
-// Check the copied values against the ordinary channel-list construction.
-// These calculations never supply a missing center to the prediction.
-function centersMatch(primary,mode,{width,center1,center2},band) {
+const bondedRanges5=[[36,64],[100,144],[149,177]];
+const primaryRange5=channel=>bondedRanges5.find(([low,high])=>
+  channel>=low && channel<=high && (channel-low)%4===0);
+
+// The replay supplies the resolved mode. Without it, the air reader
+// checks either 40 MHz direction and either 160 MHz center arrangement.
+// Never fill missing values in the prediction.
+function scanCentersMatch(primary,{width,center1,center2},mode=null) {
+  const band=primaryRange5(primary);
+  if (width==null || width>4 || (!band && !(primary>=1 && primary<=14))) return null;
   const midpoint=count=>{
     const [start,end]=band;
     const low=primary-(primary-start)%(4*count);
@@ -193,7 +200,8 @@ function centersMatch(primary,mode,{width,center1,center2},band) {
   };
   let first=primary,second=0;
   if (width===1) {
-    first=primary+(secondaryAbove.includes(mode)?2:-2);
+    const above=mode===null?center1>primary:secondaryAbove.includes(mode);
+    first=primary+(above?2:-2);
     if (band ? first!==midpoint(2) : first<3 || first>11) return false;
   }
   if (width>=2) {
@@ -202,7 +210,7 @@ function centersMatch(primary,mode,{width,center1,center2},band) {
     if (width===3) {
       const full=midpoint(8);
       if (full==null) return false;
-      if (mode===20) first=full;
+      if (mode===null ? center2===0 : mode===20) first=full;
       else second=full;
     }
   }
@@ -217,8 +225,7 @@ function centersMatch(primary,mode,{width,center1,center2},band) {
 }
 
 function checkBandwidth({channel,operatingClass},d,table,bandwidth) {
-  const band=[[36,64],[100,144],[149,177]].find(([low,high])=>
-    channel>=low && channel<=high && (channel-low)%4===0);
+  const band=primaryRange5(channel);
   let mhz=null;
   if (band) mhz=5000+5*channel;
   else if (channel===14) mhz=2484;
@@ -226,7 +233,7 @@ function checkBandwidth({channel,operatingClass},d,table,bandwidth) {
   const checks={primaryFrequency:compare(mhz,d.channelMHz),centers:null,operatingClass:null};
   const {width,center1}=bandwidth;
   if (mhz==null || width==null) return checks;
-  checks.centers=centersMatch(channel,d.channelMode,bandwidth,band);
+  checks.centers=scanCentersMatch(channel,bandwidth,d.channelMode);
   if (!operatingClass || (width===1 && center1==null)) return checks;
   // Reuse the regulatory lookup with the reported primary and width.
   // The representative modes select the matching width and behavior.
@@ -713,4 +720,4 @@ function replayReply(input,build) {
   return result('driver',entries,entries.length ? 'entries_possible' : empty);
 }
 
-module.exports={replayReply,limit,emptyReply};
+module.exports={replayReply,limit,emptyReply,scanCentersMatch};

@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {summarizeAir}=require('../tools/lab-air');
+const {replayReply}=require('../tools/lab-reply');
 
 const bytes=(...parts)=>Buffer.concat(parts.map(p=>Buffer.isBuffer(p)?p:Buffer.from(p)));
 const mac=n=>Buffer.from([2,0,0,0,0,n]);
@@ -18,6 +19,12 @@ const answer=(ap=a,s=sta,t=1)=>action(ap,s,true,bytes([5,5,t],nr));
 const btm=action(a,sta,true,bytes([10,7,2,1,0,0,1],nr));
 const accept=action(a,sta,false,bytes([10,8,2,0,0],mac(b)));
 const noList={requests:0,refused:0,acceptedListed:0,acceptedUnlisted:0,reassociatedListed:0};
+const noFields={entries:0,ordered:0,reversed:0,extra:0,matches:0,
+  missingBandwidth:0,duplicateBandwidth:0,wrongBandwidthLength:0,unexpectedWidth:0,
+  unknownPrimary:0,differentCenters:0,consistentCenters:0,full160:0,paired160:0,
+  missingPreference:0,duplicatePreference:0,wrongPreferenceLength:0,
+  zeroPreference:0,nonzeroPreference:0,allEntriesMatch:0,mixedReplies:0};
+const bareRows=n=>({...noFields,entries:n,missingBandwidth:n,missingPreference:n});
 function ft(domain=1,suite=4) {
   return bytes(ie(48,[1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,suite]),
     ie(54,[domain,0,0]),ie(55,Buffer.alloc(82)));
@@ -58,6 +65,174 @@ function capture(frames,link=105,le=true,nano=false) {
   return Buffer.concat(chunks);
 }
 
+function neighborSubelements(read,run,file) {
+  const report=(...rows)=>action(a,sta,true,bytes([5,5,1],...rows));
+  const row=(...sub)=>ie(52,bytes(mac(b),[7,24,0,0,128,36,9],...sub));
+  const wide=ie(6,[2,42,0]),zero=ie(3,[0]),highPref=ie(3,[255]);
+  // Manually encoded element 52 fixtures. No replay output supplies the
+  // capture bytes or the expected counters for either 160 MHz layout.
+  const full=bytes([52,21],mac(b),[7,24,0,0,129,36,9,6,3,3,50,0,3,1,0]);
+  const paired=bytes([52,21],mac(c),[7,88,0,0,129,36,14,6,3,3,42,50,3,1,0]);
+  const matches=n=>({...noFields,entries:n,ordered:n,matches:n,zeroPreference:n,
+    consistentCenters:n,allEntriesMatch:1});
+  const fields=(...rows)=>read([ask(),report(...rows)]).neighborReport.byRequest.omitted.subelements;
+  const named=bytes(ask(),ie(0,Buffer.from('private-fixture')));
+  const empty=bytes(ask(),ie(0,[]));
+  for (const [request,form,frame] of [['omitted','omitted',ask()],['empty','emptySsid',empty]]) {
+    for (const [element,mode,field] of [[full,20,'full160'],[paired,31,'paired160']]) {
+      const out=read([high(frame),high(report(element))],127,false,true);
+      assert.equal(out.neighborReport.matched,1);
+      assert.deepEqual(out.neighborReport.byRequest[form].subelements,{...matches(1),[field]:1});
+      assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout),out);
+      for (const build of ['xap3000gi-v1-20211209','xap3000gi-v2-20230209']) {
+        const scan=[{origin:'other_ap',nameBytes:6,sameName:true,channel:36,countryPresent:true,
+          description:{country:'CN',countryThird:32,channelMHz:5180,channelMode:mode,phyMode:mode,
+            center1:42,center2:50}}];
+        const input={request,driverPath:{hook:'normal',rrmFilter:false,frameAllocated:true,
+          radioMode:'direct',servingBytes:6,scan}};
+        const predicted=replayReply(Buffer.from(JSON.stringify(input)),build);
+        const entry=predicted.entries[0];
+        const [w,p]=entry.subelements;
+        assert.equal(entry.length,element[1]);
+        assert.deepEqual([entry.operatingClass,entry.channel,entry.phy,w.id,w.length,w.width,
+          w.center1,w.center2,p.id,p.length,p.preference],[...element.subarray(12)]);
+        assert.equal(predicted.observedReply,null);
+        assert.equal(predicted.usablePeer,null);
+      }
+    }
+  }
+
+  // Simultaneous clients share a token. A named reply can have this
+  // shape too. Keep distinct entry and reply counts in the original form.
+  const split=read([named,bytes(ask(a,other),ie(0,[])),report(full,paired,nr),
+    action(a,other,true,bytes([5,5,1],paired)),ask(b,sta,2),
+    action(b,sta,true,bytes([5,5,2],full)),retry(report(full)),report(paired)]);
+  const {byRequest}=split.neighborReport;
+  assert.equal(split.neighborReport.matched,3);
+  assert.deepEqual(byRequest.named.subelements,{...matches(2),entries:3,full160:1,paired160:1,
+    missingPreference:1,missingBandwidth:1,allEntriesMatch:0,mixedReplies:1});
+  assert.deepEqual(byRequest.omitted.subelements,{...matches(1),full160:1});
+  assert.deepEqual(byRequest.emptySsid.subelements,{...matches(1),paired160:1});
+  assert.equal(byRequest.omitted.withOtherBssid,0);
+  assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout),split);
+
+  // A bounded field of the wrong length is still structurally readable.
+  // A duplicate cannot contribute a singleton, even if its values agree.
+  const one={...noFields,entries:1};
+  const widthOnly={...one,consistentCenters:1};
+  const prefOnly={...one,zeroPreference:1};
+  const extra=ie(221,Buffer.from('private-fixture'));
+  for (const [sub,expected] of [
+    [[wide],{...widthOnly,missingPreference:1}],
+    [[zero],{...prefOnly,missingBandwidth:1}],
+    [[wide,highPref],{...widthOnly,ordered:1,nonzeroPreference:1}],
+    [[wide,zero,zero],{...widthOnly,duplicatePreference:1}],
+    [[wide,highPref,zero],{...widthOnly,duplicatePreference:1}],
+    [[wide,zero,ie(3,[])],{...widthOnly,duplicatePreference:1,wrongPreferenceLength:1}],
+    [[wide,ie(3,[0,1])],{...widthOnly,wrongPreferenceLength:1}],
+    [[wide,ie(3,[])],{...widthOnly,wrongPreferenceLength:1}],
+    [[wide,wide,zero],{...prefOnly,duplicateBandwidth:1}],
+    [[ie(6,[2]),wide,zero],{...prefOnly,duplicateBandwidth:1,wrongBandwidthLength:1}],
+    [[ie(6,[2,42]),zero],{...prefOnly,wrongBandwidthLength:1}],
+    [[ie(6,[2,42,0,1]),zero],{...prefOnly,wrongBandwidthLength:1}],
+    [[ie(6,[2,42]),ie(3,[0,0])],{...one,wrongBandwidthLength:1,wrongPreferenceLength:1}],
+    [[zero,wide],{...widthOnly,zeroPreference:1,reversed:1}],
+    [[zero,wide,extra],{...widthOnly,zeroPreference:1,reversed:1,extra:1}],
+    [[wide,extra,zero],{...widthOnly,zeroPreference:1,extra:1}],
+    [[extra,extra],{...bareRows(1),extra:1}]
+  ]) {
+    const out=read([ask(),report(row(...sub))]);
+    assert.equal(out.malformed,0);
+    assert.equal(out.neighborReport.matched,1);
+    assert.deepEqual(out.neighborReport.byRequest.omitted.subelements,expected);
+  }
+  // Never join evidence across two different entries in one reply.
+  assert.deepEqual(fields(row(wide),row(zero)),{...noFields,entries:2,
+    missingBandwidth:1,missingPreference:1,consistentCenters:1,zeroPreference:1});
+  const mixed={...noFields,entries:4,ordered:2,matches:1,mixedReplies:1,consistentCenters:4,
+    zeroPreference:2,nonzeroPreference:1,duplicatePreference:1,extra:1};
+  assert.deepEqual(fields(row(wide,zero),row(wide,highPref),row(wide,zero,zero),row(wide,extra,zero)),mixed);
+  assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout).neighborReport.byRequest.omitted.subelements,
+    mixed);
+
+  // Changing identities, SSID, token, channel and opaque subelement
+  // contents while preserving the comparisons must leave no trace.
+  const remap=(ap,client,peer,token,primary,label)=>read([
+    action(ap,client,false,bytes([5,4,token],ie(0,Buffer.from(label)))),
+    action(ap,client,true,bytes([5,5,token],ie(52,bytes(mac(peer),[0,0,0,0,81,primary,7],
+      ie(6,[0,primary,0]),zero,ie(221,Buffer.from(label))))))
+  ]);
+  const anonymous=remap(a,sta,b,1,1,'private-fixture');
+  assert.deepEqual(anonymous.neighborReport.byRequest.named.subelements,
+    {...widthOnly,zeroPreference:1,extra:1});
+  assert.deepEqual(remap(b,other,c,99,11,'other'),anonymous);
+
+  // The reported primary is independent of the capture frequency, class
+  // and PHY. The two 160 shapes are observable without guessing a mode.
+  const entry=(primary,w,x,y)=>ie(52,bytes(mac(b),[0,0,0,0,0,primary,0],ie(6,[w,x,y]),zero));
+  assert.deepEqual(fields(entry(1,0,1,0),entry(1,1,3,0),entry(40,1,38,0),entry(149,2,155,0),
+    entry(64,3,50,0),entry(64,3,58,50),entry(36,4,42,106)),{...matches(7),full160:1,paired160:1});
+  const ordered={...prefOnly,ordered:1};
+  for (const inconsistent of [entry(1,0,0,0),entry(40,1,42,0),entry(36,2,58,0),
+    entry(36,2,42,50),entry(36,3,42,0),entry(36,3,50,42),entry(36,4,42,58)])
+    assert.deepEqual(fields(inconsistent),{...ordered,differentCenters:1});
+  for (const width of [5,255])
+    assert.deepEqual(fields(entry(36,width,42,0)),{...ordered,unexpectedWidth:1});
+  for (const primary of [0,37,255])
+    assert.deepEqual(fields(entry(primary,2,42,0)),{...ordered,unknownPrimary:1});
+
+  // Response order and the original SSID form survive aggregation.
+  const first=report(full),second=action(a,sta,true,bytes([5,5,2],paired));
+  const both=read([ask(),first,retry(first),ask(a,sta,2),second,second]);
+  assert.deepEqual(both.neighborReport.byRequest.omitted.subelements,
+    {...matches(2),allEntriesMatch:2,full160:1,paired160:1});
+  const none=out=>{
+    for (const group of Object.values(out.neighborReport.byRequest))
+      assert.deepEqual(group.subelements,noFields);
+  };
+  // An overrun or truncated header still invalidates the entire frame
+  // and breaks the pending match. Never retain a valid earlier prefix.
+  for (const broken of [row([6]),row([6,3,2,42]),row(wide,[3,1]),row(wide,zero,[9]),
+    ie(52,bytes(mac(b),Buffer.alloc(6))),paired.subarray(0,-1)]) {
+    const invalid=read([ask(),report(full,broken),first]);
+    assert.equal(invalid.malformed,1);
+    assert.equal(invalid.neighborReport.responses,1);
+    assert.equal(invalid.neighborReport.matched,0);
+    assert.equal(invalid.neighborReport.unresolved,1);
+    none(invalid);
+  }
+  const prior=read([ask(),first,ask(a,sta,2),bytes(second,[52])]);
+  assert.equal(prior.malformed,1);
+  assert.equal(prior.neighborReport.matched,1);
+  assert.deepEqual(prior.neighborReport.byRequest.omitted.subelements,{...matches(1),full160:1});
+  for (const trial of [[first],[first,ask(),first],[ask(),retry(first)],[retry(ask()),first],
+    [ask(),ask(),first],[ask(),second],[ask(),[first,5]],[[ask(),2],first],
+    [ask(),action(c,sta,true,bytes([5,5,1],full))],[ask(),action(a,other,true,bytes([5,5,1],full))],
+    [ask(),action(a,sta,false,bytes([5,5,1],full))],[ask(),[first,1,3],first],
+    [ask(),action(a,sta,true,bytes([5,5,1],paired),64),first],
+    [ask(),action(a,sta,true,[5,5,1])]])
+    none(read(trial));
+  none(read([low(ask()),high(first),low(first)],127));
+  const offer=action(a,sta,true,bytes([10,7,1,3,0,0,255],row(wide,highPref)));
+  const decision=action(a,sta,false,bytes([10,8,1,1,0],full));
+  const query=action(a,sta,false,bytes([10,6,1,0],paired));
+  const onlyBtm=read([ask(),query,offer,decision]);
+  none(onlyBtm);
+  assert.equal(onlyBtm.btm.shortList.refused,1);
+  assert.deepEqual(read([ask(),query,offer,decision,first]).neighborReport.byRequest.omitted.subelements,
+    {...matches(1),full160:1});
+
+  // The reader checks complete frames through 8192 bytes, independently
+  // of the reviewed writer's own 107-entry limit.
+  const largest=report(...Array(355).fill(full));
+  assert.equal(largest.length,8192);
+  assert.deepEqual(read([ask(),largest]).neighborReport.byRequest.omitted.subelements,
+    {...matches(355),full160:355});
+  const overflow=read([ask(),bytes(largest,[0]),first]);
+  assert.equal(overflow.unsupported,1);
+  none(overflow);
+}
+
 module.exports=function tests(dir,run) {
   const file=dir+'/air';
   const read=(frames,...opts)=>{
@@ -74,9 +249,9 @@ module.exports=function tests(dir,run) {
     reassociations:1,serviceContinuity:null,
     neighborReport:{advertisements:1,requests:1,responses:1,matched:1,empty:0,withCandidates:1,
       aboveFive:0,byRequest:{
-        named:{requests:0,empty:0,withCandidates:0,withOtherBssid:0},
-        emptySsid:{requests:0,empty:0,withCandidates:0,withOtherBssid:0},
-        omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:1}
+        named:{requests:0,empty:0,withCandidates:0,withOtherBssid:0,subelements:noFields},
+        emptySsid:{requests:0,empty:0,withCandidates:0,withOtherBssid:0,subelements:noFields},
+        omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:1,subelements:bareRows(1)}
       },unresolved:0},
     btm:{advertisements:1,queries:1,requests:1,responses:1,observedAccepts:1,observedRejects:0,matched:1,accepted:1,rejected:0,
       requestsAfterRefusal:0,targetReassociations:1,unresolved:0,acceptedWithoutObservedMove:0,shortList:noList},
@@ -156,9 +331,9 @@ module.exports=function tests(dir,run) {
   const mixed=read([named,emptyName,measurement,btm,tokenOnly,retry(tokenOnly),
     report(serving,nr,nr),ask(b,sta,2),answer(b,sta,2),answer()]).neighborReport;
   assert.deepEqual(mixed.byRequest,{
-    named:{requests:1,empty:0,withCandidates:1,withOtherBssid:1},
-    emptySsid:{requests:1,empty:1,withCandidates:0,withOtherBssid:0},
-    omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:0}
+    named:{requests:1,empty:0,withCandidates:1,withOtherBssid:1,subelements:bareRows(3)},
+    emptySsid:{requests:1,empty:1,withCandidates:0,withOtherBssid:0,subelements:noFields},
+    omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:0,subelements:bareRows(1)}
   });
   assert.equal(mixed.matched,3);
   assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout).neighborReport,mixed);
@@ -182,6 +357,7 @@ module.exports=function tests(dir,run) {
     assert.equal(result.neighborReport.matched,0);
   }
   assert.equal(read([low(named),high(answer())],127).neighborReport.byRequest.named.withCandidates,0);
+  neighborSubelements(read,run,file);
 
   const orphan=read([accept]);
   assert.equal(orphan.btm.observedAccepts,1);
@@ -328,6 +504,7 @@ module.exports=function tests(dir,run) {
   assert(pressure.trackingLimited);
   assert.equal(pressure.neighborReport.unresolved,4201);
   assert.equal(pressure.neighborReport.matched,0);
+  assert.deepEqual(pressure.neighborReport.byRequest.omitted.subelements,noFields);
   assert.deepEqual(pressure.btm.shortList,pending);
   const tsft=bytes([0,0,17,0,3,0,0,0],Buffer.alloc(8),[0],beacon);
   assert.equal(read([tsft],127).ft.advertisements,1);

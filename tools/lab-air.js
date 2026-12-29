@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const {crc32} = require('node:zlib');
 const {domainId,ftSelector} = require('./lab-ft');
+const {scanCentersMatch} = require('./lab-reply');
 
 const maxBytes=16*1024*1024, maxFrames=100000, maxEntries=4096;
 function check(ok) { if (!ok) throw Error(); }
@@ -90,7 +91,61 @@ function elements(b,p) {
   return info;
 }
 
-function neighbors(b,p,{request=false,ap=null,ranked=false}={}) {
+// Fixed-size totals for one response. A later structural error or failed
+// dialog match discards all of them, including any complete earlier rows.
+function subelementCounts() {
+  return {entries:0,ordered:0,reversed:0,extra:0,matches:0,
+    missingBandwidth:0,duplicateBandwidth:0,wrongBandwidthLength:0,unexpectedWidth:0,
+    unknownPrimary:0,differentCenters:0,consistentCenters:0,full160:0,paired160:0,
+    missingPreference:0,duplicatePreference:0,wrongPreferenceLength:0,
+    zeroPreference:0,nonzeroPreference:0};
+}
+
+function inspectNeighbor(d,counts) {
+  let widths=0,prefs=0,wide=null,preference=null;
+  let badWidth=false,badPref=false,reversed=false,extra=false;
+  tags(d,13,(id,value)=>{
+    if (id===6) {
+      widths++;
+      if (prefs) reversed=true;
+      if (value.length===3) wide=value;
+      else badWidth=true;
+    } else if (id===3) {
+      prefs++;
+      if (value.length===1) preference=value[0];
+      else badPref=true;
+    } else extra=true;
+  });
+  counts.entries++;
+  if (extra) counts.extra++;
+  if (badPref) counts.wrongPreferenceLength++;
+  if (badWidth) counts.wrongBandwidthLength++;
+  if (!prefs) counts.missingPreference++;
+  else if (prefs>1) counts.duplicatePreference++;
+  else if (!badPref) counts[preference===0?'zeroPreference':'nonzeroPreference']++;
+  if (!widths) counts.missingBandwidth++;
+  else if (widths>1) counts.duplicateBandwidth++;
+  if (widths!==1 || badWidth) return;
+  const pair=prefs===1 && !badPref;
+  if (pair && reversed) counts.reversed++;
+  const ordered=pair && !reversed && !extra && d.length===21;
+  if (ordered) counts.ordered++;
+
+  // The air frame supplies no resolved channel flags. Compare both 160
+  // layouts by geometry alone, independently of the reported PHY byte.
+  const primary=d[11], [width,center1,center2]=wide;
+  if (width>4) { counts.unexpectedWidth++; return; }
+  const centers=scanCentersMatch(primary,{width,center1,center2});
+  if (centers==null) counts.unknownPrimary++;
+  else if (!centers) counts.differentCenters++;
+  else {
+    counts.consistentCenters++;
+    if (width===3) counts[center2===0?'full160':'paired160']++;
+    if (ordered && preference===0) counts.matches++;
+  }
+}
+
+function neighbors(b,p,{request=false,ap=null,ranked=false,subelements=null}={}) {
   let count=0, other=false, form='omitted';
   const entries=ranked ? [] : null;
   tags(b,p,(id,d)=>{
@@ -101,13 +156,16 @@ function neighbors(b,p,{request=false,ap=null,ranked=false}={}) {
     if (id!==52) return;
     check(!request);
     const bssid=address(d,0);
-    // Keep at most three BSSIDs in the pending dialog, never in output.
-    // Require exactly one preference per row in the reviewed order.
-    let preference;
-    tags(d,13,ranked ? (sub,value)=>{
-      if (sub===3) preference=preference===undefined && value.length===1 ? value[0] : null;
-    } : null);
-    if (ranked && count<3 && preference===255-count) entries.push(bssid);
+    if (subelements) inspectNeighbor(d,subelements);
+    else {
+      // Only BTM can retain a ranked list. Keep at most three BSSIDs
+      // in the pending dialog, never in output.
+      let preference;
+      tags(d,13,ranked ? (sub,value)=>{
+        if (sub===3) preference=preference===undefined && value.length===1 ? value[0] : null;
+      } : null);
+      if (ranked && count<3 && preference===255-count) entries.push(bssid);
+    }
     if (ap!==null && bssid!==ap) other=true;
     count++;
   });
@@ -115,7 +173,8 @@ function neighbors(b,p,{request=false,ap=null,ranked=false}={}) {
 }
 
 function analyzer() {
-  const formCounters=()=>({requests:0,empty:0,withCandidates:0,withOtherBssid:0});
+  const formCounters=()=>({requests:0,empty:0,withCandidates:0,withOtherBssid:0,
+    subelements:{...subelementCounts(),allEntriesMatch:0,mixedReplies:0}});
   const k={advertisements:0,requests:0,responses:0,matched:0,empty:0,withCandidates:0,
     aboveFive:0,byRequest:{named:formCounters(),emptySsid:formCounters(),omitted:formCounters()}};
   const v={advertisements:0,queries:0,requests:0,responses:0,
@@ -268,7 +327,8 @@ function analyzer() {
     if (category===5 && (action===4 || action===5)) {
       const request=action===4;
       check(request!==down && d.length>=3 && d[2]);
-      const {count,other,form}=neighbors(d,3,{request,ap});
+      const subelements=request?null:subelementCounts();
+      const {count,other,form}=neighbors(d,3,{request,ap,subelements});
       if (request) {
         k.requests++;
         k.byRequest[form].requests++;
@@ -282,10 +342,16 @@ function analyzer() {
         k.matched++;
         const counter=count ? 'withCandidates' : 'empty';
         k[counter]++;
-        k.byRequest[row.form][counter]++;
-        // Count replies, never individual rows or inferred physical APs.
-        if (other) k.byRequest[row.form].withOtherBssid++;
+        const group=k.byRequest[row.form];
+        group[counter]++;
+        if (other) group.withOtherBssid++;
         if (count>5) k.aboveFive++;
+        if (count) {
+          const totals=group.subelements;
+          for (const key of Object.keys(subelements)) totals[key]+=subelements[key];
+          if (subelements.matches===count) totals.allEntriesMatch++;
+          else if (subelements.matches) totals.mixedReplies++;
+        }
       }
     } else if (category===10 && [6,7,8].includes(action)) {
       check(d.length>=4 && down===(action===7) && d[2]);
