@@ -38,13 +38,16 @@ const ageLimits={nowMs:uint32,limitMs:n=>uint32(n) && n<=200999};
 const elapsed=(now,then)=>now==null || then==null ? null : (now-then)>>>0;
 const positiveByte=x=>byte(x) && x>0;
 const word=x=>Number.isInteger(x) && x>=0 && x<=65535;
+const widths=[20,40,80,160,'80+80'];
 const currentPeer={currentChannel:positiveByte,currentClass:positiveByte,
-  currentPhy:positiveByte,currentInfo:uint32};
+  currentPhy:positiveByte,currentInfo:uint32,currentWidth:x=>widths.includes(x),
+  currentCenter1:byte,currentCenter2:byte};
 const scanFields={
   countryPresent:flag,classResult:byte,
   description:d=>fields(d,{
     country:x=>['US','EU','JP','CN','other'].includes(x),countryThird:byte,
-    channelMHz:x=>word(x) && x>0,channelMode:byte,phyMode:word,capabilities:word,
+    channelMHz:x=>word(x) && x>0,channelMode:byte,center1:byte,center2:byte,
+    phyMode:word,capabilities:word,
     ht:flag,vht:flag,extendedBit70:flag,he:flag,heOperationBit16:x=>flag(x) || x==='absent'
   })
 };
@@ -64,6 +67,8 @@ function validScanRow(row) {
 // Both XAP3000GI scan builders use the third Country octet first.
 // The named service's operatingClass() never participates in this lookup.
 const classTables=['US','EU','JP','global','CN'];
+const secondaryAbove=[9,11,16,24,26];
+const secondaryBelow=[10,12,17,25,27];
 function classTable({country,countryThird}) {
   if (countryThird==null) return null;
   return classTables[countryThird-1] ?? (country==='other'?'global':country ?? null);
@@ -84,8 +89,8 @@ function scanClass(table,{channelMHz:freq,channelMode:mode}) {
   if (table==null || freq==null || !mode || mode>32 || [13,14,18,28,29].includes(mode)) return null;
   const i=classTables.indexOf(table);
   const width25=[2,3,8,23].includes(mode);
-  const plus=[9,11,16,24,26].includes(mode);
-  const minus=[10,12,17,25,27].includes(mode);
+  const plus=secondaryAbove.includes(mode);
+  const minus=secondaryBelow.includes(mode);
   if (freq>=2400 && freq<=2500) {
     if (freq===2484) return width25?[0,0,31,82,0][i]:0;
     const primary=(freq-2407)/5;
@@ -152,23 +157,109 @@ function matchesInfo({known,set},current) {
   return known===0xffffffff?true:null;
 }
 
+// Plain scan entries always carry these two subelements in this order.
+// The shared preference starts at zero and the iterator never changes it.
+const wide={id:6,length:3};
+const preference={id:3,length:1,preference:0};
+const scanLength=13+2+wide.length+2+preference.length;
+const compare=(a,b)=>a==null || b==null?null:a===b;
+
+// Ordinary resolved channel flags only. Width is independent of the PHY
+// byte and of the 25 used by the regulatory lookup for some 2.4 GHz modes.
+function widthCode(mode) {
+  if ([1,2,3,4,5,6,7,8,15,22,23].includes(mode)) return 0;
+  if (secondaryAbove.includes(mode) || secondaryBelow.includes(mode)) return 1;
+  if (mode===19 || mode===30) return 2;
+  if (mode===20 || mode===31) return 3;
+  if (mode===21 || mode===32) return 4;
+  return null;
+}
+
+function scanBandwidth(d) {
+  const width=widthCode(d?.channelMode);
+  if (width==null) return {...wide,width,center1:null,center2:null};
+  // Only the VHT160 flag combination moves the full center to slot one.
+  if (d.channelMode===20) return {...wide,width,center1:d.center2 ?? null,center2:0};
+  return {...wide,width,center1:d.center1 ?? null,center2:d.center2 ?? null};
+}
+
+// Check the copied values against the ordinary channel-list construction.
+// These calculations never supply a missing center to the prediction.
+function centersMatch(primary,mode,{width,center1,center2},band) {
+  const midpoint=count=>{
+    const [start,end]=band;
+    const low=primary-(primary-start)%(4*count);
+    return low+4*(count-1)<=end?low+2*(count-1):null;
+  };
+  let first=primary,second=0;
+  if (width===1) {
+    first=primary+(secondaryAbove.includes(mode)?2:-2);
+    if (band ? first!==midpoint(2) : first<3 || first>11) return false;
+  }
+  if (width>=2) {
+    if (!band) return false;
+    first=midpoint(4);
+    if (width===3) {
+      const full=midpoint(8);
+      if (full==null) return false;
+      if (mode===20) first=full;
+      else second=full;
+    }
+  }
+  if (center1!=null && center1!==first) return false;
+  if (width===4) {
+    // The second 80 MHz segment is a separate choice. The reviewed
+    // 5 GHz list excludes centers within 80 MHz of the first one.
+    if (center2!=null && (![42,58,106,122,138,155].includes(center2) ||
+        Math.abs(first-center2)<=16)) return false;
+  } else if (center2!=null && center2!==second) return false;
+  return center1==null || center2==null?null:true;
+}
+
+function checkBandwidth({channel,operatingClass},d,table,bandwidth) {
+  const band=[[36,64],[100,144],[149,177]].find(([low,high])=>
+    channel>=low && channel<=high && (channel-low)%4===0);
+  let mhz=null;
+  if (band) mhz=5000+5*channel;
+  else if (channel===14) mhz=2484;
+  else if (channel>=1 && channel<=13) mhz=2407+5*channel;
+  const checks={primaryFrequency:compare(mhz,d.channelMHz),centers:null,operatingClass:null};
+  const {width,center1}=bandwidth;
+  if (mhz==null || width==null) return checks;
+  checks.centers=centersMatch(channel,d.channelMode,bandwidth,band);
+  if (!operatingClass || (width===1 && center1==null)) return checks;
+  // Reuse the regulatory lookup with the reported primary and width.
+  // The representative modes select the matching width and behavior.
+  if (width===1 && Math.abs(center1-channel)!==2) checks.operatingClass=false;
+  else {
+    const channelMode=[band?7:8,center1>channel?9:10,19,20,21][width];
+    checks.operatingClass=compare(operatingClass,scanClass(table,{channelMHz:mhz,channelMode}));
+  }
+  return checks;
+}
+
 function scanEntry(row) {
   const d=row.description;
+  const bandwidth=scanBandwidth(d);
   const entry={origin:row.origin ?? null,channel:row.channel ?? null,
-    operatingClass:row.countryPresent===false?0:row.classResult ?? null};
+    operatingClass:row.countryPresent===false?0:row.classResult ?? null,
+    length:scanLength,subelements:[bandwidth,{...preference}]};
   if (!d) return entry;
   const table=classTable(d);
   if (row.countryPresent===true) entry.operatingClass=scanClass(table,d);
   const phy=scanPhy(d.phyMode);
   const bssidInfo=scanInfo(d);
-  const compare=(a,b)=>a==null || b==null?null:a===b;
   const matchesCurrent={
     channel:compare(entry.channel,row.currentChannel),
     operatingClass:compare(entry.operatingClass,row.currentClass),
     phy:compare(phy,row.currentPhy),
-    bssidInfo:matchesInfo(bssidInfo,row.currentInfo)
+    bssidInfo:matchesInfo(bssidInfo,row.currentInfo),
+    width:compare(widths[bandwidth.width],row.currentWidth),
+    center1:compare(bandwidth.center1,row.currentCenter1),
+    center2:compare(bandwidth.center2,row.currentCenter2)
   };
-  return {...entry,classTable:table,phy,bssidInfo,matchesCurrent};
+  const channelChecks=checkBandwidth(entry,d,table,bandwidth);
+  return {...entry,classTable:table,phy,bssidInfo,channelChecks,matchesCurrent};
 }
 
 // One other AP's infrastructure BSSID on one radio. Indices denote
@@ -291,6 +382,7 @@ function scanHistory(row,index,aging) {
       channel:r.channel,countryPresent:r.countryPresent,classResult:r.classResult,
       description:r.description,currentChannel:row.currentChannel,currentClass:row.currentClass,
       currentPhy:row.currentPhy,currentInfo:row.currentInfo,
+      currentWidth:row.currentWidth,currentCenter1:row.currentCenter1,currentCenter2:row.currentCenter2,
       uncertain:status==='unknown'
     });
     return {change:r.change,name:r.name,inheritedName:r.inheritedName,
@@ -496,7 +588,7 @@ function driverReply(path,trace,result) {
     // eligible entry without room stops iteration and keeps the prefix.
     if (remaining<24) return result('scan_limit',entries,'entries_possible');
     entries.push(scanEntry(row));
-    remaining-=23;
+    remaining-=2+scanLength;
   }
   return result('scan_complete',entries,entries.length?'entries_possible':'token_only_possible');
 }

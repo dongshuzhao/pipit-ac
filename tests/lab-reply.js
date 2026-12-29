@@ -3,6 +3,11 @@
 const assert=require('node:assert/strict');
 const {replayReply,limit}=require('../tools/lab-reply');
 
+const plainScan=(width=null,center1=null,center2=null)=>({length:21,subelements:[
+  {id:6,length:3,width,center1,center2},{id:3,length:1,preference:0}
+]});
+const unknownWidth={width:null,center1:null,center2:null};
+
 function scanCoverage(run,secret,build,replay) {
   const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6};
   const plan=(coverage,patch={},request='omitted')=>({request,driverPath:{...path,coverage,...patch}});
@@ -17,7 +22,7 @@ function scanCoverage(run,secret,build,replay) {
   const measurement={...common,source:'beacon_measurement',recent:false,mode:0};
   const trace=c=>check(c).driverPath.coverage;
   const row={origin:'other_ap',channel:40,nameBytes:6,sameName:true};
-  const entry={origin:'other_ap',channel:40,operatingClass:null};
+  const entry={origin:'other_ap',channel:40,operatingClass:null,...plainScan()};
   const command=['roam-reply',build];
   for (const attempt of [home,startup,background,report,cbs,measurement,{...measurement,mode:1}]) {
     const out=check(attempt);
@@ -178,8 +183,8 @@ function scanHistories(run,secret,build,replay) {
   const check=(...args)=>replay(plan(...args),build);
   const history=out=>out.driverPath.histories[0];
   const first=out=>history(out).records[0];
-  const before={origin:'other_ap',channel:36,operatingClass:115};
-  const after={origin:'other_ap',channel:40,operatingClass:0};
+  const before={origin:'other_ap',channel:36,operatingClass:115,...plainScan()};
+  const after={origin:'other_ap',channel:40,operatingClass:0,...plainScan()};
   const linked=['absent',old,next];
   const changed=['absent',old,rename];
   const replaced=check(linked,{currentName:0});
@@ -381,9 +386,11 @@ function scanDescriptions(run,secret,build,replay) {
   const plan=(row,request='omitted')=>({request,driverPath:{...path,scan:[row]}});
   const check=(row,request)=>replay(plan(row,request),build);
   const project=(d,row={})=>check({...peer,description:{...description,...d},...row}).entries[0];
-  const matched={channel:true,operatingClass:true,phy:true,bssidInfo:true};
-  const unknown={channel:null,operatingClass:null,phy:null,bssidInfo:null};
+  const matched={channel:true,operatingClass:true,phy:true,bssidInfo:true,...unknownWidth};
+  const unknown={channel:null,operatingClass:null,phy:null,bssidInfo:null,...unknownWidth};
+  const checks={primaryFrequency:true,centers:null,operatingClass:true};
   const expected={origin:'other_ap',channel:36,operatingClass:1,classTable:'CN',phy:9,
+    ...plainScan(0),channelChecks:checks,
     bssidInfo:{known:0xffffffff,set:0x18d7},matchesCurrent:matched};
   for (const request of ['omitted','empty']) {
     const good=check(peer,request);
@@ -401,6 +408,7 @@ function scanDescriptions(run,secret,build,replay) {
     assert.equal(stale.usablePeer,null);
     const partial=check({...peer,description:{},channel:null},request);
     assert.deepEqual(partial.entries,[{origin:'other_ap',channel:null,classTable:null,
+      ...plainScan(),channelChecks:{primaryFrequency:null,centers:null,operatingClass:null},
       operatingClass:null,phy:null,bssidInfo:{known:0xffff070f,set:7},matchesCurrent:unknown}]);
   }
 
@@ -413,6 +421,7 @@ function scanDescriptions(run,secret,build,replay) {
     {...expected,matchesCurrent:unknown});
   const absent=project({country:null,countryThird:null},{countryPresent:false});
   assert.deepEqual(absent,{...expected,classTable:null,operatingClass:0,
+    channelChecks:{...checks,operatingClass:null},
     matchesCurrent:{...matched,operatingClass:false}});
   for (const d of [{country:null},{countryThird:null},{channelMHz:null},{channelMode:null},
     {channelMode:18},{channelMode:255},{channelMHz:5955}]) {
@@ -482,7 +491,7 @@ function scanDescriptions(run,secret,build,replay) {
   for (const form of ['omitted','empty']) {
     const missed=check(history('rejected'),form);
     assert.deepEqual(missed.entries[0].matchesCurrent,
-      {channel:false,operatingClass:false,phy:false,bssidInfo:false});
+      {channel:false,operatingClass:false,phy:false,bssidInfo:false,...unknownWidth});
     const refreshed=check(history(update),form);
     assert.equal(refreshed.driverPath.histories[0].records[0].frequency,5180);
     assert.deepEqual(refreshed.entries,[{...expected,channel:52,operatingClass:2,phy:14,
@@ -506,6 +515,129 @@ function scanDescriptions(run,secret,build,replay) {
   assert.ok(!invalid.stderr.includes(secret));
 }
 
+function scanSubelements(run,secret,build,replay) {
+  const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6};
+  const description={country:'CN',countryThird:32,channelMHz:5180,channelMode:19,center1:42,center2:0};
+  const current={currentChannel:36,currentClass:128,currentWidth:80,currentCenter1:42,currentCenter2:0};
+  const peer={origin:'other_ap',nameBytes:6,sameName:true,channel:36,countryPresent:true,
+    description,...current};
+  const plan=(scan,request='omitted')=>({request,driverPath:{...path,scan}});
+  const check=(...args)=>replay(plan(...args),build);
+  const project=(patch={},row={})=>check([{...peer,description:{...description,...patch},...row}]).entries[0];
+  const consistent={primaryFrequency:true,centers:true,operatingClass:true};
+  const match={channel:true,operatingClass:true,phy:null,bssidInfo:null,
+    width:true,center1:true,center2:true};
+  const old={event:'beacon_linked',name:0,channel:36,countryPresent:true,description};
+  const update={...old,event:'probe_linked',description:{...description,channelMode:16,center1:38}};
+  const history=last=>({origin:'other_ap',ageExempt:true,nameLengths:[6],filterName:0,
+    ...current,currentWidth:40,currentCenter1:38,currentClass:4,events:['absent',old,last]});
+  for (const form of ['omitted','empty']) {
+    const good=check([peer],form);
+    assert.equal(good.entries[0].length,21);
+    assert.deepEqual(good.entries[0].subelements,plainScan(2,42,0).subelements);
+    assert.deepEqual(good.entries[0].channelChecks,consistent);
+    assert.deepEqual(good.entries[0].matchesCurrent,match);
+    assert.equal(good.observedReply,null);
+    assert.equal(good.usablePeer,null);
+    const cli=run(['roam-reply',build],JSON.stringify(plan([peer],form)));
+    assert.equal(cli.status,0);
+    assert.deepEqual(JSON.parse(cli.stdout),good);
+
+    // The peer changes width on the same primary. The old description
+    // still agrees internally, even when it no longer describes the peer.
+    const stale=check([history('rejected')],form);
+    assert.equal(stale.driverPath.histories[0].records[0].matchesCurrentChannel,true);
+    assert.deepEqual(stale.entries[0].channelChecks,consistent);
+    assert.deepEqual(stale.entries[0].matchesCurrent,{...match,operatingClass:false,width:false,center1:false});
+    const refreshed=check([history(update)],form);
+    assert.deepEqual(refreshed.entries[0].subelements,plainScan(1,38,0).subelements);
+    assert.deepEqual(refreshed.entries[0].matchesCurrent,match);
+    const missing=check([history({...update,description:{channelMode:16}})],form);
+    assert.deepEqual(missing.entries[0].subelements,plainScan(1).subelements);
+    assert.deepEqual(missing.entries[0].matchesCurrent,{...match,operatingClass:null,center1:null,center2:null});
+    assert.equal(check([history('gap')],form).entries,null);
+
+    const rows=[peer,{nameBytes:0},...Array(105).fill({nameBytes:6,sameName:true}),history(update)];
+    const full=check(rows,form);
+    assert.equal(full.stage,'scan_complete');
+    assert.equal(full.entries.length,107);
+    assert.equal(full.entries.reduce((n,e)=>n+2+e.length,0),2461);
+    assert.deepEqual(full.entries.at(-1).subelements,plainScan(1,38,0).subelements);
+    for (const e of full.entries) {
+      assert.deepEqual(e.subelements.map(s=>[s.id,s.length]),[[6,3],[3,1]]);
+      assert.equal(e.subelements[1].preference,0);
+      assert.equal(e.length,13+e.subelements.reduce((n,s)=>n+2+s.length,0));
+    }
+    const limited=check([...rows,peer],form);
+    assert.equal(limited.stage,'scan_limit');
+    assert.deepEqual(limited.entries,full.entries);
+    assert.equal(limited.observedReply,null);
+    assert.equal(limited.usablePeer,null);
+  }
+
+  // The stored centers for contiguous 160 are the primary 80 and the
+  // whole 160. Only VHT160 rewrites the reported pair.
+  for (const [mode,channel,freq,a,b,code,cls] of [
+    [8,1,2412,1,0,0,7],[26,1,2412,3,0,1,8],[27,5,2432,3,0,1,9],
+    [15,36,5180,36,0,0,1],[9,36,5180,38,0,1,4],[17,40,5200,38,0,1,117],
+    [30,52,5260,58,0,2,128],[19,149,5745,155,0,2,128],
+    [20,36,5180,42,50,3,129],[31,36,5180,42,50,3,129],[31,64,5320,58,50,3,129],
+    [21,36,5180,42,106,4,130],[32,149,5745,155,42,4,130]
+  ]) {
+    const center1=mode===20?b:a,center2=mode===20?0:b;
+    const entry=project({channelMode:mode,channelMHz:freq,center1:a,center2:b},
+      {channel,currentChannel:channel,currentClass:cls,currentWidth:[20,40,80,160,'80+80'][code],
+        currentCenter1:center1,currentCenter2:center2});
+    assert.deepEqual(entry.subelements,plainScan(code,center1,center2).subelements);
+    assert.deepEqual(entry.channelChecks,consistent);
+    assert.deepEqual(entry.matchesCurrent,match);
+  }
+  assert.deepEqual(project({channelMode:20,center1:null,center2:50}).subelements,plainScan(3,50,0).subelements);
+  assert.deepEqual(project({channelMode:20,center2:null}).subelements,plainScan(3,null,0).subelements);
+  assert.deepEqual(project({channelMode:31,center1:50,center2:0}).channelChecks,{...consistent,centers:false});
+  for (const center2 of [0,42,58,171]) assert.equal(project({channelMode:21,center2}).channelChecks.centers,false);
+  assert.equal(project({channelMode:32,center2:null}).channelChecks.centers,null);
+  // At primary 132 the 80 MHz group is complete. The next contiguous
+  // 160 MHz group would run past 144. Centers 138 and 155 are 85 MHz apart.
+  const high={countryThird:4,channelMHz:5660,center1:138};
+  assert.deepEqual(project({...high,channelMode:32,center2:155},{channel:132}).channelChecks,consistent);
+  assert.deepEqual(project({...high,channelMode:31,center2:146},{channel:132}).channelChecks,
+    {primaryFrequency:true,centers:false,operatingClass:null});
+  assert.equal(project({channelMHz:2412,center1:1},{channel:1}).channelChecks.centers,false);
+  assert.equal(project({channelMHz:5200,channelMode:16,center1:42},{channel:40}).channelChecks.centers,false);
+  assert.equal(project({channelMode:16,center1:null}).channelChecks.operatingClass,null);
+  assert.equal(project({channelMode:16,center1:42}).channelChecks.operatingClass,false);
+  assert.equal(project({center1:58}).channelChecks.centers,false);
+  assert.equal(project({center1:null,center2:50}).channelChecks.centers,false);
+  assert.equal(project({center1:null}).channelChecks.centers,null);
+  assert.equal(project({channelMode:16,center1:34}).channelChecks.operatingClass,false);
+  assert.deepEqual(project({channelMHz:5260}).channelChecks,{...consistent,primaryFrequency:false});
+  assert.deepEqual(project({channelMode:15,channelMHz:5260,center1:36}).channelChecks,
+    {...consistent,primaryFrequency:false,operatingClass:false});
+  assert.deepEqual(project({country:null,countryThird:null},{countryPresent:false}).channelChecks,
+    {...consistent,operatingClass:null});
+  assert.deepEqual(project({}, {channel:null}).channelChecks,
+    {primaryFrequency:null,centers:null,operatingClass:null});
+  for (const channelMode of [null,0,18,255]) {
+    const unknown=project({channelMode,phyMode:19});
+    assert.deepEqual(unknown.subelements,plainScan().subelements);
+    assert.deepEqual(unknown.matchesCurrent,{...match,operatingClass:null,...unknownWidth});
+  }
+  assert.equal(project({}, {currentCenter2:null}).matchesCurrent.center2,null);
+  assert.equal(project({}, {currentCenter2:106}).matchesCurrent.center2,false);
+  assert.equal(check([peer],'listed').entries.some(e=>e.subelements),false);
+  const bad={status:'unsupported'};
+  for (const patch of [{center1:-1},{center2:256},{width:2},{preference:255},{center1:secret}]) {
+    assert.deepEqual(check([{...peer,description:patch}]),bad);
+    assert.deepEqual(check([history({...update,description:patch})]),bad);
+  }
+  for (const invalid of [{currentWidth:2},{currentWidth:'80'},{currentCenter1:256},{currentCenter2:-1}])
+    assert.deepEqual(check([{...peer,...invalid}]),bad);
+  const invalid=run(['roam-reply',build],JSON.stringify(plan([{...peer,currentWidth:secret}])));
+  assert.equal(invalid.status,2);
+  assert.deepEqual(JSON.parse(invalid.stdout),bad);
+}
+
 function driverRequests(run,secret,build,replay) {
   const peer={origin:'other_ap',channel:36,nameBytes:6,sameName:true};
   const different={...peer,channel:40,sameName:false};
@@ -515,7 +647,7 @@ function driverRequests(run,secret,build,replay) {
   const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6,scan};
   const input=(request,patch)=>({request,driverPath:{...path,...patch}});
   const check=(request,patch,plan)=>replay({...input(request,patch),...plan},build);
-  const projected=rows=>rows.map(({origin,channel})=>({origin,channel,operatingClass:null}));
+  const projected=rows=>rows.map(({origin,channel})=>({origin,channel,operatingClass:null,...plainScan()}));
   const args=['roam-reply',build];
   for (const form of ['omitted','empty']) {
     // No service or inventory prerequisite applies to a driver walk.
@@ -575,7 +707,7 @@ function driverRequests(run,secret,build,replay) {
   assert.deepEqual(check('omitted',{servingBytes:32}).entries,[]);
   const incomplete={scan:[{nameBytes:6}]};
   assert.equal(check('omitted',incomplete).stage,'unknown');
-  assert.deepEqual(check('empty',incomplete).entries,[{origin:null,channel:null,operatingClass:null}]);
+  assert.deepEqual(check('empty',incomplete).entries,[{origin:null,channel:null,operatingClass:null,...plainScan()}]);
   assert.deepEqual(check('omitted',{scan:[{}],servingBytes:32}).entries,[]);
 
   // A driver bypass precedes event delivery. A later rejection cannot
@@ -691,6 +823,7 @@ module.exports=function tests(run,secret,builds) {
   for (const build of ['xap3000gi-v1-20211209','xap3000gi-v2-20230209']) {
     driverRequests(run,secret,build,replay);
     scanDescriptions(run,secret,build,replay);
+    scanSubelements(run,secret,build,replay);
     scanHistories(run,secret,build,replay);
     scanCoverage(run,secret,build,replay);
     const trace=(events,current)=>replay({bsses:[history(events,current)]},build);

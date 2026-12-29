@@ -578,8 +578,8 @@ Two radio flags in this builder control name replacement and scan dispatch. The 
 
 | Wired FIT TL-XAP3000GI-PoE | Static firmware evidence | E41 under Pipit |
 | --- | --- | --- |
-| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Traced beacon and probe unpacking, channel resolution, Country dispatch, regulatory lookup, PHY conversion and the information bits through the scan writer. | Untested |
-| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently traced the same fields. The table selectors, 2.4 and 5 GHz lookup results, PHY conversion and information bit tests agree with V1. | Untested |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Traced beacon and probe unpacking, channel resolution, Country dispatch, regulatory lookup, PHY conversion and the information bits. Followed width flags, both center slots and the shared preference through the plain scan writer. | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently traced the same fields. Table selection, 2.4 and 5 GHz results, PHY and information bits agree with V1. Confirmed the same center handling, subelement order, zero preference and space accounting. | Untested |
 
 **Channel and PHY have different inputs.** `util_scan_unpack_beacon_frame` records the fixed Capability Information and parsed elements. `wlan_scan_cache_update_callback` can replace the initial PHY mode with `wlan_scan_get_intersected_phymode`. That calculation uses the radio's channel context, supported and extended rates, and HT, VHT and HE capabilities and operation elements. `wlan_scan_get_intersected_channel` uses the parsed frequency and mode to resolve a channel, with fallback paths. The callback stores a successful result if the old object is absent or its flags differ. The reply copies the **number from the stored channel object**. Neither the [scalar frequency](#scan-cache-after-a-peer-change) nor an independently observed peer channel supplies that byte.
 
@@ -615,7 +615,35 @@ At 5180 MHz, mode 15 gives class 1 with CN and 115 with global. Mode 19 gives 12
 | 14 | HE Capabilities present. |
 | 15 | HE Capabilities and HE Operation both present **and** bit 16 of the HE Operation parameters clear. |
 
-**Inference for E41.** A correct class can survive a change of primary channel. Even four matching [predicted fields](#compare-a-scan-description-offline) cannot verify the independent AP's identity, WLAN, client reception or usability. The actual cache inputs, dispatch, transmission and [peer comparison](testing.md#check-the-peer-description-in-element-52) remain open. Join flags give no field values here.
+**Inference for E41.** A correct class can survive a change of primary channel. The primary can also stay fixed while width and centers change. Matching [predicted fields](#compare-a-scan-description-offline) cannot verify the independent AP's identity, WLAN, client reception or usability. The actual cache inputs, dispatch, transmission and [peer comparison](testing.md#check-the-peer-description-in-element-52) remain open. Join flags give no field values here.
+
+### Wide bandwidth and candidate preference
+
+On both [reviewed wired builds](#how-the-scan-cache-describes-a-peer), `ieee80211_add_nr_ie` always appends two subelements after the 13-byte base for each selected plain scan entry. A zero class or preference does not suppress them.
+
+| Order | Subelement | Payload bytes | Contents |
+| --- | --- | --- | --- |
+| 1 | Wide Bandwidth Channel (6) | 3 | Width code, first center channel, second center channel |
+| 2 | Candidate Preference (3) | 1 | Zero for every entry |
+
+**Width and centers.** `ieee80211_fill_nrinfo` passes the stored channel flags to `ieee80211_rrm_get_chwidth_for_wbc`. It reads two channel numbers from the same object. The following describes ordinary successful channel-list construction. The writer copies even inconsistent values. It never recalculates centers from the class or PHY byte.
+
+| Channel flags | Width code | Usual stored centers in order | Centers written |
+| --- | --- | --- | --- |
+| Legacy or 20 MHz | 0 | Primary, 0 | Both as stored |
+| 40 MHz | 1 | Primary plus or minus 2 according to secondary direction, 0 | Both as stored |
+| 80 MHz | 2 | Center of the primary 80, 0 | Both as stored |
+| 5 GHz VHT160 | 3 | Center of the primary 80, full 160 center | **Second stored center, 0** |
+| HE160 | 3 | Center of the primary 80, full 160 center | Both as stored |
+| 80+80 MHz | 4 | Center of the primary 80, center of the other 80 | Both as stored |
+
+The special copy requires the 5 GHz and VHT160 flags together. For example, at primary 36 the usual stored centers 42 and 50 give **50 and 0** for VHT160 and **42 and 50** for HE160. Both can give class 129. An unmatched flag pattern can yield width byte 255. Its occurrence on a wired peer is unverified. Missing flag evidence leaves width unknown.
+
+**Source of the slots.** `regdmn_update_ic_channels` calls the regulatory channel parameter path (`reg_set_channel_params_for_freq` and its 2.4 GHz helper) and checks the resulting width against the requested width. A successful 5 GHz lookup uses bonded frequency ranges. Contiguous 160 saves the full center in the second slot and looks up the primary 80 for the first. `ieee80211_find_channel` can select a channel-list object during scan resolution. An existing object can also survive a flag match. Check the actual stored slots independently.
+
+For 5 GHz the reviewed groups step by four primary channel numbers across 36–64, 100–144 and 149–177. Complete groups of two, four or eight primaries supply 40, 80 or 160 MHz midpoints respectively. For 80+80 the 5 GHz list builder tries second centers 42, 58, 106, 122, 138 and 155 and requires separation **greater than 80 MHz**. Device flags, channel state and regulatory limits can further restrict availability. A geometric match alone cannot establish that a mode or pair is available.
+
+**Preference and space.** `ieee80211_send_neighbor_resp` sets the shared preference byte to zero before the scan walk. The callback copies it unchanged on each visit. There is no descending sequence like the [BTM request](#how-a-wired-xap-initiates-btm). Keep zero distinct from an absent subelement. The two subelements consume 5 and 3 bytes including their headers. Element 52 therefore declares 21 bytes and advances by 23 with its own header. The 24-byte room check leaves 11 of 2,472 bytes after 107 entries. A further eligible row stops the walk. Requests carrying additional measurements are outside this calculation.
 
 ### Can a serving radio hear a peer on another channel?
 
@@ -806,27 +834,38 @@ node tools/lab.js roam-reply xap3000gi-v1-20211209 <<'JSON'
       "countryPresent":true,
       "description":{
         "country":"CN", "countryThird":32, "channelMHz":5180, "channelMode":15,
+        "center1":36, "center2":0,
         "phyMode":15, "capabilities":6400, "ht":true, "vht":true,
         "extendedBit70":false, "he":false
       },
-      "currentChannel":36, "currentClass":1, "currentPhy":9, "currentInfo":6359
+      "currentChannel":36, "currentClass":1, "currentPhy":9, "currentInfo":6359,
+      "currentWidth":20, "currentCenter1":36, "currentCenter2":0
     }]
   }
 }
 JSON
 ```
 
-Expect class 1, channel 36, PHY 9 and BSSID Information 6359. All four `matchesCurrent` fields are true. Change only `currentChannel` to 40. The entry stays selected with a channel mismatch. Repeat with `empty`. Change `countryThird` to 4 for class 115, or remove it for an unknown class. To model a confirmed absence of Country, set `countryPresent` false and remove both Country inputs. Class becomes zero.
+Expect class 1, channel 36, PHY 9 and BSSID Information 6359. Each scan entry reports `length` 21 and two [subelements](#wide-bandwidth-and-candidate-preference) in order. Here the width code is 0, the centers are 36 and 0, and preference is 0. All `matchesCurrent` fields are true. Repeat with `empty`. Try each of these changes separately.
+
+- Change only `currentChannel` to 40 to show a channel mismatch. The entry stays selected.
+- Keep primary 36 and change `currentWidth` to 80, `currentCenter1` to 42 and `currentClass` to 128. The old description still passes `channelChecks`. Three `matchesCurrent` fields now disagree. Then simulate a replacement by changing `channelMode` and `phyMode` to 19 and `center1` to 42. The checks agree again.
+- Remove `center1` to leave the first center unknown. Set it to 42 on the original 20 MHz record for a definite mismatch. No check repairs a missing or inconsistent value.
+- Change `countryThird` to 4 for class 115, or remove it for an unknown class. To model a confirmed absence of Country, set `countryPresent` false and remove both Country inputs. Class becomes zero while both subelements remain.
 
 | Synthetic input | Meaning |
 | --- | --- |
 | `country`, `countryThird` | With `countryPresent` true, give the two-byte comparison outcome (`CN`, `US`, `EU`, `JP` or `other`) and third octet (0–255). `classTable` reports the [selected lookup](#how-the-scan-cache-describes-a-peer). A known selector 1–5 suffices on its own. Do not mix `description` with `classResult`. |
 | `channelMHz`, `channelMode`, `phyMode` | Supply resolved frequency and mode separately from the cached 16-bit mode for PHY. Class lookup covers 2400–2500 and 4900–5900 MHz and the resolved modes above. Other frequencies or unresolved modes leave class unknown. No fallback from `channel` or a history's `frequency`. |
+| `center1`, `center2` | Stored channel-object bytes before any VHT160 conversion. Give an explicit zero for a known unused slot. The fixture uses `channelMode` for the ordinary resolved flag combinations above. Omit it for unresolved flags. The fixture accepts no width or preference override. |
 | `capabilities`, `ht`, `vht`, `he` | Synthetic 16-bit Capability Information and three booleans for the respective capability elements. |
 | `extendedBit70`, `heOperationBit16` | Supply the extended bit as a boolean (false also for confirmed element absence). Give the HE Operation parameter bit as a boolean or `"absent"` when the element is known to be missing. Omit unresolved values. |
 | `currentChannel`, `currentClass`, `currentPhy`, `currentInfo` | Independently expected nonzero bytes and unsigned 32-bit information value for the current peer. Leave unavailable comparisons out. For a [cache history](#replay-a-scan-cache-history), put these on the history and `description` on each linked event. A replacement gets its own inputs. |
+| `currentWidth`, `currentCenter1`, `currentCenter2` | Current peer width (20, 40, 80, 160 in MHz or `"80+80"`) and expected center bytes in reply order, based on independent peer evidence. Use the peer's verified mode for the 160 MHz layout. Put these on the snapshot or history alongside `currentChannel`. |
 
-`bssidInfo.known` is the unsigned mask of established bits. `set` contains the asserted subset. A known disagreement gives false even with gaps. Agreement requires all 32 bits, otherwise the comparison stays null. With `description:{}` only the fixed bits are known. Use synthetic values only. `observedReply` and `usablePeer` remain null for every prediction.
+`channelChecks` tests the prediction internally. `primaryFrequency` compares the copied primary with `channelMHz`. `centers` checks the emitted pair against the primary, width and direction in the channel-list rules. `operatingClass` checks a nonzero class by repeating the lookup for that primary and reported width, using the first center for 40 MHz direction. Missing inputs leave the affected check null. These results are independent of `matchesCurrent`.
+
+`bssidInfo.known` is the unsigned mask of established bits. `set` contains the asserted subset. A known disagreement gives false even with gaps. Agreement requires all 32 bits, otherwise the comparison stays null. With `description:{}` only the fixed information bits are known and width and centers are unresolved. Use synthetic values only. `observedReply` and `usablePeer` remain null for every prediction.
 
 ### Replay channel coverage
 
