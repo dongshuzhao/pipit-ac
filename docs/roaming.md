@@ -1399,6 +1399,39 @@ The tool reads up to 4,096 JSON bytes plus an overflow check, with at most 16 ev
 | 2.4 GHz weak-client check | The effective signal removal switch (87 offset 5) gates removal at or below the adjusted signal threshold. This helper does not consult a rate removal switch. |
 | 5 GHz weak-client check | Signal removal (offset 12) and rate removal (offset 15) are independent. Either the signal test or a nonzero measured rate below its threshold can qualify with the corresponding switch enabled. |
 
+### When can AP1200GI solicit another measurement?
+
+**A fresh local BTM is possible with removal disabled.** On the wired **TL-AP1200GI-PoE V3.0 1.0.4 Build 20200812 Rel.43255** both FIT workers test measurement triggers before testing pending BTM. Neither test reads refusal status. The 89 receiver sets the ordered list and the BTM sender can start its three-count wait. Neither resets the measurement spacing or weak-sample counters. The list can still be present at zero. This is static firmware evidence from each radio implementation. The [R5010 sender layout](#read-only-control-decoder), Join flags and acknowledgements do not establish which settings or counters were effective.
+
+**Before the trigger.** Use the [same station prerequisites](#refusal-and-pending-work-on-ap1200gi) on each visit. These counters measure visits. No wall-clock interval was verified.
+
+1. A nonzero removal holdoff decrements and ends the visit. Association processing can load 7200 on a match to a prior removal entry. The serving-radio exclusion attempt uses a different entry type. A separate roaming holdoff can load 1800 on a second copied row within the firmware's counting window. It decrements and blocks the visit **only at zero BTM count**. A nonzero BTM count bypasses it without consuming it, even after the list clears.
+2. With usable signal, the spacing counter advances up to 20. The interval byte increments and wraps. Only when that byte reaches the configured interval (87 offset 17) does it reset and check the enabled triggers. Checks can accumulate low samples before the spacing counter reaches 20. The pending BTM test can still run between checks.
+3. Use the trigger mask for the current radio (87 offset 3 on 2.4 GHz or 10 on 5 GHz). The low two bits select signal and rate respectively. The AP initializes both masks to zero. A zero mask skips these triggers but does not discard a report already marked fresh. Meeting the full signal condition including spacing skips the rate branch. These checks use separate controls from weak-client removal.
+
+| Trigger | 2.4 GHz | 5 GHz |
+| --- | --- | --- |
+| Signal | Compare the first signed sample with the threshold from offset 4. | Same comparison using offset 11. |
+| Rate | The enabled rate branch clears both low-rate counts. No solicitation from rate here. | Compute `floor(reference rate × percentage / 100)` using offset 14. Compare the converted transmit and receive samples separately. Each nonzero sample at or below this limit advances its own count up to three. Otherwise that count resets. Either count reaching three suffices if the adjusted signal is below 30. |
+
+For signal, add 95 to the sample and floor at zero. Add 95 to the threshold and narrow to a signed byte. Only a **strictly lower** adjusted sample increments the low-signal count up to its configured requirement. Otherwise the count resets. The radio configuration takes this requirement from a separate local setting initialized to three. It is outside the first 20 octets applied from 87. Both triggers need spacing at 20. The 5 GHz rate path also requires a signal below −65 after undoing the adjustment. Neither requires an idle BTM countdown.
+
+**Request gates.** On either band the selected trigger needs a serving index below 16. The worker checks the radio k switch (87 offset 0), the serving BSS measurement bit and either the station measurement bit or an attempt byte below two. Both radio configuration handlers set or clear bit 12 of the BSS capability word from k for each BSS they visit. Separate per-BSS writes exist. Station bit 12 comes from association processing. The association path also resets spacing and the attempt byte. Check the effective values independently. If the capability or k gate closes, the [RSSI upload switch](#can-r5010-keep-a-fresh-report-from-restarting-btm) can schedule collection at one without a request. A full request list of 100 skips admission without that fallback.
+
+**Order within one visit**
+
+| Checkpoint | Consequence for the retained 89 |
+| --- | --- |
+| Admission to the request list | Set the measurement counter to 4. The nonzero counter blocks the pending BTM check. Neither admission nor BTM expiry clears the list. |
+| Pending BTM, then a fresh marker if present | At zero measurement count a retained list and nonzero BTM count permit a countdown visit. An independently processed [fresh report](#fresh-report-handling-on-both-radios) can use the list even with measurement work outstanding. A local sender return reloads BTM to 3. The upload branch instead sets the measurement counter to 1. |
+| Measurement countdown | At 1 try to queue the station for collection. Decrement any nonzero count, including on the admission visit (4 to 3). Collection later in this visit can clear a list already used by a local sender. |
+| Request dispatch after the station loop | After a shared allocation and a second check of the measurement gates, the worker clears the observation counts, increments the attempt byte and calls the Beacon Measurement Request helper. On return the spacing counter resets even after a failed station lookup or management buffer allocation. The retained 89 list is separate. |
+| Collection after dispatch | The collection list holds 100, but only its first five positions reach row processing, including filtered rows. If either measurement bit is clear, the collector resets spacing and discards the observations. Both a completed copy and the empty-row filter clear the stored selection count. Neither clears BTM. A confirmed missed position leaves the count alone. Missing evidence about collection leaves retention unresolved. |
+
+**Request to report.** Both senders look up the station and need a management buffer. They build a Radio Measurement Request (category 5, action 0, element 38, measurement type 5) and attempt to record the dialog token before handing off the frame. The handoff does not check that token storage succeeded. A nonzero returning token still needs a lookup. Check request delivery, client response and the [fresh marker](#fresh-report-handling-on-both-radios) independently. This exchange is separate from the original BTM dialog and from CAPWAP private 38.
+
+**Inference for E42.** With enough prior spacing, a request can be queued before the three BTM visits finish. A recent request starting from zero spacing cannot reach 20 in three ordinary visits. With removal off, a later qualifying check can still solicit a report after expiry if holdoffs permit. A received report needs separate processing before it can reuse the list. Without one, three more unblocked visits after admission can reach collection and clear the list anyway. A pending BTM count can then remain unchanged. The actual spacing at 89 delivery, request submission, client response, effective routing flags and any new AC choice need separate evidence. Silence cannot establish cancellation.
+
 ### Can R5010 keep a fresh report from restarting BTM?
 
 **No reliable stop is established.** On the same wired **TL-AP1200GI-PoE V3.0 1.0.4 Build 20200812 Rel.43255**, two effective settings together divert this report from the local BTM sender. **TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n** has a path to request both. It has no verified independent readback of either radio's pair, and the AC can make another selection. Refusal does not control these decisions. This is static firmware evidence. Leave live steering disabled.
@@ -1480,6 +1513,39 @@ The control ending at `pass` leaves 2 pending. The full example takes `local` an
 For upload, replace the last two events with `{"event":"report","fit":true,"apUpload":true}`. Expect `upload_path` and no new sender. Use `row_copied` for a completed copy or `row_skipped` for the confirmed empty-row filter described above. Both predict `selectionCountAfterCollection` of 0 with the old countdown intact. A full collection, allocation failure or missing sample leaves that count unknown. Omit both events in those cases.
 
 `received88` records independent AC receipt for this report. `received89` records a separately observed new selection reaching this AP and ends the history with an unknown remaining count. Neither receipt implies the other. Even an observed 88 leaves missing settings and unobserved local collection unresolved. Start another rehearsal for a new selection. The original request, stored count, sender and exclusion fields always describe the initial 89.
+
+### Rehearse a measurement check
+
+Replace the `events` array in the [AP1200GI example](#rehearse-an-ap1200gi-request) with this synthetic history. It supplies one `measure` visit after refusal with no fresh marker at that visit. Keep the station associated and use the current serving radio throughout. Retain `bssInRange` in `measure` on **both** bands.
+
+```json
+["submitted", {"event":"action8","status":1}, "pass",
+ {"event":"measure","ready":true,"kickHold":0,"roamHold":0,"retained":true,"remaining":0,
+  "age":19,"phase":1,"interval":2,"triggers":1,"rssi":-76,"threshold":-75,
+  "lowSignal":2,"required":3,"bssInRange":true,"kEnabled":true,"bssRrm":true,
+  "stationRrm":true,"room":true},
+ "measure_submitted",
+ {"event":"report","fit":true,"apUpload":false,"retained":true,
+  "stationBtm":true,"vEnabled":true,"radioBtm":true,"bssInRange":true},
+ "submitted"]
+```
+
+Read `measurement` separately from `report`. Stopping at `measure` predicts `queued` with BTM at 2, measurement at 3 and no sender evidence. The full history supplies a local measurement submission, a later independently processed report and a local BTM submission. Expect BTM at 3 with measurement still at 2. Neither submission proves an air exchange. No report is inferred from eligibility.
+
+| Inputs before the [worker visit](#when-can-ap1200gi-solicit-another-measurement) | Meaning |
+| --- | --- |
+| `ready`, `kickHold`, `roamHold` | Confirm the worker and station prerequisites including a usable sample. Use false for a confirmed early exit. Supply remaining holdoffs in counts. |
+| `retained`, `remaining` | Independent presence of prior candidates and the measurement counter before the visit. The top-level `countdown` tracks BTM. |
+| `age`, `phase`, `interval` | Spacing count, interval count before increment and current check interval. Use `age` 18 to defer. |
+| `triggers`, `rssi`, `threshold`, `lowSignal`, `required` | Use 1 for signal, 2 for rate, 3 for both or 0 for neither. Supply signed signal fields before adjustment, prior low count and effective count requirement. |
+| `reference`, `percent`, `tx`, `rx`, `lowTx`, `lowRx` | For a rate-only control use 100, 20, 20, 0, 2, 0 respectively and the example signal. Use converted rates in the same units, bounded to 0–65535 in this fixture. Only 5 GHz queues this request. |
+| `bssInRange`, `kEnabled`, `bssRrm`, `stationRrm`, `attempts`, `room` | Supply the interface check, effective measurement gates, prior attempt byte if needed and space in the request list. `rssiUpload` controls the closed-gate fallback. A known closed gate with missing fallback evidence rules out solicitation but leaves the countdown unresolved. |
+
+Append `measure_submitted`, `measure_buffer_failed` or `dispatch_blocked` immediately after admission only with evidence of that outcome. The last case covers a blocked dispatch before the helper call. All three leave the scheduled measurement countdown in place. Omit unavailable values. Use `gap` on lost ordering. A `pass` requires an eligible BTM test. Include it explicitly before a later `report` when measurement has expired and a retained list and BTM count remain.
+
+For the no-new-report control, replace the last two events with three `no_report` events. Each represents one confirmed later countdown visit without a new trigger or fresh marker. Expect `collection` of `due`, BTM still at 2 and retention unknown. Supply `row_copied` or `row_skipped` for confirmed clearing, or `row_missed` only for a confirmed bypass of row processing. A cleared list cannot be reused in this history. To check the same collection after a local restart, append two `no_report` events to the full example. BTM stays at 3 while the measurement count reaches 0.
+
+`received88` and `received89` still require independent observations. A new 89 ends the history. To check after expiry, insert two more `pass` events and the disabled `policy` from the original example before `measure`. Compare `roamHold` of 0 and 1.
 
 ## Passive management-frame analyzer
 

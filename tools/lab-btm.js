@@ -44,13 +44,127 @@ function ap1200Branch(state,five) {
   return 'builder';
 }
 
+const upTo=n=>x=>Number.isInteger(x) && x>=0 && x<=n;
+const signed=x=>Number.isInteger(x) && x>=-128 && x<=127;
+const rate=upTo(65535);
+const measureFields={
+  event:x=>x==='measure',ready:flag,kickHold:upTo(7200),roamHold:upTo(1800),
+  retained:flag,remaining:upTo(4),age:upTo(20),phase:byte,interval:byte,triggers:upTo(3),
+  rssi:signed,threshold:signed,lowSignal:byte,required:byte,
+  reference:rate,percent:byte,tx:rate,rx:rate,lowTx:upTo(3),lowRx:upTo(3),
+  bssInRange:flag,kEnabled:flag,bssRrm:flag,stationRrm:flag,attempts:byte,
+  room:flag,rssiUpload:flag
+};
+const measureSenders=['measure_submitted','measure_buffer_failed','dispatch_blocked'];
+
 function ap1200Event(e) {
   if (typeof e==='string') return ['submitted','buffer_failed','pass','held','gap',
-    'row_copied','row_skipped','received88','received89'].includes(e);
+    'row_copied','row_skipped','received88','received89','row_missed','no_report',
+    ...measureSenders].includes(e);
+  if (e?.event==='measure') return fields(e,measureFields);
   if (e?.event==='action8') return fields(e,{event:x=>x==='action8',status:x=>byte(x) && x<=8});
   if (e?.event==='report') return fields(e,{event:x=>x==='report',
     fit:flag,apUpload:flag,retained:flag,...ap1200Gates});
   return e?.event==='policy' && fields(e,{event:x=>x==='policy',signalRemoval:flag,rateRemoval:flag});
+}
+
+// Both radios use the first signed signal sample. The threshold is adjusted
+// and narrowed to a signed byte. The sample is floored at zero after adjustment.
+function ap1200Trigger(e,five) {
+  if (e.triggers==null) return null;
+  const signal=e.rssi==null?null:Math.max(0,e.rssi+95);
+  if (e.triggers&1) {
+    if (signal==null || e.threshold==null) return null;
+    if (signal<((e.threshold+95)<<24>>24)) {
+      if (e.lowSignal==null || e.required==null) return null;
+      if (e.lowSignal+1>=e.required) return 'signal';
+    }
+  }
+  // The 2.4 GHz rate branch clears both streaks. On 5 GHz each direction
+  // needs three consecutive low, nonzero samples in the converted rate units.
+  if (!five || !(e.triggers&2)) return 'none';
+  if (signal==null) return null;
+  if (signal>=30) return 'none';
+  const low=(sample,count)=>{
+    if (sample===0 || (count!=null && count<2)) return false;
+    if (sample==null || e.reference==null || e.percent==null) return null;
+    if (sample>Math.floor(e.reference*e.percent/100)) return false;
+    return count==null ? null : true;
+  };
+  const rates=[low(e.tx,e.lowTx),low(e.rx,e.lowRx)];
+  return rates.includes(true)?'rate':rates.includes(null)?null:'none';
+}
+
+// One FIT worker visit, with no previously marked fresh report. Only the
+// second holdoff is bypassed while a BTM countdown is nonzero.
+function ap1200Decision(m,e,five) {
+  if (e.ready===false) return 'not_ready';
+  if (e.ready==null || e.kickHold==null) return null;
+  if (e.kickHold) return 'kick_hold';
+  if (!m.countdownBefore) {
+    if (e.roamHold==null) return null;
+    if (e.roamHold) return 'roam_hold';
+  }
+  if (e.phase==null || e.interval==null) return null;
+  if (((e.phase+1)&255)<e.interval) return 'interval';
+  const trigger=ap1200Trigger(e,five);
+  if (trigger==='none') {
+    m.trigger=trigger;
+    return 'no_trigger';
+  }
+  if (e.age!=null && e.age+1<20) return 'spacing';
+  if (e.age==null || !trigger) return null;
+  m.trigger=trigger;
+  if (e.bssInRange==null) return null;
+  if (!e.bssInRange) return 'bss_out_of_range';
+  const station=e.stationRrm || (e.attempts!=null && e.attempts<2);
+  if (e.kEnabled===false || e.bssRrm===false || (e.stationRrm===false && e.attempts>=2)) {
+    return e.rssiUpload?'report_only':'gated';
+  }
+  if (!station || !e.kEnabled || !e.bssRrm || e.room==null) return null;
+  return e.room?'queued':'queue_full';
+}
+
+function ap1200Pass(out) {
+  if (out.countdown>1) out.countdown--;
+  else {
+    out.stage='removal_check';
+    out.policyCheck='countdown';
+  }
+}
+
+function ap1200Wait(m) {
+  if (m?.remaining>0 && --m.remaining===0) {
+    m.collection='due';
+    // A due row need not be visited by the collector.
+    m.retainedBeforeCollection=m.retained;
+    if (m.retained) m.retained=null;
+  }
+}
+
+function ap1200Measure(out,e,five) {
+  const m={countdownBefore:out.countdown,trigger:null,decision:null,sender:null,
+    remaining:e.remaining ?? null,retained:e.retained ?? null,
+    collection:null,received88:null,received89:null};
+  out.measurement=m;
+  m.decision=ap1200Decision(m,e,five);
+  if (['not_ready','kick_hold','roam_hold','bss_out_of_range'].includes(m.decision)) return;
+  if (m.decision==='queued') m.remaining=4;
+  if (m.decision==='report_only') m.remaining=1;
+  // Scheduling precedes the old BTM test. Even a failed later dispatch
+  // cannot turn this into a BTM pass. The same visit consumes one count.
+  // A closed gate rules out this request even when we cannot determine
+  // whether RSSI collection replaced the old counter.
+  const missingFallback=m.decision==='gated' && e.rssiUpload==null;
+  if (m.decision && !missingFallback && m.remaining!=null) {
+    if (m.remaining) return ap1200Wait(m);
+    if (!out.countdown || m.retained===false) return;
+    if (m.retained) return ap1200Pass(out);
+  }
+  out.stage='unknown';
+  out.countdown=null;
+  m.remaining=null;
+  if (m.retained) m.retained=null;
 }
 
 // The worker has reached a fresh report after its earlier pending-work
@@ -112,15 +226,47 @@ function replayAp1200(p,bad) {
     const candidates=p.channels.slice(0,3).map(ap1200Candidate);
     out.projectedRequest={mode:2|(candidates.length&1),disassociationTimer:0,validityInterval:255,candidates};
   } else return out;
-  for (const e of p.events ?? []) {
+  for (const [i,e] of (p.events ?? []).entries()) {
     if (e==='gap') return {...out,stage:'unknown',countdown:null};
-    if (e.event==='report' && !out.report && (out.stage==='pending' ||
-        (out.stage==='removal_disabled' && out.policyCheck==='countdown'))) {
+    // Upload takes over collection. The local branch can reload BTM while
+    // the measurement counter keeps running toward its original collection.
+    const m=out.measurement;
+    const available=out.stage==='pending' ||
+      (out.stage==='removal_disabled' && out.policyCheck==='countdown');
+    const tracking=available || out.stage==='no_candidates' ||
+      (out.stage==='removal_disabled' && out.policyCheck==='report');
+    if (e.event==='measure' && available && !m && !out.report) {
+      ap1200Measure(out,e,five);
+    } else if (measureSenders.includes(e) && m?.decision==='queued' &&
+        p.events[i-1]?.event==='measure') {
+      m.sender=e;
+    } else if (e==='no_report' && m?.remaining>0 && tracking) {
+      ap1200Wait(m);
+    } else if (m?.collection==='due' && !m.received88 && tracking &&
+        ['row_copied','row_skipped','row_missed'].includes(e)) {
+      m.collection=e;
+      m.retained=e==='row_missed'?m.retainedBeforeCollection:false;
+    } else if (e==='received88' && tracking && !m?.received88 &&
+        (m?.collection==='row_copied' || m?.collection==='due')) {
+      m.received88=true;
+    } else if (e.event==='report' && !out.report && available) {
+      if (m?.retained===false && e.retained===true) return bad;
+      // With neither a holdoff nor a measurement to block a known pending
+      // list, this visit must have passed the BTM test before the marker.
+      if (m?.remaining===0 && out.countdown && (e.retained ?? m.retained) &&
+          p.events[i-1]!=='pass') return bad;
       ap1200Report(out,e,five);
-    } else if (e==='received89' && out.report && !out.report.received89) {
+      if (m) {
+        if (e.retained!=null) m.retained=e.retained;
+        if (out.stage==='unknown' || out.stage==='upload_path') {
+          m.remaining=out.stage==='unknown'?null:0;
+          if (m.retained) m.retained=null;
+        } else if (out.stage==='no_candidates') ap1200Wait(m);
+      }
+    } else if (e==='received89' && (out.report || m) && out.stage!=='new_selection') {
       // Independent delivery ends this history. Rehearse the new selection
       // with its own prerequisites. No causal link to an upload is assumed.
-      out.report.received89=true;
+      (out.report || m).received89=true;
       out.stage='new_selection';
       out.countdown=null;
     } else if (out.stage==='upload_path' && (e==='row_copied' || e==='row_skipped')) {
@@ -128,6 +274,7 @@ function replayAp1200(p,bad) {
       // count. Neither clears the pending BTM counter.
       out.report.collection=e;
       out.report.selectionCountAfterCollection=0;
+      if (m) m.retained=false;
       out.stage=e;
     } else if (e==='received88' && (out.stage==='upload_path' || out.stage==='row_copied' ||
         (out.stage==='unknown' && out.report?.route===null))) {
@@ -137,8 +284,10 @@ function replayAp1200(p,bad) {
     } else if ((out.stage==='builder' || out.stage==='local_builder') &&
         (e==='submitted' || e==='buffer_failed')) {
       // The caller writes three on return even if buffer allocation failed.
-      if (out.stage==='local_builder') out.report.localSender=e;
-      else out.sender=e;
+      if (out.stage==='local_builder') {
+        out.report.localSender=e;
+        ap1200Wait(m);
+      } else out.sender=e;
       out.countdown=3;
       out.stage='pending';
     } else if (out.stage==='pending' && e.event==='action8') {
@@ -147,17 +296,15 @@ function replayAp1200(p,bad) {
     } else if (out.stage==='pending' && e==='held') {
       continue;
     } else if (out.stage==='pending' && e==='pass') {
-      if (out.countdown>1) out.countdown--;
-      else {
-        out.stage='removal_check';
-        out.policyCheck='countdown';
-      }
+      if (m && (m.remaining || m.retained===false || m.collection==='due')) return bad;
+      ap1200Pass(out);
     } else if (out.stage==='removal_check' && e.event==='policy') {
       // Only the 5 GHz helper also tests the rate removal switch.
       const off=e.signalRemoval===false && (!five || e.rateRemoval===false);
       out.stage=off?'removal_disabled':'later_policy';
       if (!off) out.countdown=null;
       else if (out.policyCheck==='countdown') out.countdown=0;
+      else if (out.policyCheck==='report') ap1200Wait(m);
     } else return bad;
   }
   return out;
