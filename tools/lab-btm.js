@@ -12,11 +12,42 @@ const paths=new Map([
 const btmPath=build=>paths.get(build) ?? null;
 
 function validEvent(e) {
-  if (typeof e==='string') return ['submitted','failed','timeout','finish','gap'].includes(e);
+  if (typeof e==='string') return ['submitted','failed','queued','timeout','finish','association',
+    'disassociation','aps_abort','cleanup','gap'].includes(e);
+  if (e?.event==='timeout')
+    return fields(e,{event:x=>x==='timeout',signalRemoval:flag,rateRemoval:flag});
+  if (e?.event==='reset')
+    return fields(e,{event:x=>x==='reset',post:x=>['disabled','ineligible','eligible'].includes(x)});
   return fields(e,{
     source:x=>['current','other_station','other_bss','unassociated'].includes(x),
     handlerReady:flag,status:x=>byte(x) && x<=8
   });
+}
+
+// Reaching the comparison is separate from completing the common reset.
+// Keep the marker used for accounting even after the live byte is cleared.
+function checkFinish(out,cause) {
+  out.stage='finish_check';
+  out.finishCause=cause;
+  out.markerAtFinish=out.responseMarker;
+  out.finishWouldMarkSuccess=out.responseMarker===null ? null : out.responseMarker==='accepted';
+}
+
+function reset(out,event) {
+  // The old one-shot may already have run. A reset then clears state,
+  // but cannot cancel that dispatch retroactively.
+  if (out.timer==='queued') out.timer='removed';
+  else if (out.timer==='requested') out.timer='cleared';
+  out.responseMarker='unset';
+  if (event==='cleanup') {
+    out.stage='cleaned_up';
+    return;
+  }
+  out.stage='finished';
+  if (out.finishWouldMarkSuccess===true || ['disabled','ineligible'].includes(event.post))
+    out.followUp='none';
+  else if (out.finishWouldMarkSuccess===false && event.post==='eligible')
+    out.followUp='post_check';
 }
 
 function replayBtm(input,build) {
@@ -34,7 +65,8 @@ function replayBtm(input,build) {
   })) return bad;
 
   const result=stage=>({status:'simulated',stage,projectedRequest:null,submissions:stage==='unknown'?null:0,
-    responseMarker:null,finishWouldMarkSuccess:null,observedRequest:null,matchedResponse:null,
+    timer:null,responseMarker:null,finishCause:null,markerAtFinish:null,finishWouldMarkSuccess:null,
+    followUp:null,observedRequest:null,matchedResponse:null,
     targetReassociation:null,serviceContinuity:null});
   if (!p.channels) return result('unknown');
   if (!p.channels.length) return result('no_selection');
@@ -64,17 +96,41 @@ function replayBtm(input,build) {
     if (out.stage==='builder' || out.stage==='retry_branch') {
       // The local wrapper can return success even if the driver did not send.
       if (e==='failed') out.stage='handoff_failed';
-      else if (e==='submitted') { out.submissions++; out.stage='waiting'; }
-      else return bad;
-    } else if (out.stage!=='waiting') return bad;
-    else if (e==='timeout') {
-      // Only an explicit callback in the same BTM stage reaches this test.
-      // Neither a refusal nor an acceptance is a guard on this branch.
-      out.stage=out.submissions<=2 ? 'retry_branch' : 'later_policy';
-    } else if (e==='finish') {
-      out.finishWouldMarkSuccess=out.responseMarker===null ? null : out.responseMarker==='accepted';
-      out.stage='finish_check';
-    } else if (typeof e==='object') {
+      else if (e==='submitted') {
+        out.submissions++;
+        out.stage='waiting';
+        out.timer='requested';
+      } else return bad;
+      continue;
+    }
+    if (out.stage==='finish_check' && e.event==='reset') {
+      reset(out,e);
+      continue;
+    }
+    if (out.stage==='finished' || out.stage==='cleaned_up') {
+      // With no new work the handler's active-state gate drops late
+      // responses. Never assign a possible next context to this one.
+      if (typeof e!=='object' || e.event) return bad;
+      if (out.stage==='finished' && out.followUp!=='none' && e.handlerReady!==false &&
+          (e.source==null || e.source==='current')) return result('unknown');
+      continue;
+    }
+    if (out.stage!=='waiting') return bad;
+    if (e==='cleanup') reset(out,e);
+    else if (e==='queued' && out.timer==='requested') out.timer='queued';
+    else if (e==='timeout' || e.event==='timeout') {
+      // An explicit same-stage dispatch consumes the one-shot. Neither
+      // the response marker nor the removal gates guard the two retries.
+      out.timer='consumed';
+      if (out.submissions<=2) out.stage='retry_branch';
+      else if (e.signalRemoval===false && e.rateRemoval===false) checkFinish(out,'timeout');
+      else out.stage='later_policy';
+    } else if (['finish','association','disassociation'].includes(e)) {
+      checkFinish(out,e==='finish'?null:e);
+    } else if (e==='aps_abort') {
+      // The separate APS abort handler admits types 7 and 9, not AC type 8.
+      continue;
+    } else if (typeof e==='object' && !e.event) {
       if (e.handlerReady===false || (e.source!=null && e.source!=='current')) continue;
       // This is the AP's mutable marker, never a token-matched air outcome.
       out.responseMarker=e.handlerReady==null || !e.source || e.status==null ? null :

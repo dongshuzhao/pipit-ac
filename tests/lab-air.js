@@ -79,7 +79,7 @@ module.exports=function tests(dir,run) {
         omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:1}
       },unresolved:0},
     btm:{advertisements:1,queries:1,requests:1,responses:1,observedAccepts:1,observedRejects:0,matched:1,accepted:1,rejected:0,
-      targetReassociations:1,unresolved:0,acceptedWithoutObservedMove:0,shortList:noList},
+      requestsAfterRefusal:0,targetReassociations:1,unresolved:0,acceptedWithoutObservedMove:0,shortList:noList},
     ft:{advertisements:1,mobilityDomains:1,ftSuites:1,authenticationRequests:1,
       authenticationResponses:1,overDsRequests:0,overDsResponses:0,matched:1,exchangeAccepted:1,
       exchangeRejected:0,reassociationRequests:1,reassociationResponses:1,successful:1,
@@ -223,6 +223,34 @@ module.exports=function tests(dir,run) {
   }
   // No reassignment to a later dialog, including an AP's fresh submission.
   const second=offer([ranked(c,255)],3,0,255,3);
+  // Count an observed new dialog separately from a link-layer retry or
+  // a local timer. A matched refusal alone says nothing about traffic.
+  const followed=read([request,reject,retry(reject),second,retry(second)]);
+  assert.equal(followed.btm.requestsAfterRefusal,1);
+  assert.equal(followed.btm.rejected,1);
+  assert.equal(followed.btm.unresolved,1);
+  assert.equal(followed.btm.targetReassociations,0);
+  assert.equal(followed.serviceContinuity,null);
+  assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout),followed);
+  const unrelated=(ap,client)=>action(ap,client,true,[10,7,3,0,0,0,1]);
+  assert.equal(read([btm,reject,second]).btm.requestsAfterRefusal,1);
+  assert.equal(read([request,reject,unrelated(a,other),second]).btm.requestsAfterRefusal,1);
+  const nextRefusal=action(a,sta,false,[10,8,3,1,0]);
+  const two=read([request,reject,second,nextRefusal,offer(entries,3,0,255,4)]);
+  assert.equal(two.btm.requestsAfterRefusal,2);
+  assert.equal(two.btm.rejected,2);
+  assert.equal(read([low(request),low(reject),low(second)],127).btm.requestsAfterRefusal,1);
+  for (const trial of [[request,reject,request],[request,reject,retry(second)],
+    [request,accept,second],[request,second,reject],[reject,second],[request,[reject,5],[second,6]],
+    [request,reject,[second,5]],[request,reject,unrelated(c,sta),second],
+    [request,reject,action(a,sta,false,[10,6,3,0]),second],
+    [request,reject,unrelated(a,other)],[request,reject,move(),second],
+    [request,reject,frame(10,a,sta,true,[0,0]),second],[request,reject,[second,0]],
+    [request,reject,Buffer.alloc(1),second],[request,reject,reject,second]])
+    assert.equal(read(trial).btm.requestsAfterRefusal,0);
+  for (const trial of [[low(request),low(reject),high(second)],
+    [low(request),radio(reject),high(second)],[low(request),high(reject),low(second)]])
+    assert.equal(read(trial,127).btm.requestsAfterRefusal,0);
   assert.deepEqual(read([request,second,accept,move(),done()]).btm.shortList,{...pending,requests:2});
   assert.deepEqual(read([request,request,reject]).btm.shortList,{...pending,requests:2});
   assert.deepEqual(read([low(request),high(reject)],127).btm.shortList,pending);

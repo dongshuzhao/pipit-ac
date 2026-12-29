@@ -120,7 +120,7 @@ function analyzer() {
     aboveFive:0,byRequest:{named:formCounters(),emptySsid:formCounters(),omitted:formCounters()}};
   const v={advertisements:0,queries:0,requests:0,responses:0,
     observedAccepts:0,observedRejects:0,matched:0,accepted:0,
-    rejected:0,targetReassociations:0,
+    rejected:0,requestsAfterRefusal:0,targetReassociations:0,
     shortList:{requests:0,refused:0,acceptedListed:0,acceptedUnlisted:0,reassociatedListed:0}};
   const r={advertisements:0,mobilityDomains:0,ftSuites:0,authenticationRequests:0,
     authenticationResponses:0,overDsRequests:0,overDsResponses:0,matched:0,
@@ -220,7 +220,7 @@ function analyzer() {
     check(from!==to && (down || to===ap));
     const sta=down ? to : from;
     if ([0,1,10,12].includes(type)) {
-      for (const slot of ['ready','move','assoc','btm','authentication','overDs','neighbor'])
+      for (const slot of ['ready','move','assoc','btm','refusal','authentication','overDs','neighbor'])
         ledger.delete(slot+':'+sta);
       return;
     }
@@ -231,7 +231,7 @@ function analyzer() {
       if (request) {
         const source=address(d,4);
         // A new association attempt ends outstanding action dialogs.
-        for (const slot of ['btm','authentication','overDs','neighbor'])
+        for (const slot of ['btm','refusal','authentication','overDs','neighbor'])
           ledger.delete(slot+':'+sta);
         const move=take('move:'+sta,5000000), ready=take('ready:'+sta);
         const ft=proof!==null && ready && ready.proof===proof && ready.target===ap &&
@@ -289,7 +289,12 @@ function analyzer() {
       }
     } else if (category===10 && [6,7,8].includes(action)) {
       check(d.length>=4 && down===(action===7) && d[2]);
-      if (action===6) { neighbors(d,4); v.queries++; return; }
+      if (action===6) {
+        neighbors(d,4);
+        v.queries++;
+        ledger.delete('refusal:'+sta);
+        return;
+      }
       if (down) {
         check(d.length>=7);
         let p=7;
@@ -301,13 +306,20 @@ function analyzer() {
         v.requests++;
         if (shortList) v.shortList.requests++;
         ledger.delete('move:'+sta);
+        // Only the next unambiguous, new dialog for this client. Use
+        // the ordinary three-second window, independent of AP timers.
+        const refusal=take('refusal:'+sta);
         exchange('btm',sta,ap,d[2],true,{shortList});
+        if (refusal?.ap===ap && ledger.has('btm:'+sta) &&
+            (refusal.frequency===null || frequency===null || refusal.frequency===frequency))
+          v.requestsAfterRefusal++;
       } else {
         check(d.length>=5 && d[3]<=8);
         const target=d[3] ? null : address(d,5);
         neighbors(d,target ? 11 : 5);
         v.responses++;
         if (target) v.observedAccepts++; else v.observedRejects++;
+        ledger.delete('refusal:'+sta);
         const dialog=exchange('btm',sta,ap,d[2],false);
         if (!dialog) return;
         v.matched++;
@@ -320,7 +332,10 @@ function analyzer() {
         if (target) {
           v.accepted++;
           if (target!==ap) put('move:'+sta,{source:ap,target,listed});
-        } else v.rejected++;
+        } else {
+          v.rejected++;
+          put('refusal:'+sta,{ap,frequency:frequency??dialog.frequency});
+        }
       }
     } else if (category===6 && (action===1 || action===2)) {
       check(down===(action===2) && address(d,2)===sta);
