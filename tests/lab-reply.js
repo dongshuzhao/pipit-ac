@@ -3,6 +3,112 @@
 const assert=require('node:assert/strict');
 const {replayReply,limit}=require('../tools/lab-reply');
 
+function driverRequests(run,secret,build,replay) {
+  const peer={origin:'other_ap',channel:36,nameBytes:6,sameName:true};
+  const different={...peer,channel:40,sameName:false};
+  const self={...peer,origin:'receiver',channel:1};
+  const local={...peer,origin:'same_ap',nameBytes:31};
+  const scan=[{nameBytes:0},self,different,local,{nameBytes:32},peer];
+  const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6,scan};
+  const input=(request,patch)=>({request,driverPath:{...path,...patch}});
+  const check=(request,patch,plan)=>replay({...input(request,patch),...plan},build);
+  const projected=rows=>rows.map(({origin,channel})=>({origin,channel,operatingClass:null}));
+  const args=['roam-reply',build];
+  for (const form of ['omitted','empty']) {
+    // No service or inventory prerequisite applies to a driver walk.
+    const out=check(form,{}, {running:false,bsses:[{}]});
+    assert.equal(out.stage,'scan_complete');
+    assert.deepEqual(out.driverPath,{form,source:'scan',parsedName:form==='empty'?'empty':'serving',
+      nameFilter:form==='empty'?'none':'serving'});
+    assert.deepEqual(out.entries,projected(form==='empty'?[self,different,local,peer]:[self,peer]));
+    assert.equal(out.observedReply,null);
+    assert.equal(out.usablePeer,null);
+    const cli=run(args,JSON.stringify(input(form)));
+    assert.equal(cli.status,0);
+    assert.deepEqual(JSON.parse(cli.stdout),out);
+    assert.deepEqual(check(form,{radioMode:'restore'}).entries,projected([self,peer]));
+    assert.deepEqual(check(form,{servingBytes:0}).entries,projected([self,different,local,peer]));
+    // Identical channels alone cannot predict this regulatory lookup.
+    const classes=check(form,{scan:[{...peer,countryPresent:false},{...peer,countryPresent:true},
+      {...peer,countryPresent:true,classResult:115},{...peer,countryPresent:true,classResult:0}]});
+    assert.deepEqual(classes.entries.map(row=>row.operatingClass),[0,null,115,0]);
+    for (const [patch,stage] of [[{radioMode:'skip'},'scan_skipped'],[{scan:'unavailable'},'scan_unavailable']]) {
+      const stopped=check(form,patch);
+      assert.equal(stopped.stage,stage);
+      assert.equal(stopped.entries,null);
+      assert.equal(stopped.driver,'token_only_possible');
+    }
+    for (const rows of [[],[{nameBytes:0},{nameBytes:32}]]) {
+      const empty=check(form,{scan:rows});
+      assert.deepEqual(empty.entries,[]);
+      assert.equal(empty.stage,'scan_complete');
+      assert.equal(empty.driver,'token_only_possible');
+    }
+    const callback=check(form,{rrmFilter:true,eventHandler:true,frameAllocated:false});
+    assert.equal(callback.driverPath.source,'callback');
+    assert.equal(callback.driverPath.parsedName,out.driverPath.parsedName);
+    assert.equal(callback.driverPath.nameFilter,null);
+    assert.equal(callback.stage,'wireless_event');
+    assert.equal(check(form,{rrmFilter:true,eventHandler:false}).stage,'no_listener');
+    assert.equal(check(form,{frameAllocated:false}).stage,'no_frame');
+    for (const patch of [{hook:null},{rrmFilter:null},{rrmFilter:true},{frameAllocated:null},
+      {radioMode:null},{scan:null},{scan:[{}]}]) {
+      const unknown=check(form,patch);
+      assert.equal(unknown.stage,'unknown');
+      assert.equal(unknown.entries,null);
+      assert.equal(unknown.driver,null);
+    }
+    // 2472 bytes, a 24-byte room check and a 23-byte plain element.
+    const full=Array(107).fill(peer);
+    const exact=check(form,{scan:[...full,{nameBytes:32}]});
+    assert.equal(exact.stage,'scan_complete');
+    assert.equal(exact.entries.length,107);
+    const limited=check(form,{scan:[...full,peer,{}]});
+    assert.equal(limited.stage,'scan_limit');
+    assert.deepEqual(limited.entries,exact.entries);
+  }
+  assert.equal(check('omitted',{servingBytes:null}).stage,'unknown');
+  assert.deepEqual(check('omitted',{servingBytes:31}).entries,projected([local]));
+  assert.deepEqual(check('omitted',{servingBytes:32}).entries,[]);
+  const incomplete={scan:[{nameBytes:6}]};
+  assert.equal(check('omitted',incomplete).stage,'unknown');
+  assert.deepEqual(check('empty',incomplete).entries,[{origin:null,channel:null,operatingClass:null}]);
+  assert.deepEqual(check('omitted',{scan:[{}],servingBytes:32}).entries,[]);
+
+  // A driver bypass precedes event delivery. A later rejection cannot
+  // fall through to this scan or to the separate wireless callback.
+  for (const hook of ['no_peer','other_bss']) {
+    const bypass=check('unlisted',{hook,requestedBytes:31});
+    assert.equal(bypass.driverPath.nameFilter,'requested');
+    assert.deepEqual(bypass.entries,projected([local]));
+    assert.equal(check('listed',{hook}).stage,'unknown');
+  }
+  const named=check('listed',{rrmFilter:true,eventHandler:true});
+  assert.equal(named.driverPath.source,'service');
+  assert.deepEqual(named.entries,replay({},build).entries);
+  assert.equal(check('unlisted').stage,'unlisted');
+  assert.equal(check('listed',{}, {ignored:true}).stage,'ignored');
+  for (const form of ['listed','omitted','empty']) for (const hook of ['inactive','action_blocked']) {
+    const stopped=check(form,{hook});
+    assert.equal(stopped.stage,hook);
+    assert.equal(stopped.entries,null);
+    assert.equal(stopped.driver,null);
+  }
+  const bad={status:'unsupported'};
+  assert.equal(check('empty',{scan:Array(128).fill({nameBytes:1})}).stage,'scan_limit');
+  for (const patch of [{hook:'disabled'},{rrmFilter:1},{frameAllocated:1},{radioMode:'wildcard'},
+    {eventHandler:0},{servingBytes:33},{requestedBytes:1},{scan:'unknown'},{scan:[null]},
+    {scan:[{channel:256}]},{scan:[{nameBytes:-1}]},{scan:[{nameBytes:33}]},{scan:[{sameName:1}]},
+    {scan:[{countryPresent:false,classResult:115}]},{scan:[{classResult:115}]},
+    {scan:[{countryPresent:true,classResult:256}]},{scan:[{origin:secret}]},
+    {scan:Array(129).fill({})},{measurement:true}])
+    assert.deepEqual(check('empty',patch),bad);
+  const invalid=input('empty',{scan:[...Array(108).fill(peer),{ssid:secret}]});
+  const cli=run(args,JSON.stringify(invalid));
+  assert.equal(cli.status,2);
+  assert.deepEqual(JSON.parse(cli.stdout),bad);
+}
+
 module.exports=function tests(run,secret,builds) {
   const request={request:'listed',ignored:false,stationFound:true,receivingBssFound:true,running:true};
   const peer={iface:0,origin:'other_ap',sameSsid:true,enabled:true,channel:36,media:5};
@@ -80,6 +186,7 @@ module.exports=function tests(run,secret,builds) {
   const change={...iface,iface:1,channel:40,media:24};
   const history=(events,currentChannel)=>({origin:'other_ap',events,currentChannel});
   for (const build of ['xap3000gi-v1-20211209','xap3000gi-v2-20230209']) {
+    driverRequests(run,secret,build,replay);
     const trace=(events,current)=>replay({bsses:[history(events,current)]},build);
     // Allocation, a matching interface sample and a completed lookup
     // are independent. A late interface does not bind an old BSS.
@@ -151,8 +258,10 @@ module.exports=function tests(run,secret,builds) {
     assert.equal(failed.status,2);
     assert.deepEqual(JSON.parse(failed.stdout),bad);
   }
-  for (const build of ['xap1800gi-v1-20211202','xap1807gc-v1-20211202'])
+  for (const build of ['xap1800gi-v1-20211202','xap1807gc-v1-20211202']) {
     assert.deepEqual(replay({bsses:[history(bound)]},build),bad);
+    assert.deepEqual(replay({request:'empty',driverPath:{hook:'normal'}},build),bad);
+  }
 
   const args=['roam-reply',builds[0]];
   const exact=JSON.stringify({...request,bsses:Array(64).fill(peer)}).padEnd(limit);

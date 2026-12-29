@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Host-only replay of the wired XAP Neighbor Report event. Input describes
-// synthetic comparisons in AP table order, never identities, frames or TLVs.
+// Host-only replay of wired XAP Neighbor Report requests. Input describes
+// synthetic comparisons in traversal order, never identities, frames or TLVs.
 'use strict';
 const {byte,flag,fields,operatingClass}=require('./lab-xap');
 
@@ -14,8 +14,10 @@ const emptyPath=new Map([
 ]);
 const limit=8192;
 const emptyReply=build=>emptyPath.get(build) ?? null;
-const peerBuilds=new Set(['xap3000gi-v1-20211209','xap3000gi-v2-20230209']);
+const xap3000=new Set(['xap3000gi-v1-20211209','xap3000gi-v2-20230209']);
 const ifaceType=x=>[0,1,2].includes(x);
+const origin=x=>['receiver','same_ap','other_ap'].includes(x);
+const nameBytes=x=>byte(x) && x<=32;
 
 function phy(media) {
   if (media==null) return null;
@@ -25,9 +27,75 @@ function phy(media) {
 function validBss(row) {
   return fields(row,{
     iface:x=>ifaceType(x) || x==='unbound',
-    origin:x=>['receiver','same_ap','other_ap'].includes(x),
+    origin,
     sameSsid:flag,enabled:flag,channel:byte,media:byte
   });
+}
+
+function validScanRow(row) {
+  return fields(row,{origin,nameBytes,sameName:flag,channel:byte,countryPresent:flag,classResult:byte}) &&
+    (row.classResult==null || row.countryPresent===true);
+}
+
+function validDriverPath(path) {
+  return fields(path,{
+    hook:x=>['normal','action_blocked','inactive','no_peer','other_bss'].includes(x),
+    rrmFilter:flag,eventHandler:flag,frameAllocated:flag,
+    radioMode:x=>['direct','restore','skip'].includes(x),
+    servingBytes:nameBytes,requestedBytes:x=>nameBytes(x) && x>0,
+    scan:x=>x==='unavailable' || (Array.isArray(x) && x.length<=128 && x.every(validScanRow))
+  });
+}
+
+// Plain requests only. The scan callback reads the filter's first byte.
+// For ordinary nonempty names the fixture supplies length and byte equality.
+function driverReply(path,trace,result) {
+  if (!path.hook) return result('unknown');
+  if (path.hook==='action_blocked' || path.hook==='inactive') return result(path.hook);
+  const named=trace.form==='named';
+  trace.parsedName=named?'requested':trace.form==='empty'?'empty':'serving';
+  if (named && path.hook==='normal') {
+    trace.source='service';
+    return null; // The named event is consumed even if the service rejects it.
+  }
+  if (path.rrmFilter==null) return result('unknown');
+  if (path.rrmFilter) {
+    trace.source='callback';
+    if (path.eventHandler==null) return result('unknown');
+    return result(path.eventHandler?'wireless_event':'no_listener');
+  }
+  if (path.frameAllocated==null) return result('unknown');
+  if (!path.frameAllocated) return result('no_frame');
+  if (!path.radioMode) return result('unknown');
+  // The action header and dialog token already exist. Neither skipping
+  // the iterator nor failing to start it is a completed empty selection.
+  if (path.radioMode==='skip') return result('scan_skipped',null,'token_only_possible');
+  trace.source='scan';
+  const unfiltered=trace.form==='empty' && path.radioMode==='direct';
+  const length=unfiltered?0:named?path.requestedBytes:path.servingBytes;
+  if (length!=null) trace.nameFilter=length===0?'none':named?'requested':'serving';
+  if (path.scan==='unavailable') return result('scan_unavailable',null,'token_only_possible');
+  if (!path.scan) return result('unknown');
+  const entries=[];
+  let remaining=2472;
+  for (const row of path.scan) {
+    if (row.nameBytes===0 || row.nameBytes===32 || length===32) continue;
+    if (length>0 && row.sameName===false) continue;
+    if (row.nameBytes==null || length==null) return result('unknown');
+    if (length>0) {
+      if (length!==row.nameBytes) continue;
+      if (row.sameName==null) return result('unknown');
+    }
+    // The plain builder reserves 24 bytes but advances by 23. The first
+    // eligible entry without room stops iteration and keeps the prefix.
+    if (remaining<24) return result('scan_limit',entries,'entries_possible');
+    // The scan builder starts at class zero and consults the regulatory
+    // helper only with a Country element. The service's channel map differs.
+    entries.push({origin:row.origin ?? null,channel:row.channel ?? null,
+      operatingClass:row.countryPresent===false?0:row.classResult ?? null});
+    remaining-=23;
+  }
+  return result('scan_complete',entries,entries.length?'entries_possible':'token_only_possible');
 }
 
 // One anonymous BSSID on one other device. These are completed local
@@ -93,7 +161,8 @@ function replayReply(input,build) {
   if (!fields(plan,{
     request:x=>['omitted','empty','listed','unlisted'].includes(x),
     ignored:flag,stationFound:flag,receivingBssFound:flag,running:flag,
-    bsses:x=>Array.isArray(x) && x.length<=64
+    bsses:x=>Array.isArray(x) && x.length<=64,
+    driverPath:x=>xap3000.has(build) && validDriverPath(x)
   })) return unsupported;
 
   // Validate every row, even those beyond the five-entry limit. Preserve
@@ -102,7 +171,7 @@ function replayReply(input,build) {
   for (const [index,row] of (plan.bsses ?? []).entries()) {
     if (validBss(row)) rows.push(row);
     else {
-      if (!peerBuilds.has(build)) return unsupported;
+      if (!xap3000.has(build)) return unsupported;
       const history=peerHistory(row,index);
       if (!history) return unsupported;
       histories.push(history);
@@ -110,12 +179,20 @@ function replayReply(input,build) {
       rows.push({...history,origin:'other_ap',iface:history.state==='unbound'?'unbound':history.iface});
     }
   }
+  const named=plan.request==='listed' || plan.request==='unlisted';
+  if (!named && plan.driverPath?.requestedBytes!=null) return unsupported;
+  const trace=plan.driverPath?{form:named?'named':plan.request ?? null,
+    source:null,parsedName:null,nameFilter:null}:null;
   const result=(stage,entries=null,driver=null)=>({
     status:'simulated',stage,entries,driver,observedReply:null,usablePeer:null,
-    ...(histories.length?{histories}:{})
+    ...(trace?{driverPath:trace}:{}),
+    ...(histories.length && (!trace || trace.source==='service')?{histories}:{})
   });
   if (plan.request==null) return result('unknown');
-  if (plan.request==='omitted' || plan.request==='empty') return result('outside_common_path');
+  if (trace) {
+    const handled=driverReply(plan.driverPath,trace,result);
+    if (handled) return handled;
+  } else if (!named) return result('outside_common_path');
   for (const [key,pass,stop] of [['ignored',false,'ignored'],['stationFound',true,'no_station'],
     ['receivingBssFound',true,'no_receiving_bss'],['running',true,'stopped']]) {
     if (plan[key]==null) return result('unknown');

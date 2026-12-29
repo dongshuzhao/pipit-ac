@@ -8,7 +8,7 @@ This is a summary of static firmware inspection, the stock Smart Roaming page an
 
 | Mechanism | Stock evidence | Advertisement or action to look for | What would establish the outcome |
 | --- | --- | --- | --- |
-| 802.11k Neighbor Report | Separate k switch. The [XAP reply path](#how-a-wired-xap-answers-a-neighbor-request) can select up to five entries from an AP-local inventory. | Check the specific Neighbor Report capability and a matched request and response. A beacon measurement or an AC steering result is insufficient. | Verify a usable entry for the second AP. Another BSSID can belong to the same AP. The client can stay on the first AP. |
+| 802.11k Neighbor Report | Separate k switch. The [named XAP path](#how-a-wired-xap-answers-a-neighbor-request) can select five entries from an AP-local inventory. [Omitted and empty names](#omitted-and-empty-ssid-elements) can reach a different source. | Check the specific Neighbor Report capability and a matched request and response. A beacon measurement or an AC steering result is insufficient. | Verify a usable entry for the second AP. Another BSSID can belong to the same AP. The client can stay on the first AP. |
 | 802.11v BSS Transition Management (BTM) | Separate v switch. The [XAP3000GI request path](#how-a-wired-xap-initiates-btm) can use the first three entries from an AC selection. [Refusal leaves retries possible](#what-ends-an-ac-request-after-refusal). | Check BSS Transition capability and distinguish query, request and matching response, including rejection. | Record acceptance separately from subsequent association at the proposed target and recovery of client traffic. A forced disconnect or later move alone cannot establish BTM. |
 | 802.11r Fast Transition (FT) | Separate r switch. The [XAP setup paths](#per-bss-setup) include a no-op and a security-dependent setter. R5010 warns about models missing a Join flag. | [Compare both BSSes](#compare-two-wired-bsses) for a common Mobility Domain ID and FT authentication suite. Look for FT authentication or over-the-DS FT exchange and the corresponding reassociation. | Verify successful FT reassociation on the target and measure independent service continuity. A shared SSID, short outage or ordinary reassociation is insufficient. |
 
@@ -516,9 +516,9 @@ Empty input or a run without checks returns `missing`. Invalid events, contradic
 
 ## How a wired XAP answers a Neighbor Request
 
-**The client asks the serving AP.** In the reviewed path, the AP builds the Neighbor Report from BSS records it already holds. A BSS is one wireless service instance identified by its BSSID. The critical unknown for Pipit is how a second wired AP's current BSS becomes available on the first AP, with a valid interface binding. Configuring the same network name on both APs does not establish that.
+**The client asks the serving AP.** In the common named path, the AP builds the Neighbor Report from BSS records it already holds. A BSS is one wireless service instance identified by its BSSID. The critical unknown for Pipit is how a second wired AP's current BSS becomes available on the first AP, with a valid interface binding. Configuring the same network name on both APs does not establish that.
 
-This is static evidence for the [exact builds](compatibility.md#protocol-findings-by-model) below. It covers standard and 易展 editions operating as Ethernet-connected APs. The last column describes the reviewed driver branch **if it receives a completed selection with zero entries**. It says nothing about a dropped request.
+This is static evidence for the [exact builds](compatibility.md#protocol-findings-by-model) below. It covers standard and 易展 editions operating as Ethernet-connected APs. The last column applies **only to a completed, empty selection from the roaming service**. A driver scan has its own builder.
 
 | AP | Firmware | Common selector | Empty selection at driver |
 | --- | --- | --- | --- |
@@ -537,7 +537,40 @@ Do not extrapolate the empty case by edition or to XAP1800GI 1.0.11. AP1200GI, A
 4. **Keep the first five.** There is no signal ranking, replacement by a stronger late entry, or independent security, load or enabled-marker check in this selector. Upstream inventory maintenance can still affect membership. The AP copies each selected BSSID and channel, derives operating class and PHY codes and hands the list and dialog token to the driver.
 5. **Build the reply.** For each entry the driver builds Neighbor Report element 52 with a 13-byte base containing the BSSID, information bits, operating class, channel and PHY. Optional subelements can follow. The management response uses category 5, action 5 and the original token. The empty case differs by build as shown above. Driver context, peer lookup, buffer allocation, transmission and client reception still need independent checks.
 
-**Omitted and zero-length SSID elements have a separate boundary.** At the reviewed request hook either can take other driver handling. The XAP3000GI path can consult a scan database or a separate callback. The two 1800-series drivers have an internal table path. These branches need their own evidence. Do not apply the common five-entry rule, assume a wildcard or infer silence. A later rejection by the roaming service does not itself retry the driver fallback.
+### Omitted and empty SSID elements
+
+**Omission supplies the serving name. An explicit zero-length element survives the second parser as empty.** Which names the scan callback accepts then depends on the radio controls. This trace covers ordinary, well-formed requests on the following wired FIT builds. It is independent of the Join writer and the k switch.
+
+| TL-XAP3000GI-PoE | Common named request | Omitted or zero-length element | E41 |
+| --- | --- | --- | --- |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Station event, service inventory | Driver callback or per-radio scan cache. A plain empty scan can reach management submission with only the token after the action header. | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Same event and inventory | Independently traced the same second parser, callback, scan filter, space check and token-only path. | Untested |
+
+**Dispatch.** In AP mode, category 5 action 4 reaches `ieee80211_rrm_recv_action`. A nonzero per-VAP guard can stop it before `ieee80211_recv_neighbor_req`. In the latter, a zero return from `Steer11kNeighborRequestHandle` ends this path. That includes missing steering context, an unsupported band or a clear per-band enable. `SteerInit` sets the two band enables and `SteerSetEnable` can change them. They are distinct from the per-BSS k setter.
+
+With an enabled band, peer steering context and a valid main BSS, `SteerImple_11kNeighborRequestParse` needs both an SSID element and nonzero length. A named event attempt ends driver processing here. Failure to deliver the event, a stopped service or a rejected name cannot trigger a second attempt in this handler. An omitted or empty name instead reaches a second parser. Missing peer steering context or a failed main-BSS check can send even a named request there, before any service decision.
+
+**Second parser.** It retains the dialog token. An omitted SSID uses the serving BSS's stored bytes and length. A present element up to 32 bytes records presence even at length zero. On the named bypass the supplied name survives. The RRM filter then chooses one of two paths.
+
+- **Filter set.** The driver visits registered miscellaneous event handlers and returns, even if no handler accepts the event. The AP registration table includes `osif_recv_neighreq`, which forwards a local wireless event with the request information. This callback builds no list. No stock wired listener was verified to turn that event into a reply with a peer. It is separate from the named station event.
+- **Filter clear.** `ieee80211_send_neighbor_resp` needs a management buffer. Allocation failure stops this builder. On success it writes the action header and original token before deciding whether to walk the scan database. Fresh RRM attachment clears the filter. `ieee80211_set_rrmfilter` can write it later.
+
+Two radio flags in this builder control name replacement and scan dispatch. The reviewed attach and reset paths clear both. Their actual values at request time remain unverified. The mode names below are [fixture inputs](#compare-request-forms-offline).
+
+| First flag | Second flag | Mode | Omitted, ordinary serving name | Explicit empty | Named bypass |
+| --- | --- | --- | --- | --- | --- |
+| Clear | Either | `direct` | Match serving name | Skip name comparison | Match requested name |
+| Set | Clear | `restore` | Match serving name | Refill from serving BSS and match | Match requested name |
+| Set | Set | `skip` | No scan walk | No scan walk | No scan walk |
+
+**Scan selection.** The driver calls `ucfg_scan_db_iterate` for the receiving radio. `scm_iterate_scan_db` runs aging and walks the remaining lists. The request path does not start a fresh scan. The separate beacon and probe-response receive callback can queue work for `__scm_handle_bcn_probe`. Its unpack and insertion path can supply a BSSID, name, channel and Country element to the cache. Registration, reception, successful insertion, retention and coverage of a second wired AP are all dependencies.
+
+1. `ieee80211_fill_nrinfo` first accepts stored SSID lengths **1–31 bytes**. Zero and 32 are skipped even without a name comparison. A nonzero first filter byte requires matching length and equal bytes. A zero first byte bypasses only that comparison. An empty request alone cannot establish wildcard behavior.
+2. The callback copies the cached BSSID and channel. Class starts at zero. A stored Country element allows a call to `regdmn_get_opclass` with channel information. Without it, class remains zero. The named service's channel map does not apply. This callback has no separate check for the receiving BSSID, physical owner, security compatibility or live service on the peer.
+3. For plain requests without measurement elements the builder starts with 2,472 bytes, requires 24 free bytes for the next eligible entry and writes 23 including the IE header. After 107 such entries the next eligible row stops the walk. This bound follows from the builder alone. Actual cache occupancy remains unknown. Extra measurement requests can change the space calculation and, under additional flags, append the serving BSS itself.
+4. The caller continues with the accumulated prefix even when iteration stops. A completed empty walk, a skipped walk and a failure to start the iterator can each leave only the token after the action header on the plain path. None proves an actual transmission, a matched reply or silence.
+
+**Inference for E41.** A scan entry could describe another wired AP without a [peer interface binding](#how-a-peer-bss-reaches-the-selector) in the named inventory. It could also be stale, local or on an incompatible WLAN. Neither this possibility nor an 88/89 steering selection proves usable peer discovery. The 1800-series drivers have a separate internal table path outside this comparison.
 
 ### Which neighbors can be present
 
@@ -590,7 +623,42 @@ JSON
 - The four boolean fields describe the event checks above. Supply `bsses` in traversal order. Use `iface` 0 or 1 for the reviewed host and guest types, 2 for the excluded type or `"unbound"` for a confirmed absent binding. `origin` distinguishes the receiver BSSID, another BSSID on the same AP and an entry on a different AP. `sameSsid` is the stored-field comparison against the receiver. Optional `enabled` is the inventory marker, independent of binding.
 - Optional `channel` and `media` are byte codes. For the reviewed builder, channels 1–13, 14, 16, 36–48, 52/56/60/64, 100–140 in steps of four and 149–169 yield classes 81, 82, 112, 115, 118, 121 and 125 respectively. Other bytes yield 255 and still take a position. Media codes 0, 1/2, 3/4, 5 and 24 yield PHY 2, 4, 7, 9 and 11 respectively, otherwise 0. These mappings reproduce the selector's byte handling without validating regulatory availability or the client's capabilities.
 - A missing or null observation stays unknown. An uncertain eligible position before the limit makes the selection unknown. `entries:null` means no list established. `entries:[]` means a completed empty selection. Here the example yields two possible entries, one per unit. `observedReply` and `usablePeer` always remain null.
-- The [synthetic cases](../tests/lab-reply.js) cover 64 input rows and 8,192 bytes, both lab bounds. Extra fields, invalid values and excessive input are unsupported. Never supply identifiers, names, raw frames or controller reports.
+- The [synthetic cases](../tests/lab-reply.js) cover 64 inventory rows and 8,192 bytes, both lab bounds. Extra fields, invalid values and excessive input are unsupported. Never supply identifiers, names, raw frames or controller reports.
+
+### Compare request forms offline
+
+On the two [XAP3000GI builds](#omitted-and-empty-ssid-elements), supply `driverPath` for a plain request with at most one SSID element and no additional measurements. Without it, `empty` and `omitted` still return `outside_common_path`. That result leaves the driver branch unresolved.
+
+```sh
+node tools/lab.js roam-reply xap3000gi-v2-20230209 <<'JSON'
+{
+  "request":"empty",
+  "driverPath":{
+    "hook":"normal", "rrmFilter":false, "frameAllocated":true,
+    "radioMode":"direct", "servingBytes":6,
+    "scan":[
+      {"nameBytes":6, "sameName":false, "origin":"same_ap", "channel":1, "countryPresent":false},
+      {"nameBytes":6, "sameName":true, "origin":"other_ap", "channel":36,
+       "countryPresent":true, "classResult":115},
+      {"nameBytes":32}
+    ]
+  }
+}
+JSON
+```
+
+Expect `scan_complete` with two entries and classes 0 and 115. Change only `request` to `omitted` to keep just the second entry. With `empty` and mode `restore` the same name comparison applies. For a named control add this `driverPath` to the [inventory example](#rehearse-a-neighbor-report-reply) on either reviewed XAP3000GI build. The named event uses `bsses` and ignores `scan`. An `unlisted` event stops at the service.
+
+| Input under `driverPath` | Supplied evidence |
+| --- | --- |
+| `hook` | `normal` means the enabled hook with valid band, peer and main BSS. `action_blocked` and `inactive` stop at the action guard and inactive hook respectively. `no_peer` means missing steering context for the peer. `other_bss` means the main-BSS check failed. These last two use the second parser even for a named request. |
+| `rrmFilter`, `eventHandler` | With the filter set, supply true for a registered wireless event callback or false for no listener. A missing observation is unknown. Neither case runs the scan builder. |
+| `frameAllocated`, `radioMode` | With the filter clear, supply management buffer allocation success and the observed pair of radio flags as `direct`, `restore` or `skip` per the table above. |
+| `servingBytes`, `requestedBytes` | Stored serving name length (0–32), or the requested length (1–32) for a named bypass. Use byte lengths, with ordinary nonzero first bytes for nonempty names. A zero-length filter skips name comparison. |
+| `scan` | Up to 128 synthetic rows in callback order after aging, a lab bound. `[]` confirms a completed empty walk. `"unavailable"` confirms the iterator failed before visiting any row. Leave a missing or incomplete sample unknown. |
+| Each scan row | `nameBytes` is 0–32. `sameName` compares bytes with the effective filter at equal length. Optional `origin` and `channel` describe the record independently. If `countryPresent` is true, `classResult` can supply a synthetic regulatory result. Omit it when unknown. An absent Country element leaves class zero. |
+
+The output `driverPath` separates the original form, parsed name source and scan filter. `scan_limit` retains the prefix. `scan_skipped` and `scan_unavailable` leave `entries` null, even if a token-only submission is possible. `scan_complete` with `entries:[]` records a completed empty selection. No result supplies an observed reply or proves a usable peer.
 
 ### Replay a peer BSS history
 
@@ -920,7 +988,7 @@ All values are observations in one input, never unique AP or client counts. Zero
 | `btm` | BSS Transition bit in Extended Capabilities | Queries, requests and response statuses are counted independently. `accepted` and `rejected` require matching requests. `targetReassociations` additionally requires the client to name the old AP in a reassociation request to the accepted target and a successful response from that target. This does not establish causation or traffic recovery. |
 | `ft` | Mobility Domain and an FT AKM in the same frame. Separate counts show either alone. | FT authentication and over-the-DS actions are separate. An accepted exchange needs matching single FT AKM, mobility domain and structurally present FT elements. `successful` requires these again in a matched target reassociation and success response. Over-the-DS also checks the original AP. Explicit failure statuses are counted separately at exchange and reassociation stages. |
 
-`neighborReport.byRequest` splits requests by SSID element form (`named`, `emptySsid`, `omitted`). It counts each matched reply in the original request's group. `withOtherBssid` is the subset of `withCandidates` listing at least one BSSID different from the responder. Repeated entries count once per reply here. `aboveFive` counts matched replies with more than five entries, including duplicates. Keep these for review even though they exceed the [common selector](#from-request-to-response) limit. The form alone cannot identify a driver branch. Neither a different BSSID nor an advertised channel establishes a usable second AP. Verify [E41](testing.md#wired-roaming-validation) independently.
+`neighborReport.byRequest` splits requests by SSID element form (`named`, `emptySsid`, `omitted`). It counts each matched reply in the original request's group. `withOtherBssid` is the subset of `withCandidates` listing at least one BSSID different from the responder. Repeated entries count once per reply here. `aboveFive` counts matched replies with more than five entries, including duplicates. These exceed the [service selector](#from-request-to-response) limit. The [driver scan](#omitted-and-empty-ssid-elements) has a separate space limit. Neither the count nor request form alone identifies a branch. Verify the second AP independently in [E41](testing.md#compare-neighbor-request-forms).
 
 `btm.shortList` is a subset of the existing BTM dialogs with the [reviewed request shape](#how-a-wired-xap-initiates-btm). It requires mode 3, timer zero, validity 255 and one to three Neighbor Report entries with one preference each, starting at 255 and descending by one. The shape cannot identify firmware, the controller, or which policy ran.
 
