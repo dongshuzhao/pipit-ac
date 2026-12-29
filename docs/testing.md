@@ -411,7 +411,9 @@ The ordinary native tests separately replay a captured synthetic ClientHello aga
 
 `make -j1 test` exercises the [read API](architecture.md#event-journal) through the controller socket, CLI and rpcd helper. The Probe test alternates temporary blocks and removals, reads 16 pages, inserts record 1,025 and checks partial and complete eviction of unread rows. It checks repeated cursors, invalid arguments, a restart, default storage, the 40-entry status view and an unchanged association snapshot. Managed simulations compare decoded events, retries and policy changes with the journal. The ACL fixture checks the read permission separately from actions.
 
-To collect a **single page** of aggregate diagnostics on a trusted host, pipe the CLI output into the lab tool. The raw input contains private addresses. Keep it local.
+`node tests/view.js` exercises [LuCI Events](openwrt.md#event-history) with synthetic rpcd responses. The only moves and admission decisions sit on the oldest page. Tests check combined filters, both move directions in the AP filter, within-AP changes, localized or misleading titles, role boundaries and confirmation of a full download while filtered. They also cover overlapping rows, missing pages, a growing eviction gap, a restart with a late reply, polling expiry and the recent-only fallback.
+
+To collect a **single page** of aggregate diagnostics on a trusted host, pipe the CLI output into the lab tool. The raw input contains private addresses. Keep it local. A LuCI export uses a different format.
 
 ```sh
 pipit-ctl events 64 | node tools/lab.js journal
@@ -434,7 +436,11 @@ An ARM64 musl build with OpenWrt GCC 14.3 under user-mode emulation measured the
 
 For the peak estimate, an isolated build counted live requested bytes in ordinary C++ allocations above the pre-read baseline while serializing the same row shapes and metadata. This includes the reserved output string. The daemon renders one row at a time, then queues one complete reply per page reader. Eight outstanding full pages can retain about 260 KiB of string capacity together. The wire cap is 33,280 bytes per page. Actual lengths depend on fields and sequence numbers. These are fixture measurements, not router RSS bounds.
 
-On an authorized isolated host, use O04 to compare a read-only rpcd page with the CLI during new arrivals. Use E17 and E19 to compare the journal with a watch and client observations. Check that missing evidence stays unknown. Verify a stale cursor across a planned restart. Never publish the raw replies.
+On an authorized isolated host, check the following with a read-only LuCI account. Never publish the raw replies or downloads.
+
+- **O04** Compare CLI and rpcd pages with Events. Filter the view, let new events arrive and verify that ordinary polling leaves the page in place. Confirm a private download and compare its count and sequence bounds with the original unfiltered snapshot. Check the new arrivals after refreshing. Across a planned restart, verify that an old cursor and an open confirmation cannot export the new session.
+- **E17** Compare the association watch and current bindings with movement history. Check both endpoints and the previous slot after a band change and after a move between wired APs. A delayed departure must leave the new binding intact.
+- **E19** Open client events and filter by admission. Compare reasons with the controller reply. Record any observed client authentication and connection outcome independently.
 
 ### Client and reader pressure
 

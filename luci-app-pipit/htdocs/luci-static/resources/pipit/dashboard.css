@@ -98,6 +98,72 @@
 	overflow-wrap: anywhere;
 }
 
+.pipit-advice > div {
+	font-weight: normal;
+}
+
+.pipit-event-search input[type="search"] {
+	flex-grow: 1;
+}
+
+.pipit-event-filters {
+	display: grid;
+	grid-template-columns: repeat(4,minmax(0,1fr)) auto;
+}
+
+.pipit-event-filters :is(input[type="search"],select.cbi-input-select) {
+	inline-size: 100%;
+	min-inline-size: 0;
+}
+
+.pipit-events td:not(.cbi-section-actions) {
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+	.pipit-event-filters {
+		grid-template-columns: repeat(2,minmax(0,1fr));
+	}
+}
+
+/* Keep the same table and row controls. Stack each event on small screens. */
+@media (max-width: 700px) {
+	.pipit-event-search .cbi-button {
+		flex: 1 0 auto;
+	}
+	.pipit-events :is(table,tbody) {
+		display: block;
+	}
+	.pipit-events thead {
+		position: absolute;
+		clip-path: inset(50%);
+		inline-size: 1px;
+		overflow: hidden;
+	}
+	.pipit-events :is(.pipit-index,.pipit-event-absent) {
+		display: none;
+	}
+	.pipit-events tbody tr {
+		display: grid;
+		grid-template-columns: minmax(0,1fr) auto;
+		padding-block: .55rem;
+	}
+	.pipit-events .table .td {
+		grid-column: 1;
+		margin: 0;
+		padding: 0 .4rem;
+		border: 0;
+	}
+	.pipit-events .table .cbi-section-actions {
+		grid-area: 1 / 2 / 3;
+		align-self: center;
+		inline-size: auto;
+	}
+	.pipit-events [data-event-label]::before {
+		content: attr(data-event-label);
+	}
+}
+
 .pipit-advice:not([hidden]) + .cbi-button {
 	margin-block-start: .65rem;
 }

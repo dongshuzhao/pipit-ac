@@ -33,7 +33,7 @@ for archive do
     fi
   done
 done
-for asset in view/pipit.js pipit/policy.js pipit/catalog.js pipit/roaming.js pipit/dashboard.css pipit/ap-generic.svg pipit/logo.svg; do
+for asset in view/pipit.js pipit/policy.js pipit/catalog.js pipit/roaming.js pipit/journal.js pipit/dashboard.css pipit/ap-generic.svg pipit/logo.svg; do
   test -s "$tmp/www/luci-static/resources/$asset"
 done
 catalog=luci-static/resources/pipit/ap-catalog

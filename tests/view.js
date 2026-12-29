@@ -45,9 +45,22 @@ class Element {
 	}
 }
 const fields = [], optionsByName = {};
-const E = (...args) => new Element(...args);
+const downloads = [], blobs = new Map();
+const urls = {
+	createObjectURL(blob) { const href='blob:test-'+blobs.size; blobs.set(href,blob); return href; },
+	revokeObjectURL(href) { blobs.delete(href); }
+};
+const E = (...args) => {
+	const node=new Element(...args);
+	if (node.tag==='a' && node.download) node.click=async ()=>{
+		const blob=blobs.get(node.href);
+		downloads.push({name:node.download, json:JSON.parse(await blob.text())});
+	};
+	return node;
+};
 const policy = new Function('baseclass','_',fs.readFileSync(file.replace('view/pipit.js','pipit/policy.js'),'utf8'))({extend:v=>v},s=>s);
 const resourceRoot = 'luci-app-pipit/htdocs/luci-static/resources/';
+const journal = new Function('baseclass','_',fs.readFileSync(resourceRoot+'pipit/journal.js','utf8'))({extend:v=>v},s=>s);
 const catalogRaw = JSON.parse(fs.readFileSync(resourceRoot + 'pipit/ap-catalog/catalog.json', 'utf8'));
 const loadCatalogModule = get => new Function('baseclass','request','L',
 	fs.readFileSync(resourceRoot + 'pipit/catalog.js','utf8'))(
@@ -204,7 +217,8 @@ const nativeUI = {
 const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
-let actionError,notification,previewOverride;
+let actionError,notification,previewOverride,eventRequest;
+const eventCalls=[];
 const rpc = {declare(spec) {
 	return async (...args) => {
 		if (spec.object === 'uci' && args[0]==='network') {
@@ -224,6 +238,13 @@ const rpc = {declare(spec) {
 			if (statusOverride instanceof Error) throw statusOverride;
 			return statusOverride ?? data;
 		}
+		if (spec.method==='events') {
+			eventCalls.push(args);
+			assert.equal(spec.object,'pipit');
+			assert.deepEqual(spec.params,['limit','cursor']);
+			assert(spec.reject);
+			return eventRequest(...args);
+		}
 		call = args;
 		if (actionError) return {error:actionError};
 		if(args[0]==='preview')return previewOverride ?? {commands:[{command:'wireless',element:118,
@@ -239,12 +260,12 @@ const schedule = (fn, delay) => {
 	timers.add(timer);
 	return timer;
 };
-const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','view','rpc','ui','form','E','document','Node','_','poll','dom','L',
-	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,{extend: v => v}, rpc,
+const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','journal','view','rpc','ui','form','E','document','Node','_','poll','dom','L','URL',
+	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,journal,{extend: v => v}, rpc,
 	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modal = children[0]; }, hideModal(){}, addNotification(_,msg){notification=msg.textContent;}},
 	form, E, {createTextNode: s => s, createDocumentFragment: () => E('fragment')}, Element, s => s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }},
-	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path});
+	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path},urls);
 const trigger={element:88,radio:1,age:119,station_rows:7,with_neighbors:1,observations:3,
 	source_match:4,source_elsewhere:1,source_unknown:2,
 	rssi_min:-74,rssi_max:-60,noise_floor:-96,load_pct:0};
@@ -471,6 +492,7 @@ async function testRoaming(monitor) {
 	simple();
 	assert(!details.hidden && !rows('AP compatibility') && !rows('Roaming triggers (88)'));
 	assert.match(hint('r').textContent,/Hall.*ignores fast handoff/);
+	assert(!hint('r').querySelector('strong'));
 	assert.match(hint('other').textContent,/Study.*Compatibility is unknown/);
 	assert(!pane.textContent.includes('Slot 1'));
 	assert.equal(pane.querySelectorAll('table').length,1);
@@ -494,7 +516,9 @@ async function testRoaming(monitor) {
 	assert.match(pane.textContent,/Read-only preview.*Current roaming settings are unknown/);
 	const movement=pane.querySelectorAll('section').find(n=>n.firstChild?.textContent.startsWith('Recent moves'));
 	assert(pane.querySelectorAll('input').every(n=>n.type==='search'));
-	assert(pane.querySelectorAll('button').every(n=>['Details','Next','Previous','View all in diagnostics'].includes(n.textContent)));
+	assert(pane.button('Movement history').hidden);
+	assert(pane.querySelectorAll('button').every(n=>n===pane.button('Movement history') ||
+		['Details','Next','Previous','View all in diagnostics'].includes(n.textContent)));
 	details.button('Details').click();
 	const active = dialogPanes().find(n=>!n.hidden);
 	assert.equal(active['data-tab'],'observations');
@@ -1838,10 +1862,334 @@ async function testRoaming(monitor) {
 			modal.button('Dismiss').click();
 		}
 	}
+	await testJournal();
 	console.log('LuCI mock render and actions passed');
 })();
 
-// Keep both source modules and both Chinese catalogs in sync.
+// The oldest page holds all the interesting records. Sequence, not wall time,
+// selects their order. The recent view deliberately has no codes.
+async function testJournal() {
+	const a='02:00:00:00:00:0a', b='02:00:00:00:00:0b', client='02:00:00:00:00:11';
+	const slot='radio2_wlan1', previous_slot='radio1_wlan1';
+	const ap=(identity,name,stations=[])=>({identity,name,status:'adopted',connected:true,driver:'modern',profiles:[],stations});
+	const devices=[ap(a,'Hall'),ap(b,'Living Room',[{mac:client,name:'Phone',mapped:true,evidence:'join',slot,
+		ssid:'Lab',movement:{ap:a,slot:previous_slot,age:12,count:1}}])];
+	const station={ap:b,client,slot};
+	const oldest=[
+		{ap:a,slot:'radio1_wlan2',code:'wlan.delete_unsaved',severity:'error',title:'WLAN deletion acknowledged but not saved'},
+		{...station,code:'client.move',previous_ap:a,previous_slot,title:'Moved to another access point'},
+		{...station,code:'client.move',previous_ap:b,previous_slot,title:'频段切换'},
+		{...station,code:'admission.refused',reason:'wlan_list',severity:'warning'},
+		{...station,code:'admission.allowed'}, {...station,code:'client.sample'}, {...station,code:'client.join'},
+		{...station,code:'signal.weak',severity:'warning',rssi:-83}, {ap:a,code:'ap.reboot_requested'},
+		{ap:a,code:'ap.rejected',severity:'error',operation:'provision',result_code:3}
+	];
+	function row(sequence) {
+		const e=oldest[sequence-1] || {code:'controller.reload',title:'roam'};
+		return {sequence,time:2000-Math.min(sequence,10),identity:e.client||e.ap||'',title:e.code,
+			severity:'info',category:e.code.split('.')[0],...e,extra:'excluded'};
+	}
+	const bounds=newest=>({capacity:1024,newest,retained:Math.min(newest,1024),
+		oldest:newest?Math.max(1,newest-1023):0,evicted:Math.max(0,newest-1024)});
+	const status=(newest,instance='first')=>({instance,devices,discovery_only:false,journal:bounds(newest),
+		events:Array.from({length:Math.min(40,newest)},(_,i)=>row(newest-i)).reverse()
+			.map(({time,title,identity,slot})=>({time,title,identity,slot,extra:'excluded'}))});
+	const cursor=n=>'opaque-'+n+'~';
+	function page(snapshot,offset=0,newest=snapshot,instance='first') {
+		const remaining=bounds(snapshot).retained-offset;
+		const lost=Math.min(remaining,bounds(newest).oldest-bounds(snapshot).oldest);
+		const count=Math.min(64,remaining-lost), more=count+lost<remaining;
+		return {...bounds(newest),instance,snapshot,gap:lost>0,lost,stale:false,next:more?cursor(offset+count):'',
+			events:Array.from({length:count},(_,i)=>row(snapshot-offset-i))};
+	}
+	// Retries, overlap and corrupt continuations. A partial result must never
+	// escape the reader, even if next is missing or an RPC fails mid-read.
+	async function read(...pages) {
+		return journal.read(async()=>pages.shift(),'first',0,()=>true);
+	}
+	const head=page(80), tail=page(80,64,83);
+	const overlap=await read(head,page(80,63,83));
+	assert.deepEqual(overlap.events.map(e=>e.sequence),Array.from({length:80},(_,i)=>80-i));
+	assert.equal(overlap.newest,83);
+	assert.equal((await read(page(0))).events.length,0);
+	for (const bad of [null,head,{...tail,next:'more'},{...tail,snapshot:83},{...tail,oldest:2},
+		{...tail,events:tail.events.slice(1)},{...tail,events:tail.events.slice(0,-1)},
+		{...tail,events:[{...row(17),time:0},...tail.events]},
+		{...tail,events:[{...row(16),sequence:'16'},...tail.events.slice(1)]}])
+		assert.deepEqual(await read(head,bad),{error:'incomplete'});
+	assert.deepEqual(await read({...head,next:''}),{error:'incomplete'});
+	assert.deepEqual(await read(head,{...tail,instance:'second'}),{error:'restart'});
+	assert.deepEqual(await read(head,{...tail,stale:true}),{error:'restart'});
+	assert.deepEqual(await read({...head,events:[...head.events,row(16)]}),{error:'incomplete'});
+	assert.deepEqual(await read({...head,next:17}),{error:'incomplete'});
+	assert.deepEqual(await read({...page(2),events:[{...row(2),previous_ap:undefined},row(1)]}),{error:'incomplete'});
+	let repeated=0;
+	const stuck=await journal.read(async()=>({...head,next:cursor(++repeated)}),'first',0,()=>true);
+	assert.deepEqual(stuck,{error:'incomplete'});
+	assert(repeated<=18);
+	assert.deepEqual(await read(head,{...tail,gap:true,lost:1}),{error:'incomplete'});
+	const truncated=await read(head,page(80,64,2048));
+	assert.equal(truncated.events.length,64);
+	assert.equal(truncated.lost,16);
+
+	const flush=()=>new Promise(resolve=>setImmediate(resolve));
+	const serve=(n,instance='first')=>{
+		let offset=0;
+		eventRequest=(limit,token)=>{
+			assert.equal(limit,64);
+			assert.equal(token,offset ? cursor(offset) : '');
+			const result=page(n,offset,n,instance);
+			offset+=result.events.length;
+			return result;
+		};
+	};
+	const before=[polls.length,saves,applies,call,configReads];
+	admin=false;
+	statusOverride=status(1024);
+	serve(1024);
+	const tree=await view.render(), live=polls.at(-1);
+	const find=id=>[...tree.walk()].find(n=>n.id==='pipit-'+id);
+	const tab=key=>find('tab-'+key).click(), panel=key=>find('panel-'+key);
+	const pane=panel('events'), roam=panel('roaming');
+	const control=label=>[...pane.walk()].find(n=>n['aria-label']===label);
+	const field=(label,value)=>{
+		const node=control(label);
+		node.value=value;
+		if (node.tag==='select') node.onchange();
+		else node.oninput();
+	};
+	const sequences=()=>pane.querySelectorAll('tr').slice(1).map(n=>n['data-row-key']);
+	const count=()=>pane.querySelector('h3').textContent;
+	const download=pane.button('Download events'), refresh=pane.button('Refresh history');
+	const clear=()=>pane.button('Clear filters').click();
+	const confirm=async()=>{await modal.button('Download events').click(); await flush();};
+	tab('roaming');
+	await live.fn();
+	assert.equal(eventCalls.length,0);
+	assert(!roam.button('Movement history').hidden && !panel('clients').button('Rename'));
+	tab('events');
+	assert(download.disabled);
+	await flush();
+	assert.equal(eventCalls.length,16);
+	assert.equal(count(),'Events · 1024');
+	assert.equal(control('Event category').value,'');
+	assert.deepEqual(sequences(),Array.from({length:20},(_,i)=>1024-i));
+	pane.button('Next').click();
+	assert.equal(sequences()[0],1004);
+	field('Event page','51');
+	assert.deepEqual(sequences(),[4,3,2,1]);
+	assert.match(pane.textContent,/Pipit could not save the change. radio1_wlan2/);
+	field('Event category','client.move');
+	assert.deepEqual(sequences(),[3,2]);
+	assert.match(pane.textContent,/Changed slots on one AP/);
+	assert.match(pane.textContent,/Hall to Living Room/);
+	field('Event category','within');
+	assert.deepEqual(sequences(),[3]);
+	field('Event category','between');
+	assert.deepEqual(sequences(),[2]);
+	pane.button('Details').click();
+	assert.match(modal.textContent,/Previous access pointHall/);
+	assert.match(modal.textContent,/does not confirm fast roaming/);
+	clear();
+	field('AP name or MAC','hall');
+	assert.deepEqual(sequences(),[10,9,2,1]);
+	field('Client name or MAC','PHONE');
+	assert.deepEqual(sequences(),[2]);
+	field('Severity','warning');
+	assert.match(pane.textContent,/No matching entries/);
+	field('AP name or MAC',b);
+	field('Event category','admission');
+	assert.deepEqual(sequences(),[4]);
+	pane.button('Details').click();
+	assert.match(modal.textContent,/Wireless network access list/);
+	assert.match(modal.textContent,/Authentication and connection results are unknown/);
+	assert.equal(count(),'Events · 1 / 1024');
+	download.click();
+	assert.match(modal.textContent,/all 1024 events.*filtered-out/);
+	assert.match(modal.textContent,/Keep it private/);
+	modal.button('Dismiss').click();
+	assert.equal(downloads.length,0);
+	download.click();
+	await confirm();
+	assert.equal(downloads.length,1);
+	const file=downloads[0];
+	assert.equal(file.name,'pipit-events.json');
+	assert.equal(file.json.complete,true);
+	assert.equal(file.json.snapshot,1024);
+	assert.equal(file.json.instance,'first');
+	assert.deepEqual(file.json.events.map(e=>e.sequence),Array.from({length:1024},(_,i)=>1024-i));
+	assert(!/excluded|Living Room|Phone/.test(JSON.stringify(file.json)));
+	clear();
+	field('Search events','sample');
+	assert.deepEqual(sequences(),[6]);
+	pane.button('Details').click();
+	assert.match(modal.textContent,/sample alone/);
+	field('Search events','-83');
+	assert.deepEqual(sequences(),[8]);
+	field('Search events','client.join');
+	assert.deepEqual(sequences(),[7]);
+	clear();
+	field('Event category','reboots');
+	assert.deepEqual(sequences(),[9]);
+	clear();
+	field('Severity','error');
+	assert.deepEqual(sequences(),[10,1]);
+	pane.button('Details').click();
+	assert.match(modal.textContent,/Result code3/);
+
+	// Context links and polls must reuse the same window. A later arrival
+	// changes the notice without repainting the filtered table or export.
+	tab('aps');
+	panel('aps').button('Details').click();
+	modal.button('AP events').click();
+	assert(!pane.hidden);
+	assert.equal(control('AP name or MAC').value,a);
+	assert.deepEqual(sequences(),[10,9,2,1]);
+	tab('clients');
+	panel('clients').button('Client events').click();
+	assert.equal(control('Client name or MAC').value,client);
+	assert.deepEqual(sequences(),[8,7,6,5,4,3,2]);
+	tab('roaming');
+	roam.button('Details').click();
+	modal.button('Client events').click();
+	assert.deepEqual(sequences(),[8,7,6,5,4,3,2]);
+	tab('roaming');
+	roam.button('Movement history').click();
+	assert.deepEqual(sequences(),[3,2]);
+	const table=pane.querySelector('table');
+	statusOverride={...status(1025),devices:[]};
+	await live.fn(); await live.fn();
+	assert.equal(eventCalls.length,16);
+	assert.equal(pane.querySelector('table'),table);
+	assert.match(pane.textContent,/New events are available/);
+	assert.deepEqual(sequences(),[3,2]);
+	tab('roaming');
+	assert.match(roam.textContent,/No moves recorded/);
+	roam.button('Movement history').click();
+	assert.deepEqual(sequences(),[3,2]);
+	download.click();
+	await confirm();
+	assert.deepEqual(downloads[1],file);
+	serve(1025);
+	await refresh.click();
+	assert.equal(eventCalls.length,32);
+	clear();
+	field('Event page','51');
+	assert.deepEqual(sequences(),[5,4,3,2]);
+
+	// Mark incomplete reads, even if many rows survived. A restarted
+	// controller must invalidate a pending read and an open download.
+	let offset=0;
+	eventRequest=(_,token)=>{
+		assert.equal(token,offset ? cursor(offset) : '');
+		const result=page(1025,offset,1025+Math.min(3,offset/64));
+		offset+=result.events.length;
+		return result;
+	};
+	await refresh.click();
+	assert.match(pane.textContent,/3 events were overwritten/);
+	assert(download.disabled);
+	assert.equal(count(),'Events · 1021');
+	field('Event page','51');
+	assert.deepEqual(sequences(),[5]);
+	eventRequest=(_,token)=>{ if (token) throw Error(); return page(1025); };
+	await refresh.click();
+	assert.match(pane.textContent,/History is incomplete/);
+	assert(download.disabled);
+	let resolve;
+	eventRequest=(_,token)=>token ? new Promise(done=>{resolve=done;}) : page(1025);
+	const pending=refresh.click();
+	await flush();
+	assert(refresh.disabled);
+	statusOverride=status(2,'second');
+	await live.fn();
+	assert.match(pane.textContent,/controller restarted/);
+	assert(!pane.querySelector('table') && download.disabled);
+	serve(2,'second');
+	await refresh.click();
+	assert.deepEqual(sequences(),[2,1]);
+	const reads=eventCalls.length;
+	resolve(page(1025,64));
+	await pending;
+	assert.equal(eventCalls.length,reads);
+	assert.deepEqual(sequences(),[2,1]);
+	download.click();
+	statusOverride=status(0,'third');
+	await live.fn();
+	await confirm();
+	assert.equal(downloads.length,2);
+	assert.match(notification,/History changed/);
+	serve(0,'third');
+	await refresh.click();
+	assert.match(pane.textContent,/No events recorded yet/);
+	assert(download.disabled);
+
+	statusOverride=status(40,'third');
+	await live.fn();
+	eventRequest=()=>{throw Error('Access denied');};
+	await refresh.click();
+	assert.match(pane.textContent,/Full history is unavailable/);
+	assert.match(pane.textContent,/read permission/);
+	assert(download.disabled);
+	assert.equal(count(),'Recent events · 40');
+	assert(!pane.textContent.includes('Access denied'));
+	serve(40,'third');
+	await refresh.click();
+	const beforeExpiry=eventCalls.length;
+	[...timers].reverse().find(t=>t.delay===30000).fn();
+	assert.match(pane.textContent,/Resume LuCI polling/);
+	assert(download.disabled && !pane.querySelector('table'));
+	await live.fn();
+	assert.equal(eventCalls.length,beforeExpiry);
+	assert.match(pane.textContent,/Refresh history to load/);
+	statusOverride={...status(40,'third'),journal:bounds(0)};
+	statusOverride.journal.retained=40;
+	await live.fn();
+	assert.match(pane.textContent,/History is incomplete/);
+	assert(download.disabled);
+	statusOverride={error:'Connection refused'};
+	await live.fn();
+	assert(download.disabled && !pane.querySelector('table'));
+	await live.fn();
+	const legacy=status(40);
+	statusOverride={devices,events:legacy.events};
+	await live.fn();
+	assert.equal(count(),'Recent events · 40');
+	assert.match(pane.textContent,/Recent events only/);
+	assert(control('Event category').parentNode.hidden);
+	field('Search events','radio1_wlan2');
+	assert.match(pane.textContent,/Pipit could not save the change. radio1_wlan2/);
+	assert(!download.disabled);
+	download.click();
+	assert.match(modal.textContent,/only the 40 recent events/);
+	await live.fn();
+	await confirm();
+	assert.equal(downloads.length,3);
+	assert.equal(downloads[2].name,'pipit-recent-events.json');
+	assert.equal(downloads[2].json.complete,false);
+	assert.equal(downloads[2].json.events.length,40);
+	assert.equal(downloads[2].json.events.at(-1).slot,'radio1_wlan2');
+	assert(!JSON.stringify(downloads[2]).includes('excluded'));
+	assert.equal(eventCalls.length,beforeExpiry);
+	assert.deepEqual([polls.length-1,saves,applies,call,configReads],before);
+
+	// An administrator can start a read from a client, without opening
+	// Events first or mixing its snapshot into a settings draft.
+	admin=true;
+	statusOverride=status(10);
+	serve(10);
+	const editor=await view.render();
+	const clientPane=[...editor.walk()].find(n=>n.id==='pipit-panel-clients');
+	assert(clientPane.button('Rename'));
+	clientPane.button('Client events').click();
+	await flush();
+	assert.equal(eventCalls.length,beforeExpiry+1);
+	assert.match(editor.textContent,/Events · 7 \/ 10/);
+	assert(view.settingsActions.hidden);
+	assert(eventCalls.every(([limit,token])=>limit===64 && typeof token==='string'));
+}
+
+// Keep the source modules and both Chinese catalogs in sync.
 const menu=JSON.parse(fs.readFileSync('luci-app-pipit/root/usr/share/luci/menu.d/luci-app-pipit.json'));
 assert.equal(menu['admin/network/pipit'].title,'AP Controller');
 for (const lang of ['zh_Hans','zh_Hant']) {
@@ -1850,7 +2198,7 @@ for (const lang of ['zh_Hans','zh_Hant']) {
 	assert(translations.has('AP Controller'));
 	assert(catalog.includes('msgid "Roaming"\nmsgstr "'+(lang==='zh_Hans'?'漫游':'漫遊')+'"'));
 	assert(catalog.includes('msgid "Channel planner"\nmsgstr "'+(lang==='zh_Hans'?'信道规划':'頻道規劃')+'"'));
-	for (const path of [file,file.replace('view/pipit.js','pipit/policy.js')]) {
+	for (const path of [file,resourceRoot+'pipit/policy.js',resourceRoot+'pipit/journal.js']) {
 		for (const [,key] of fs.readFileSync(path,'utf8').matchAll(/_\('([^']+)'\)/g))
 			assert(translations.has(key),'Missing translation for '+key);
 	}

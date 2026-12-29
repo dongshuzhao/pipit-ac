@@ -420,9 +420,6 @@ msgstr "弱"
 msgid "Download events"
 msgstr "下載事件"
 
-msgid "Events include device identifiers. Keep this file private. Download?"
-msgstr "事件包含裝置標識。請妥善保管檔案。是否下載？"
-
 msgid "Recent events"
 msgstr "最近事件"
 
@@ -440,9 +437,6 @@ msgstr "漫遊"
 
 msgid "Reboots"
 msgstr "重啟"
-
-msgid "Event or device"
-msgstr "事件或裝置"
 
 msgid "No events recorded yet"
 msgstr "尚無事件記錄"
@@ -1890,3 +1884,258 @@ msgstr "僅在本頁預覽。請選擇功能以檢查相容性。Pipit 無法讀
 
 msgid "Read-only preview of all three features. Current roaming settings are unknown."
 msgstr "唯讀預覽全部三項功能。目前的漫遊設定不明。"
+
+msgid "AP events"
+msgstr "存取點事件"
+
+msgid "Refresh history"
+msgstr "重新整理歷史記錄"
+
+msgid "Search events"
+msgstr "搜尋事件"
+
+msgid "AP name or MAC"
+msgstr "存取點名稱或 MAC"
+
+msgid "Client name or MAC"
+msgstr "用戶端名稱或 MAC"
+
+msgid "All categories"
+msgstr "所有類別"
+
+msgid "All moves"
+msgstr "所有切換"
+
+msgid "Event category"
+msgstr "事件類別"
+
+msgid "All severities"
+msgstr "所有等級"
+
+msgid "Severity"
+msgstr "等級"
+
+msgid "Clear filters"
+msgstr "清除篩選"
+
+msgid "Event page"
+msgstr "事件頁碼"
+
+msgid "WLAN %d"
+msgstr "WLAN %d"
+
+msgid "Driver"
+msgstr "驅動程式"
+
+msgid "Result code"
+msgstr "結果代碼"
+
+msgid "Event code"
+msgstr "事件代碼"
+
+msgid "Sequence"
+msgstr "序號"
+
+msgid "This is a controller admission decision. Authentication and connection results are unknown."
+msgstr "此記錄僅表示控制器的准入決定。驗證和連線結果未知。"
+
+msgid "This records a change of access point or slot. It does not confirm fast roaming."
+msgstr "此記錄僅表示存取點或槽位發生了切換，無法確認是否使用了快速漫遊。"
+
+msgid "A sample alone does not confirm that the client joined."
+msgstr "僅憑取樣資料無法確認用戶端已連線。"
+
+msgid "Event details"
+msgstr "事件詳細資料"
+
+msgid "Client events"
+msgstr "用戶端事件"
+
+msgid "Recent events only. Update the controller and LuCI to browse the full history."
+msgstr "僅顯示最近的事件。請更新控制器和 LuCI 以瀏覽完整記錄。"
+
+msgid "Full history is unavailable. Check the rpcd package and read permission. Only recent events are shown."
+msgstr "無法讀取完整歷史記錄。請檢查 rpcd 套件和讀取權限。目前僅顯示最近的事件。"
+
+msgid "History is incomplete. Refresh history before downloading."
+msgstr "歷史記錄不完整，請重新整理後再下載。"
+
+msgid "%d events were overwritten during this read. Refresh history before downloading."
+msgstr "讀取期間有 %d 筆事件被覆寫，請重新整理歷史記錄後再下載。"
+
+msgid "The controller restarted. Refresh history for the new session."
+msgstr "控制器已重新啟動，請重新整理歷史記錄以查看新工作階段的事件。"
+
+msgid "Resume LuCI polling to refresh event history."
+msgstr "請恢復 LuCI 輪詢以重新整理事件記錄。"
+
+msgid "Refresh history to load events."
+msgstr "請重新整理歷史記錄以載入事件。"
+
+msgid "Loading event history…"
+msgstr "正在載入事件記錄…"
+
+msgid "New events are available. Refresh history to include them."
+msgstr "有新事件，請重新整理歷史記錄以查看。"
+
+msgid "Newest first. Restarting the controller clears this history."
+msgstr "最新事件排在前面。控制器重新啟動後會清除記錄。"
+
+msgid "Download all %d events from this snapshot, including filtered-out entries? Newer events are excluded."
+msgstr "下載本次載入的全部 %d 筆事件（含篩選隱藏的事件）？不包括之後發生的事件。"
+
+msgid "Download only the %d recent events from status? Full history is unavailable."
+msgstr "僅下載狀態中最近的 %d 筆事件？完整記錄無法使用。"
+
+msgid "This file contains device addresses. Keep it private."
+msgstr "檔案包含裝置位址，請妥善保管。"
+
+msgid "History changed. Review the events before downloading."
+msgstr "歷史記錄已變更，請重新查看後再下載。"
+
+msgid "Movement history"
+msgstr "切換歷史"
+
+msgid "Signal"
+msgstr "訊號"
+
+msgid "Admission"
+msgstr "存取控制"
+
+msgid "Information"
+msgstr "資訊"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Error"
+msgstr "錯誤"
+
+msgid "Temporary block"
+msgstr "暫時封鎖"
+
+msgid "Controller access list"
+msgstr "控制器存取清單"
+
+msgid "Wireless network access list"
+msgstr "無線網路存取清單"
+
+msgid "Outside the network schedule"
+msgstr "不在無線網路開放時段內"
+
+msgid "AP adopted"
+msgstr "已接管存取點"
+
+msgid "AP driver changed"
+msgstr "已變更存取點驅動程式"
+
+msgid "AP name changed"
+msgstr "已變更存取點名稱"
+
+msgid "Default LED setting changed"
+msgstr "已變更預設指示燈設定"
+
+msgid "AP forgotten"
+msgstr "已移除存取點"
+
+msgid "Profile assignment changed"
+msgstr "已變更設定檔指派"
+
+msgid "Configuration requested again"
+msgstr "已要求重新套用設定"
+
+msgid "Country setting changed"
+msgstr "已變更國家或地區設定"
+
+msgid "LED change requested"
+msgstr "已要求變更指示燈狀態"
+
+msgid "Reboot requested"
+msgstr "已要求重新啟動"
+
+msgid "Factory reset requested"
+msgstr "已要求恢復原廠設定"
+
+msgid "AP joined the controller"
+msgstr "存取點已連線至控制器"
+
+msgid "AP session closed"
+msgstr "存取點工作階段已結束"
+
+msgid "AP rejected a command"
+msgstr "存取點拒絕了指令"
+
+msgid "Invalid AP response"
+msgstr "存取點回應無效"
+
+msgid "AP response timed out"
+msgstr "存取點回應逾時"
+
+msgid "Scheduled reboot deferred because saving failed"
+msgstr "儲存失敗，已延後排程重新啟動"
+
+msgid "Scheduled reboot skipped because the AP was offline or busy"
+msgstr "存取點離線或忙碌，已略過排程重新啟動"
+
+msgid "Scheduled reboot requested"
+msgstr "已要求排程重新啟動"
+
+msgid "Scheduled reboot failed"
+msgstr "排程重新啟動失敗"
+
+msgid "160 MHz needs a matching join report"
+msgstr "需存取點在加入時回報支援 160 MHz"
+
+msgid "Wireless schedule deferred"
+msgstr "已延後無線網路排程"
+
+msgid "Wireless schedule changed"
+msgstr "無線網路排程已變更"
+
+msgid "Configuration reloaded"
+msgstr "已重新載入設定"
+
+msgid "Configuration reload failed"
+msgstr "重新載入設定失敗"
+
+msgid "Client name changed"
+msgstr "已變更用戶端名稱"
+
+msgid "Temporary block set"
+msgstr "已設定暫時封鎖"
+
+msgid "Temporary block removed"
+msgstr "已解除暫時封鎖"
+
+msgid "Client observed"
+msgstr "觀測到用戶端"
+
+msgid "Association reported without a confirmed mapping"
+msgstr "已回報關聯，尚未確認對應關係"
+
+msgid "Client joined"
+msgstr "用戶端已連線"
+
+msgid "Client left"
+msgstr "用戶端已離開"
+
+msgid "Association expired"
+msgstr "關聯已過期"
+
+msgid "Association invalidated"
+msgstr "關聯已失效"
+
+msgid "Association no longer mapped"
+msgstr "關聯對應已失效"
+
+msgid "Admission allowed"
+msgstr "允許連線"
+
+msgid "Admission refused"
+msgstr "拒絕連線"
+
+msgid "Changed slots on one AP"
+msgstr "同一存取點內切換槽位"
+
+msgid "Moved between APs"
+msgstr "在存取點之間切換"

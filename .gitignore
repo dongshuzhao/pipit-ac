@@ -28,7 +28,8 @@
 .env.*
 native.json
 native.json.history
-pipit-events.json
+pipit-events*.json
+pipit-recent-events*.json
 controls.json
 report.md
 # Controller exports, runtime state and database sidecars

@@ -10,7 +10,7 @@ git checkout-index --all --prefix="$audit/index/"
 tar -xzf "dist/pipit-ac-$version-source.tar.gz" --strip-components=1 -C "$audit/archive"
 diff -qr "$audit/index" "$audit/archive"
 cd "$audit/archive"
-if grep -Ei '(^|/)(apdb[^/]*|controls.json|report.md|native.json|native.json.history|pipit-events.json|\.env.*|private|backups|captures|diagnostics)(/|$)|\.(bin|db|sqlite|dump|pcapng?|pcap|pem|key|crt|p12|pfx|har|log|bak|apk|gz|zip)$' tools/source-files; then
+if grep -Ei '(^|/)(apdb[^/]*|controls.json|report.md|native.json|native.json.history|pipit-(recent-)?events[^/]*\.json|\.env.*|private|backups|captures|diagnostics)(/|$)|\.(bin|db|sqlite|dump|pcapng?|pcap|pem|key|crt|p12|pfx|har|log|bak|apk|gz|zip)$' tools/source-files; then
   echo 'Private or generated path in public source' >&2
   exit 1
 fi

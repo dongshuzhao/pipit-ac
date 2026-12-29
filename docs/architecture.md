@@ -64,6 +64,8 @@ Paged rows add a stable `code`, `category`, `severity` and journal `sequence` to
 - `client.departure`, `client.expired`, `client.invalidated` and `client.unmapped` distinguish a reported leave from three local reasons for ending a binding. Display grace adds no second departure. `signal.weak` records entry into a warning condition.
 - `admission.allowed` and `admission.refused` describe controller decisions for decoded single-link requests on managed drivers. A refusal can reflect a temporary block, controller list, WLAN list or schedule. An approval does not prove connection, and a refusal does not establish an authentication failure. A cached retry adds a decision only if it changes. Aggregate statistics create no individual records.
 
+[LuCI Events](openwrt.md#event-history) follows one cursor chain on demand. It checks sequence continuity, ignores identical overlaps and rejects conflicting duplicates. All event links share this snapshot. A complete download includes `complete: true`, `instance`, `snapshot` and the newest-first `events` array. A gap leaves the validated prefix visible with downloading disabled. A restart invalidates any pending read or confirmation. The browser keeps no additional history across page loads.
+
 The [association stream](#association-stream) has its own sequence and eligibility rules. Reading history never advances that sequence. Use the stream and current snapshot for ownership, since the journal can omit refreshes, expire or wrap.
 
 ## Association stream

@@ -20,7 +20,7 @@ Require [E41–E44](docs/checklist.md#first-stable-release) on two compatible Et
 
 ## Wired AP and client history
 
-The controller keeps one RAM-only [event journal](docs/architecture.md#event-journal) for all managed APs and clients. The read API pages through the most recent 1,024 records. Ordinary status and the current LuCI view still use 40. Next, let operators browse, filter and export the retained window on demand in LuCI. Show gaps and restarts so a partial export cannot look complete.
+The controller keeps one RAM-only [event journal](docs/architecture.md#event-journal) for all managed APs and clients. [LuCI Events](docs/openwrt.md#event-history) reads up to 1,024 records on demand. AP, client and movement links filter the same window. Ordinary status still carries 40 recent entries. Synthetic checks cover concurrent arrivals, overwritten rows, restarts and private downloads. Verify the installed read-only workflow in [O04, E17 and E19](docs/testing.md#shared-event-journal). Keep current bindings and roaming evidence separate from history.
 
 For future AP grouping, keep an implicit default group for unassigned APs and make group management discoverable. Show group context and filters in Overview and information tables only while non-default groups exist. Preserve wireless profiles and their assignments.
 

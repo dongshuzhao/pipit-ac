@@ -106,6 +106,20 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 - Forget, reboot and factory_reset require the AP identity again as the value. Reset may erase settings. Forgetting an AP cannot restore the previous configuration. Scheduled reboots use UTC and skip busy, offline and probe devices.
 - On failure inspect the error and slot results before reapplying. Reapply sends the desired settings again and retries removal of WLAN slots remembered from older configurations. Review the preview before managing an AP whose slots were changed outside Pipit. Reapply cannot restore the previous running configuration. Older APs may fail to negotiate DTLS with the host's OpenSSL policy.
 
+## Event history
+
+Open **Events** to read up to 1,024 records from the [RAM journal](architecture.md#event-journal), newest first across all categories. The read-only monitoring role can use this page. Each request reads at most 64 records. A normal status poll only checks for changes using the existing status response. Choose **Refresh history** to bring in newer events. Until then, pages and filters stay on the same snapshot.
+
+- Search across the entire snapshot or combine category, severity, AP and client filters. Names come from the status available when the snapshot loads. Use a MAC address for a precise match or for a device no longer listed. An AP filter includes moves from that AP as well as moves to it.
+- Open **AP events** from AP Details or **Client events** from Clients. **Roaming → Movement history** shows retained moves, including earlier changes and disconnected clients. Select **Between APs** or **Within one AP**. **Recent moves** still shows the latest change for each current binding. Neither view establishes which roaming protocol a client used.
+- **Details** shows the recorded endpoints, slots and available decision information. A sample alone cannot confirm a join. Admission is a controller decision. Check authentication and connection results separately.
+
+**Download events** asks for confirmation and saves every record in the loaded snapshot, including filtered-out rows. Later arrivals are excluded. Keep the JSON file private. It contains device addresses and timestamps. LuCI keeps the window in page memory and never saves history to the router.
+
+If older events are overwritten during loading, LuCI shows the verified rows and the missing count. An incomplete read blocks the full download. Refresh to try again. Restarting the controller clears the journal. If polling pauses long enough for status to expire, resume it and refresh history.
+
+With an older controller that lacks the journal summary, only the latest 40 status events are available. A separately confirmed recent-only download carries `complete: false`. If the controller advertises a journal but rpcd cannot read it, check the installed packages and the monitoring permission. The recent view remains available without a download.
+
 ## Moving from the earlier preview
 
 Pipit uses a new service, configuration namespace and state directory. Stop and disable any earlier controller before starting Pipit. Do not run two controllers on the same interface. Preserve older configuration and state privately for rollback. Recreate settings under `/etc/config/pipit`, review profiles and adopt in Probe. No automatic credential, key or adoption migration occurs. Back up `/etc/pipit` and the UCI file together.

@@ -8,6 +8,7 @@
 'require pipit.policy as policy';
 'require pipit.catalog as catalog';
 'require pipit.roaming as profiles';
+'require pipit.journal as journal';
 
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
 const stoppedService = message=>/no such file or directory|connection refused/i.test(message);
@@ -695,7 +696,7 @@ function multiLinkSection(requests) {
 
 const templateWarning = _('The firmware reviewed for this build lists no handler for the Modern wireless template (element 118). Start with Probe.');
 
-function showDetails(ap, initial) {
+function showDetails(ap, initial, events) {
 	const details = E('div',{class:'pipit-dialog'},[deviceHeader(ap)]);
 	const general = E('div');
 	const versions = [
@@ -731,7 +732,10 @@ function showDetails(ap, initial) {
 	if (observations) panes.push(['observations',_('Radio observations'),observations]);
 	if (ap.connected && ap.multi_link_requests?.length)
 		panes.push(['mlo',_('Multi-link requests'),multiLinkSection(ap.multi_link_requests)]);
-	details.append(dialogTabs('details',_('Details'),panes,initial), E('div', {class:'right pipit-toolbar'}, [cancelButton(_('Close'))]));
+	details.append(dialogTabs('details',_('Details'),panes,initial), E('div', {class:'right pipit-toolbar'}, [
+		...(events ? [button(_('AP events'),()=>{ ui.hideModal(); events({ap:ap.identity}); })] : []),
+		cancelButton(_('Close'))
+	]));
 	ui.showModal(_('Details'), [details], 'cbi-modal');
 	catalog.load().then(index => {
 		const rows = hardwareReference(catalog.match(index, ap.model), ap.capabilities?.radios || []);
@@ -1046,12 +1050,265 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 		}};
 }
 
+const direction = (from,next)=>from+' '+_('to')+' '+next;
+const eventCall = rpc.declare({
+	object:'pipit', method:'events', params:['limit','cursor'], reject:true
+});
 
-function exportEvents(events) {
-	const blob = new Blob([JSON.stringify(events,null,2)], {type:"application/json"});
+function exportEvents(snapshot) {
+	const blob = new Blob([JSON.stringify(snapshot,null,2)], {type:'application/json'});
 	const url = URL.createObjectURL(blob);
-	E("a",{href:url,download:"pipit-events.json"}).click();
+	E('a',{href:url,download:snapshot.complete ? 'pipit-events.json' : 'pipit-recent-events.json'}).click();
 	setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+// Keep a single, pinned window. A status poll updates the notice, never
+// appends rows or walks the journal. Context links reuse these same filters.
+function eventHistory(go, refreshStatus) {
+	const title = E('h3',{},[text(_('Events'))]);
+	const notice = E('p',{role:'status',class:'cbi-section-descr'});
+	const body = E('div');
+	const reload = button(_('Refresh history'),async ()=>{
+		if (mode==='restart' || !journal.supported(data)) await refreshStatus();
+		await load();
+	},'cbi-button-action');
+	const download = button(_('Download events'),confirmDownload);
+	download.disabled=true;
+	const searchBox = placeholder=>E('input',{type:'search',value:'',placeholder,'aria-label':placeholder,
+		autocomplete:'off',spellcheck:'false'});
+	const search = searchBox(_('Search events'));
+	const actions = E('div',{class:'pipit-toolbar pipit-event-search'},[search,reload,download]);
+	const ap = searchBox(_('AP name or MAC')), client = searchBox(_('Client name or MAC'));
+	const aps = searchHints(ap,'event-ap'), clients = searchHints(client,'event-client');
+	const category = select([['',_('All categories')], ...Object.entries(journal.categories),
+		['client.move',_('All moves')],['between',_('Between APs')],['within',_('Within one AP')],
+		['reboots',_('Reboots')]],'');
+	category.setAttribute('aria-label',_('Event category'));
+	const severity = select([['',_('All severities')],...Object.entries(journal.severities)],'');
+	severity.setAttribute('aria-label',_('Severity'));
+	const reset = button(_('Clear filters'),()=>{ filters(); draw(); });
+	const advanced = [widgets.get(category).node, widgets.get(severity).node,ap,client];
+	const tools = E('div',{class:'pipit-toolbar pipit-event-filters'},[
+		...advanced,aps.list,clients.list,reset
+	]);
+	const previous = button(_('Previous'),()=>{ page--; draw(); });
+	const next = button(_('Next'),()=>{ page++; draw(); });
+	const position = select([], '');
+	position.setAttribute('aria-label',_('Event page'));
+	position.onchange = ()=>{ page=Number(position.value); draw(); };
+	const pager = E('div',{class:'pipit-toolbar'},[previous,widgets.get(position).node,next]);
+	const node = E('div',{class:'cbi-section pipit-events'},[title,notice,actions,tools,body,pager]);
+	let data, snapshot, mode='idle', page=0, revision=0;
+	const names = new Map(), aliases = new Map();
+	const name = id=>names.get(id) || id;
+	const alias = mac=>aliases.get(mac) || mac;
+	const recent = ()=>mode==='legacy' || mode==='unavailable';
+	const pair = (a,b)=>b ? E('span',{},[text(a),E('br'),E('small',{},[text(b)])]) : text(a);
+	const context = (label,value)=>value ? E('span',{'data-event-label':label+' · '},[value]) :
+		E('span',{class:'pipit-event-absent'},[text(null)]);
+	const when = e=>new Date(e.time*1000).toLocaleString();
+	const endpoint = slot=>policy.slotBand(slot) ? band(slot)+' · '+_('WLAN %d').replace('%d',slot.split('_wlan')[1]) : slot;
+	const scope = e=>e.code==='client.move' ? [e.previous_ap,e.ap] : [e.ap];
+	function location(e) {
+		if (!e.ap) return null;
+		if (e.code!=='client.move') return pair(name(e.ap),endpoint(e.slot));
+		const between=e.previous_ap!==e.ap;
+		const from=endpoint(e.previous_slot), to=endpoint(e.slot);
+		return pair(between ? direction(name(e.previous_ap),name(e.ap)) : name(e.ap),from===to ? to : direction(from,to));
+	}
+	function eventLabel(e) {
+		const label=journal.title(e);
+		if (e.code==='wlan.delete_unsaved' && e.slot) return label+' '+e.slot;
+		const detail=journal.reason(e) || (e.rssi!=null ? e.rssi+' dBm' : '');
+		return detail ? label+' · '+detail : label;
+	}
+	function details(e) {
+		const rows=[[_('Time'),when(e)],[_('Event'),eventLabel(e)],[_('Event category'),journal.categories[e.category]],
+			[_('Severity'),journal.severities[e.severity]]];
+		const device=(id,label)=>label && label!==id ? label+' · '+id : id;
+		if (e.client) rows.push([_('Client'),device(e.client,alias(e.client))]);
+		if (e.previous_ap) rows.push([_('Previous access point'),device(e.previous_ap,name(e.previous_ap))]);
+		if (e.previous_slot) rows.push([_('Previous slot'),e.previous_slot]);
+		if (e.ap) rows.push([_('Access point'),device(e.ap,name(e.ap))]);
+		if (e.slot) rows.push([_('Slot'),e.slot]);
+		for (const [key,label] of [['driver',_('Driver')],['operation',_('Operation')],['result_code',_('Result code')]])
+			if (e[key]!=null) rows.push([label,e[key]]);
+		rows.push([_('Event code'),e.code],[_('Sequence'),e.sequence]);
+		const help=e.category==='admission' ? _('This is a controller admission decision. Authentication and connection results are unknown.') :
+			e.code==='client.move' ? _('This records a change of access point or slot. It does not confirm fast roaming.') :
+			e.code==='client.sample' ? _('A sample alone does not confirm that the client joined.') : '';
+		ui.showModal(_('Event details'),[E('div',{class:'pipit-dialog'},[
+			table([_('Details'),_('Value')],rows),
+			...(help ? [E('p',{class:'description'},[text(help)])] : []),
+			E('div',{class:'right pipit-toolbar'},[
+				...(e.ap ? [button(_('AP events'),()=>{ ui.hideModal(); show({ap:e.ap}); })] : []),
+				...(e.client ? [button(_('Client events'),()=>{ ui.hideModal(); show({client:e.client}); })] : []),
+				cancelButton(_('Close'))
+			])
+		])],'cbi-modal');
+	}
+	function filters(preset={}) {
+		page=0;
+		search.value=severity.value='';
+		ap.value=preset.ap || '';
+		client.value=preset.client || '';
+		category.value=preset.category || '';
+	}
+	function show(preset) {
+		filters(preset);
+		go('events');
+		draw();
+	}
+	function updateNotice() {
+		const newer = snapshot && Math.max(snapshot.newest,data.journal.newest)>snapshot.snapshot;
+		const messages = {
+			idle:_('Refresh history to load events.'),
+			legacy:_('Recent events only. Update the controller and LuCI to browse the full history.'),
+			unavailable:_('Full history is unavailable. Check the rpcd package and read permission. Only recent events are shown.'),
+			incomplete:_('History is incomplete. Refresh history before downloading.'),
+			evicted:_('%d events were overwritten during this read. Refresh history before downloading.').replace('%d',snapshot?.lost),
+			restart:_('The controller restarted. Refresh history for the new session.'),
+			stale:_('Resume LuCI polling to refresh event history.'),
+			offline:_('Live data will appear here when the controller is running.'),
+			loading:_('Loading event history…'),
+			ready:newer ? _('New events are available. Refresh history to include them.') :
+				_('Newest first. Restarting the controller clears this history.')
+		};
+		const message=messages[mode] || '';
+		if (message!==notice.textContent) dom.content(notice,text(message));
+	}
+	function draw() {
+		updateNotice();
+		const legacy=recent(), rows=snapshot?.events || (legacy ? data.events.slice(-40).reverse() : []);
+		const needle=input=>input.value.trim().toLowerCase();
+		const query=needle(search), accessPoint=needle(ap), station=needle(client);
+		const contains=(values,q)=>values.some(v=>v!=null && String(v).toLowerCase().includes(q));
+		const deviceMatch=(id,label,q)=>id && (id.toLowerCase()===q ||
+			(!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(q) && contains([id,label],q)));
+		const items=rows.filter(e=>{
+			if (legacy) return !query || contains([e.title,e.identity,e.slot],query);
+			if (!journal.matches(e,category.value) || (severity.value && severity.value!==e.severity)) return false;
+			if (accessPoint && !scope(e).some(id=>deviceMatch(id,name(id),accessPoint))) return false;
+			if (station && !deviceMatch(e.client,alias(e.client),station)) return false;
+			return !query || contains([...Object.values(e),name(e.ap),name(e.previous_ap),alias(e.client),
+				eventLabel(e),journal.categories[e.category],journal.severities[e.severity],endpoint(e.slot),endpoint(e.previous_slot)],query);
+		});
+		const size=legacy ? 10 : 20, pages=Math.max(1,Math.ceil(items.length/size));
+		page=Math.max(0,Math.min(page,pages-1));
+		const count=items.length===rows.length ? rows.length : items.length+' / '+rows.length;
+		dom.content(title,text((legacy ? _('Recent events') : _('Events'))+(rows.length ? ' · '+count : '')));
+		tools.hidden=legacy || !rows.length;
+		search.hidden=!rows.length;
+		for (const el of advanced) el.hidden=legacy;
+		reset.disabled=!(query || (!legacy && (category.value || severity.value || accessPoint || station)));
+		reload.hidden=['legacy','offline','stale'].includes(mode);
+		reload.disabled=mode==='loading';
+		download.disabled=!rows.length || (mode!=='ready' && mode!=='legacy');
+		actions.hidden=reload.hidden && download.disabled && !rows.length;
+		previous.disabled=!page;
+		next.disabled=page===pages-1;
+		pager.hidden=pages===1;
+		if (position.children.length!==pages) dom.content(position,Array.from({length:pages},(_,i)=>
+			E('option',{value:String(i)},[text((i+1)+' / '+pages)])));
+		position.value=String(page);
+		const visible=items.slice(page*size,page*size+size);
+		const headers=legacy ? [_('Time'),_('Device'),_('Event')] : [_('Time'),_('Event'),_('Access point'),_('Client'),''];
+		preserve(body,()=>dom.content(body,visible.length ? table(['#',...headers],visible.map((e,i)=>{
+			const n=page*size+i+1;
+			if (legacy) return [n,when(e),e.identity,e.slot && e.title==='WLAN deletion acknowledged but not saved' ?
+				_('The AP confirmed WLAN deletion, but Pipit could not save the change.')+' '+e.slot : e.title];
+			return [n,when(e),pair(eventLabel(e),journal.categories[e.category]+' · '+journal.severities[e.severity]),
+				context(_('Access point'),location(e)),context(_('Client'),e.client && text(alias(e.client))),
+				button(_('Details'),()=>details(e))];
+		}),_('Events'),visible.map(e=>e.sequence)) : rows.length || snapshot || legacy ?
+			E('p',{class:'pipit-empty'},[text(rows.length ? _('No matching entries') : _('No events recorded yet'))]) : []));
+	}
+	function confirmDownload() {
+		if (download.disabled) return;
+		const version=revision;
+		const count=snapshot ? snapshot.events.length : Math.min(40,data.events.length);
+		const message=snapshot ? _('Download all %d events from this snapshot, including filtered-out entries? Newer events are excluded.') :
+			_('Download only the %d recent events from status? Full history is unavailable.');
+		confirmAction(_('Download events'),message.replace('%d',count)+' '+_('This file contains device addresses. Keep it private.'),()=>{
+			ui.hideModal();
+			if (revision!==version || download.disabled) {
+				ui.addNotification(null,E('p',{},[text(_('History changed. Review the events before downloading.'))]));
+				return;
+			}
+			exportEvents(snapshot ? {complete:true,instance:snapshot.instance,snapshot:snapshot.snapshot,events:snapshot.events} :
+				{complete:false,events:data.events.slice(-40).reverse().map(({time,title,identity,slot})=>({time,title,identity,slot}))});
+		},undefined,null,'cbi-button-action');
+	}
+	function clear(state) {
+		revision++;
+		mode=state;
+		snapshot=null;
+		page=0;
+		names.clear();
+		aliases.clear();
+		aps.update([]);
+		clients.update([]);
+	}
+	function index() {
+		const label=apNames(data.devices);
+		const ids=new Set(), macs=new Set();
+		for (const e of snapshot.events) {
+			if (e.ap) ids.add(e.ap);
+			if (e.previous_ap) ids.add(e.previous_ap);
+			if (e.client) macs.add(e.client);
+		}
+		for (const a of data.devices) {
+			if (ids.has(a.identity)) names.set(a.identity,label(a));
+			for (const s of a.stations || []) if (s.name && macs.has(s.mac)) aliases.set(s.mac,s.name);
+		}
+		aps.update([...names.values(),...ids]);
+		clients.update([...aliases.values(),...macs]);
+	}
+	async function load() {
+		if (mode==='loading' || !journal.supported(data)) return;
+		clear('loading');
+		draw();
+		const version=revision;
+		const result=await journal.read(eventCall,data.instance,data.journal.newest,()=>revision===version);
+		if (revision!==version || !result) return;
+		if (result.error) {
+			mode=result.error;
+		} else {
+			mode=result.lost ? 'evicted' : 'ready';
+			snapshot=result;
+			index();
+		}
+		draw();
+	}
+	function update(latest) {
+		const previous=data;
+		data=latest;
+		const changed=previous?.instance && previous.instance!==data.instance;
+		if (data.stale || data.error) {
+			clear(data.stale ? 'stale' : 'offline');
+		} else if (data.journal==null) {
+			// An unchanged recent view must not cancel a download confirmation.
+			if (mode==='legacy' && !changed && JSON.stringify(previous.events)===JSON.stringify(data.events)) return;
+			clear('legacy');
+		} else if (!journal.supported(data)) {
+			clear('incomplete');
+		} else if (changed) {
+			clear('restart');
+			filters();
+		} else if (['legacy','offline','stale'].includes(mode)) {
+			clear('idle');
+		} else if (mode==='ready') {
+			updateNotice();
+			return;
+		} else if (mode!=='unavailable') return;
+		draw();
+	}
+	for (const field of [search,ap,client]) field.oninput=()=>{ page=0; draw(); };
+	category.onchange=severity.onchange=()=>{ page=0; draw(); };
+	return {node,update,
+		get link() { return journal.supported(data) ? show : null; },
+		activate() { if (mode==='idle') load(); }
+	};
 }
 
 function reportedCapabilities(ap) {
@@ -1105,7 +1362,7 @@ function reportedCapabilities(ap) {
 const candidate = (ap,s)=>ap.connected && ap.configured && s.evidence==='join' && s.mapped &&
 	band(s.slot)==='2.4 GHz' && band(s.alternative_slot)==='5 GHz';
 
-function showMovement(data,a,s) {
+function showMovement(data,a,s,events) {
 	const m=s.movement, names=apNames(data.devices);
 	const rows=[[_('Access point'),names(a)],[_('Band'),band(s.slot)]];
 	if (m) {
@@ -1116,7 +1373,10 @@ function showMovement(data,a,s) {
 	const content=[table([_('Client movement'),s.name||s.mac],rows)];
 	if (candidate(a,s))
 		content.push(E('p',{class:'description'},[text(_('This client previously used 5 GHz and has a strong 2.4 GHz signal. A matching 5 GHz network is configured here. Pipit has not requested a move.'))]));
-	content.push(E('div',{class:'right'},[cancelButton(_('Close'))]));
+	content.push(E('div',{class:'right pipit-toolbar'},[
+		...(events ? [button(_('Client events'),()=>{ ui.hideModal(); events({client:s.mac}); })] : []),
+		cancelButton(_('Close'))
+	]));
 	ui.showModal(_('Client movement'),[E('div',{class:'pipit-dialog'},content)]);
 }
 
@@ -1130,11 +1390,10 @@ function moveAge(seconds) {
 	return unit.replace('%d',Math.floor(seconds / scale));
 }
 
-function movementRows(data) {
+function movementRows(data,events) {
 	const names = apNames(data.devices);
 	const previous = new Map(data.devices.map(a=>[a.identity,names(a)]));
 	const moves = [];
-	const to = (from,next)=>from+' '+_('to')+' '+next;
 	const pair = (first,second)=>E('div',{},[text(first),...(second ? [E('br'),E('small',{},[text(second)])] : [])]);
 	for (const a of data.devices) {
 		if (!a.connected || a.status!=='adopted') continue;
@@ -1148,11 +1407,11 @@ function movementRows(data) {
 			moves.push({key:s.mac,age:m.age,tags:[within ? 'slot' : 'ap'],
 				search:[s.name,s.mac,s.ssid,from,m.ap,a.name,a.identity],
 				cells:()=>{
-					const where = within ? names(a) : to(from || _('Previous AP unknown'),names(a));
-					const bands = band(m.slot)!==band(s.slot) ? to(band(m.slot),band(s.slot)) :
+					const where = within ? names(a) : direction(from || _('Previous AP unknown'),names(a));
+					const bands = band(m.slot)!==band(s.slot) ? direction(band(m.slot),band(s.slot)) :
 						within ? band(s.slot)+' · '+_('Within one AP') : band(s.slot);
 					return [pair(s.name || s.mac,s.ssid),pair(where,bands),moveAge(m.age),
-						button(_('Details'),()=>showMovement(data,a,s))];
+						button(_('Details'),()=>showMovement(data,a,s,events))];
 				}});
 		}
 	}
@@ -1221,7 +1480,7 @@ function roamingAdvice(peers, selected) {
 }
 
 // Build the detailed comparisons only while the native disclosure is open.
-function roamingDiagnostics(loading) {
+function roamingDiagnostics(loading,log) {
 	const features = ['k','v','r'];
 	function lines(values) {
 		return E('div',{},values.filter(Boolean).map(value=>E('div',{},[text(value)])));
@@ -1318,7 +1577,7 @@ function roamingDiagnostics(loading) {
 			[_('Access point'),...observationHeaders(trigger),''],[],_('AP or model'),_('No matching entries'),
 			items=>items.map(({ap,name,key,r})=>({
 				key:ap.identity+'/'+key,search:[name,ap.model,ap.identity],
-				cells:()=>[name,...observationCells(r),button(_('Details'),()=>showDetails(ap,'observations'))]
+				cells:()=>[name,...observationCells(r),button(_('Details'),()=>showDetails(ap,'observations',log.link))]
 			})),null,'',true);
 	}
 	const triggers = reportList(88), neighbors = reportList(93);
@@ -1341,7 +1600,7 @@ function roamingDiagnostics(loading) {
 }
 
 // These choices only select checks. They have no UCI fields or draft values.
-function roaming(admin) {
+function roaming(admin,log) {
 	const options = [
 		['k',_('802.11k Neighbor Report'),_('Help devices find nearby access points.')],
 		['v',_('802.11v BSS Transition Management'),_('Suggest a better access point. Devices can decline.')],
@@ -1389,9 +1648,11 @@ function roaming(admin) {
 	choices.append(feedback);
 	const moves = listing('movement',_('Recent moves'),[_('Client'),_('Last move'),_('When'),''],
 		[['ap',_('Between APs')],['slot',_('Within one AP')]],_('Name, MAC, AP or SSID'),
-		_('No moves recorded for connected devices.'),movementRows,null,
+		_('No moves recorded for connected devices.'),data=>movementRows(data,log.link),null,
 		_('The latest change per connected device. A move alone does not confirm fast roaming.'),true);
 	moves.node.classList.add('pipit-moves');
+	const movementHistory=button(_('Movement history'),()=>log.link?.({category:'client.move'}));
+	movementHistory.hidden=true;
 
 	let active = false, pending, online = [], names, index, requestStarted = false, diagnostics;
 	function draw() {
@@ -1420,7 +1681,7 @@ function roaming(admin) {
 		feedback.hidden = shared.hidden && more.hidden;
 		if (inspect) {
 			if (!diagnostics) {
-				diagnostics = roamingDiagnostics(()=>index===undefined);
+				diagnostics = roamingDiagnostics(()=>index===undefined,log);
 				dom.content(reports,diagnostics.nodes);
 			}
 			diagnostics.update(peers,selected);
@@ -1450,6 +1711,7 @@ function roaming(admin) {
 				_('Read-only preview of all three features. Current roaming settings are unknown.');
 		if (notice.textContent!==message) dom.content(notice,text(message));
 		choices.hidden = moves.node.hidden = details.hidden = !online.length;
+		movementHistory.hidden=!log.link;
 		if (online.length && !requestStarted) {
 			requestStarted = true;
 			profiles.load().then(value=>{ index=value; draw(); });
@@ -1458,7 +1720,7 @@ function roaming(admin) {
 		moves.update(online.length ? data : {devices:[]});
 	}
 	return {node:E('div',{class:'cbi-section pipit-roaming'},[
-		E('h3',{},[text(_('Roaming'))]),notice,choices,moves.node,details
+		E('h3',{},[text(_('Roaming'))]),notice,choices,moves.node,movementHistory,details
 	]),update,setActive(visible) {
 		active = visible;
 		if (active && pending) update(pending);
@@ -1467,6 +1729,7 @@ function roaming(admin) {
 
 function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments) {
 	let reference = null, catalogRequest;
+	const log = eventHistory(go,refresh);
 	const aps = listing('aps',_('Access points'), [_('Name / MAC'), _('Model'), 'IP', _('State'),
 		_('Band · configured channel · clients / limit'), _('Profiles'), _('Apply'), ''],
 		[['online', _('Online')], ['offline', _('Offline')], ['pending', _('Pending')]],
@@ -1475,7 +1738,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 				const count = a.connected ? connectedClients(a).filter(s => s.slot?.startsWith('radio' + r.radio + '_')).length : '–';
 				return E('div', {}, [text((r.radio === 1 ? '2.4' : '5') + ' GHz · ' + r.channel + ' · ' + count + ' / ' + r.limit)]);
 			});
-			const actions = [button(_('Details'), () => showDetails(a))];
+			const actions = [button(_('Details'), () => showDetails(a,undefined,log.link))];
 			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments)));
 			return {key:a.identity,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
 				search:[a.name,a.identity,a.model,catalog.displayModel(a.model),a.source_ip], cells:[
@@ -1496,7 +1759,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 	function clientBand(data,a,s) {
 		if (!s.movement && !candidate(a,s)) return band(s.slot);
 		const label = candidate(a,s) ? _('5 GHz candidate') : _('Observed moves')+' · '+s.movement.count;
-		return E('div',{},[text(band(s.slot)),E('div',{},[button(label,()=>showMovement(data,a,s))])]);
+		return E('div',{},[text(band(s.slot)),E('div',{},[button(label,()=>showMovement(data,a,s,log.link))])]);
 	}
 	function blockAction(mac,remove) {
 		const title = remove ? _('Remove temporary block') : _('Block temporarily');
@@ -1556,38 +1819,29 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 		});
 		return cells;
 	}
+	function stationActions(data,s) {
+		const actions=[], events=log.link;
+		if (events && s.mac) actions.push(button(_('Client events'),()=>events({client:s.mac})));
+		if (admin) {
+			actions.push(stationName(s,refresh));
+			if (!data.discovery_only && Array.isArray(data.temporary_blocks) && !data.temporary_blocks.some(b=>b.mac===s.mac))
+				actions.push(blockAction(s.mac,false));
+		}
+		return actions.length ? actions : null;
+	}
 	const blocks = E('div',{class:'cbi-section'});
 	const clients = listing('clients',_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',
 		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['moved',_('Observed moves')], ['candidate',_('5 GHz candidate')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
 		_('Name, MAC, IP, AP or SSID'), _('No clients reported yet'), data => data.devices.flatMap(a => a.stations.map(s => ({
 			key:a.identity+'/'+s.mac, tags:[band(s.slot), s.weak ? 'weak' : '',s.movement?'moved':'',candidate(a,s)?'candidate':''], search:[s.name,s.mac,s.ip,s.ipv6,s.ssid,a.identity,a.name,a.source_ip],
-			cells:[s.name,s.mac,[s.ip,s.ipv6].filter(Boolean).join(' · '),button(a.name||a.identity,()=>{go('aps'); aps.find(a.identity);}),clientBand(data,a,s),
+			cells:()=>[s.name,s.mac,[s.ip,s.ipv6].filter(Boolean).join(' · '),button(a.name||a.identity,()=>{go('aps'); aps.find(a.identity);}),clientBand(data,a,s),
 				openNetwork && s.ssid ? button(s.ssid,()=>openNetwork(s.ssid)) : s.ssid,s.vlan,
 				[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(' · '),
 				s.rssi == null ? null : s.rssi + ' dBm' + (s.weak ? ' · ' + _('Weak') : ''),
 				...rates(a,s),
-				s.since ? new Date(1000*s.since).toLocaleString() : null, admin ? [stationName(s,refresh),
-					...(!data.discovery_only && Array.isArray(data.temporary_blocks) && !data.temporary_blocks.some(b=>b.mac===s.mac)
-						? [blockAction(s.mac,false)] : [])] : null]
+				s.since ? new Date(1000*s.since).toLocaleString() : null,stationActions(data,s)]
 		}))));
-	let events = [];
-	const download = button(_('Download events'), () => {
-		const snapshot = events;
-		if (snapshot.length) confirmAction(_('Download events'),_('Events include device identifiers. Keep this file private. Download?'),
-			()=>{ ui.hideModal(); exportEvents(snapshot); },undefined,null,'cbi-button-action');
-	});
-	const log = listing('events',_('Recent events'), [_('Time'), _('Device'), _('Event')],
-		[['roam',_('Roaming')],['weak',_('Weak signal')],['reboot',_('Reboots')]], _('Event or device'), _('No events recorded yet'),
-		data => data.events.slice().reverse().map(e => {
-			const title = e.title === 'WLAN deletion acknowledged but not saved'
-				? _('The AP confirmed WLAN deletion, but Pipit could not save the change.') + ' ' + e.slot
-				: e.title;
-			return {
-				search:[e.identity,title], tags:['roam','weak','reboot'].filter(t => e.title.toLowerCase().includes(t)),
-				cells:[new Date(e.time*1000).toLocaleString(), e.identity,title]
-			};
-		}), download);
-	return {aps, roaming:roaming(admin), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
+	return {log, aps, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
 		sampleRates(data);
 		clients.update(data);
 		const rows = data.temporary_blocks || [];
@@ -1597,10 +1851,6 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 			table(['MAC',_('Seconds remaining'),''],rows.map(b=>[b.mac,b.seconds,
 				admin && !data.discovery_only ? blockAction(b.mac,true) : null]),_('Temporary blocks'),rows.map(b=>b.mac))
 		] : []));
-	}}, log:{node:log.node, update(data) {
-		events = data.events;
-		download.disabled = !events.length;
-		log.update(data);
 	}}};
 }
 
@@ -2540,6 +2790,7 @@ return view.extend({
 		function expireLiveData() {
 			expired = true;
 			plan?.update({error:_('Resume LuCI polling to recalculate.'),devices:[],stale:true});
+			entries?.log.update({devices:[],events:[],stale:true});
 			entries?.roaming.update({devices:[],stale:true});
 		}
 		async function fetchStatus() {
@@ -2554,7 +2805,7 @@ return view.extend({
 			const data = error ? {error, devices:[], events:[]} : payload;
 			renderStatus(data);
 			current = data;
-			// Expire both views together even when LuCI has paused polling.
+			// Invalidate live views even when LuCI has paused polling.
 			clearTimeout(expiry);
 			expired = false;
 			if (!error) expiry = setTimeout(expireLiveData, 30000);
@@ -2629,6 +2880,7 @@ return view.extend({
 		], key => {
 			openController.hidden = key==='controller';
 			entries.roaming.setActive(key==='roaming');
+			if (key==='events') entries.log.activate();
 			if (key==='aps') entries.aps.loadCatalog();
 			if (key==='controller') editor.refreshDevice();
 			this.settingsActions.hidden = !['controller','wireless','radio'].includes(key);
