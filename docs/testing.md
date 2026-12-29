@@ -155,6 +155,8 @@ For E13 use a spare dual-band Modern AP after single-band provisioning passes. S
 
 After the baseline, test secondary WLAN removal and reapply, controlled reload, LuCI persistence and a 30-minute idle run. Change one thing per trial. Reserve Modern, dual-band and multi-AP cases for compatible spare hardware. Keep optional VLAN 100 routing, same-AP forwarding and SSID-aware DHCP outside baseline results.
 
+For O02, check the [wireless VLAN selector](openwrt.md#editing-from-luci) in a disposable draft. Start at **0 · Untagged**, select a labelled VLAN if available, then enter an unlisted ID and press Enter. Save and reopen the dialog. Check the ID survives a status poll and remains editable when local network details are unavailable. Verify that 4095 blocks saving and focuses the VLAN field. Return to Untagged or discard the draft with **Reset** before applying the baseline. The mock tests in `node tests/view.js` check numeric persistence on a dual-band WLAN without changing a switch or AP.
+
 For E14 use a wired management path. Begin with a fixed permitted channel and 20 MHz. Record the actual mode and width with an independent receiver. Check the channel comparison only after a fresh AP report. For a 160 MHz trial, verify the join report and all applicable channel restrictions first. Confirm that an AP without reported support cannot receive this configuration. A change in RSSI alone cannot establish output power.
 
 For E15 leave the management device and a control client off the list. Use the actual association MAC of a separate test client. Reconnect it manually after applying the rule. Compare the client result with the session counter and sanitized associations. Check recovery after removing the rule. Skip multi-link operation.

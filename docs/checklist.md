@@ -183,7 +183,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | ID | Action | Evidence to record | Result / evidence |
 | --- | --- | --- | --- |
 | O01 | Stop the service and visit each tab. Restart and resume polling. | Clear stopped state, no repeated errors or stale live counts, data returns without resetting configuration. | U |
-| O02 | Save a local AP alias and edit a disposable WLAN. Test cancel, Save and Save & Apply individually. | Compare pending edits, UCI, reload result, actual provisioning and persistence after restart. | U |
+| O02 | Save a local AP alias and edit a disposable WLAN. Check suggested and manual VLAN IDs in a draft. Restore Untagged before applying the baseline. Test cancel, Save and Save & Apply individually. | Check that the editor retains the numeric ID without labels. Compare pending edits, UCI, reload result, actual provisioning and persistence after restart. | U |
 | O03 | Use a dedicated monitoring account without wildcard privileges. Compare with administrator access. | Monitoring can inspect status. UCI keys and write actions unavailable. Check backend permissions as well as visible controls. | U |
 | O04 | Compare topology, matrix, events and client rates with fresh status. | Correct AP, band, configured channel, slot and client totals. Missing or stale traffic samples distinguished from zero. | U |
 | O05 | If using a logical network, interrupt and restore only the test interface with separate management available. | Daemon waits for IPv4 and rebinds on return. Record restart, AP rejoin and management continuity. Skip on the sole management path. | U |

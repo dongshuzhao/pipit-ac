@@ -69,6 +69,33 @@ const catalog = loadCatalogModule(path => {
 	return new Promise(resolve => { finishCatalogRequest=resolve; });
 });
 const config = {main:{'.type':'controller','.name':'main', enabled:'0',interface:'br-lan'}};
+const bridge = (device,vlan)=>({'.type':'bridge-vlan',device,vlan});
+const dot1q = (name,vid)=>({'.type':'device',type:'8021q',name,vid,ifname:'eth1'});
+let networkReads=0, localNetwork={
+	first:bridge('br-lan','100'), duplicate:bridge('br-lan',100), second:bridge('br-lab','100'),
+	guest:{'.type':'interface',device:'br-guest'}, guestVlan:dot1q('br-guest','12'),
+	lab:{'.type':'interface',device:'br-lab.100'}, other:dot1q('eth1.4094','4094'),
+	literal:dot1q('<b>lab</b>','7'), reserved:bridge('br-lan','4095'),
+	untagged:dot1q('vlan0',0), bogus:dot1q('vlan5','5x'),
+	service:{...dot1q('provider','90'),type:'8021ad'},
+	withoutTag:{'.type':'interface',device:'eth1.900'}
+};
+assert.equal(policy.vlanId('0'),null);
+assert.equal(policy.vlanId('0',true),'0');
+assert.equal(policy.vlanId('0023'),'23');
+assert.equal(policy.vlanId('010',true),'10');
+assert.equal(policy.vlanId('008',true),'8');
+for (const id of [1,'4094']) assert.equal(policy.vlanId(id),String(id));
+for (const id of [null,undefined,[],['1'],'','-1','1.0','1e2','0x1','4095','1 · LAN'])
+	assert.equal(policy.vlanId(id,true),null);
+assert.deepEqual(policy.vlanHints(null),{});
+assert.deepEqual(policy.vlanHints([bridge('br0','010'),bridge('br0','008'),dot1q('ten','010')]),{});
+assert.deepEqual(policy.vlanHints([null,{},bridge(null,'1'),dot1q(['a'],'1')]),{});
+assert.deepEqual(policy.vlanHints([bridge('br0','1'),dot1q('vlan2','2'),dot1q('vlan2','3')],
+	[{interface:'lan',l3_device:'br0.1'},{interface:'unclear',device:'vlan2'}]),
+	{1:'lan (br0.1)',2:'vlan2',3:'vlan2'});
+assert.deepEqual(policy.vlanHints({lab:{'.type':'interface',device:'br0.5'},v:bridge('br0','5')},
+	[{interface:'lab',device:'elsewhere'}]),{5:'br0.5'});
 let configReads=0, saves=0, applies=0, invalid;
 const uci = {
 	sections() { return Object.values(config).map(v=>({...v})); },
@@ -150,6 +177,23 @@ const nativeUI = {
 		render(){return E('div',{class:'cbi-dynlist',list:this},[E('input',{type:'text'})]);}
 		getValue(){return this.values;}
 	},
+	Combobox:class {
+		constructor(value,choices,options){Object.assign(this,{value,choices,options});}
+		render(){
+			this.manual=E('input',{type:'text',class:'create-item-input',value:''});
+			// The visible label and the editable input are not the selected ID.
+			this.node=E('div',{class:'cbi-dropdown',tabindex:0,combo:this},[this.manual]);
+			return this.node;
+		}
+		getValue(){return this.value;}
+		select(value){
+			this.value=value;
+			this.node['cbi-dropdown-change']();
+		}
+	},
+	addValidator(el,type,optional,validate,event){
+		return el[event]=()=>validate(el.value);
+	},
 	Select:class {
 		constructor(value,choices,options){Object.assign(this,{value,choices,options});}
 		render(){return E('div',{},[E('select',{},this.options.sort.map(value=>
@@ -163,8 +207,16 @@ const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slot
 let actionError,notification,previewOverride;
 const rpc = {declare(spec) {
 	return async (...args) => {
+		if (spec.object === 'uci' && args[0]==='network') {
+			networkReads++;
+			if (localNetwork instanceof Error) throw localNetwork;
+			return localNetwork;
+		}
 		if (spec.object === 'uci') { configReads++; return config; }
-		if (spec.object === 'network.interface') return {interface:[{interface:'lan',device:'eth0',l3_device:'br-lan'},{interface:'guest',device:'br-guest'}]};
+		if (spec.object === 'network.interface') {
+			if (localNetwork instanceof Error) throw localNetwork;
+			return {interface:[{interface:'lan',device:'eth0',l3_device:'br-lan'},{interface:'guest',device:'br-guest'}]};
+		}
 		if (spec.object === "system") { routerCalls++; return {uptime:100,load:[65536],memory:{free:1024,total:2048}}; }
 		if (spec.object === "network.device") return {eth0:{up:true,statistics:{rx_bytes:42,tx_bytes:53}}};
 		if (spec.method === 'status') {
@@ -272,6 +324,7 @@ async function testPreview(tab,pane,live) {
 	const reads=statusReads;
 	flip(0);
 	assert.match(hint('k').textContent,/Hall.*list of nearby access points/);
+	assert.equal(hint('k').querySelectorAll('strong').length,0);
 	assert.match(hint('other').textContent,/Office.*different software version.*unknown/);
 	assert(hint('r').hidden && hint('v').hidden);
 	simple();
@@ -654,6 +707,7 @@ async function testRoaming(monitor) {
 	const monitor = await view.render();
 	assert.equal(fields.length,0);
 	assert.equal(configReads,0);
+	assert.equal(networkReads,0);
 	assert(!monitor.button('Manage'));
 	assert(monitor.textContent.includes('Client allowlist active'));
 	assert(monitor.textContent.includes('Temporary blocks'));
@@ -1289,6 +1343,39 @@ async function testRoaming(monitor) {
 	assert(get('Group key interval (seconds)').focused);
 	get('Group key interval (seconds)').value='86400';
 	modal.onchange();
+	const vlan = ()=>get('VLAN').combo;
+	assert.equal(networkReads,1);
+	assert.equal(vlan().getValue(),'0');
+	assert.equal(vlan().choices['0'],'0 · Untagged');
+	assert.deepEqual(Object.keys(vlan().choices),['0','7','12','100','4094']);
+	assert.equal(vlan().choices['12'].textContent,'12 · guest (br-guest)');
+	assert.equal(vlan().choices['100'].textContent,'100 · lab (br-lab.100) / br-lan.100');
+	assert.equal(vlan().choices['7'].textContent,'7 · <b>lab</b>');
+	assert.equal(vlan().choices['7'].querySelectorAll('b').length,0);
+	vlan().select(undefined);
+	keep();
+	assert(get('VLAN').focused && !dialogPanes()[2].hidden);
+	for (const invalid of ['-1','4095','3.5','100 · Lab']) {
+		vlan().manual.value=invalid;
+		assert.equal(vlan().manual.input(),'Use 0–4094.');
+		keep();
+		assert.equal(get('VLAN')['aria-invalid'],'true');
+	}
+	vlan().select('100');
+	assert.equal(get('VLAN')['aria-invalid'],undefined);
+	assert.equal(vlan().manual.value,'');
+	vlan().manual.value='321';
+	assert.equal(vlan().manual.input(),true);
+	vlan().select('100'); // Ordinary close still reports the old ID.
+	keep();
+	assert(modal.textContent.includes('Press Enter to confirm the VLAN ID.'));
+	assert.equal(view.editor.lists.rows().wlan.length,0);
+	get('VLAN').click({type:'click',target:{closest:q=>q==='ul.dropdown > li[selected]'}});
+	vlan().select('100');
+	assert.equal(vlan().manual.value,'');
+	vlan().manual.value='321';
+	vlan().select('321');
+	assert(!modal.textContent.includes('Press Enter to confirm the VLAN ID.'));
 	assert.equal(get('Profile').value,'default');
 	assert.equal(get('Profile').parentNode.parentNode.parentNode.class,'cbi-value');
 	assert(get('Profile')['aria-describedby']);
@@ -1330,8 +1417,10 @@ async function testRoaming(monitor) {
 	get('Allow only these clients').list.values=['02:00:00:00:00:AB'];
 	get('Decline new associations').list.values=['02:00:00:00:00:BC, 02:00:00:00:00:CD'];
 	bandChoice('both').change();
+	vlan().select('100');
 	assert(modal.textContent.includes('One SSID and passphrase'));
 	keep();
+	assert.equal(view.editor.lists.rows().wlan[0].vlan,'100');
 	assert.equal(view.editor.lists.rows().wlan[0].slot_5g,'radio2_wlan1');
 	assert.deepEqual(view.editor.lists.rows().wlan[0].allow_mac,['02:00:00:00:00:ab']);
 	assert.deepEqual(view.editor.lists.rows().wlan[0].deny_mac,['02:00:00:00:00:bc','02:00:00:00:00:cd']);
@@ -1409,11 +1498,15 @@ async function testRoaming(monitor) {
 	assert.equal(saves,1);
 	assert.equal(config.cfg1.slot,'radio1_wlan1');
 	assert.equal(config.cfg1.slot_5g,'radio2_wlan1');
+	assert.equal(config.cfg1.vlan,'100');
 	assert.equal(config.cfg2.slot,'radio1_wlan2');
 	assert.equal(config.cfg3.airtime,'0');
 	assert.deepEqual([config.cfg3.mode,config.cfg3.width,config.cfg3.power],['bgn','40','6']);
 	panel('wireless').button('Edit').click();
 	assert.equal(get('Passphrase').value,'');
+	assert.equal(vlan().getValue(),'100');
+	vlan().manual.value='321';
+	vlan().select('321');
 	assert(bandChoice('both').checked);
 	assert(!modal.button('Add on other band'));
 	get('Network name (SSID)').value='renamed';
@@ -1421,8 +1514,11 @@ async function testRoaming(monitor) {
 	await view.handleSave();
 	assert.equal(config.cfg1.key,'fixture-only');
 	assert.equal(config.cfg1.ssid,'renamed');
+	assert.equal(config.cfg1.vlan,'321');
 	assert.equal(config.cfg1.slot_5g,'radio2_wlan1');
 	panel('wireless').button('Edit').click();
+	assert.equal(vlan().getValue(),'321');
+	assert(!vlan().choices['321']);
 	bandChoice('2').change();
 	assert(modal.textContent.includes('Saving removes'));
 	keep();
@@ -1430,13 +1526,16 @@ async function testRoaming(monitor) {
 	assert.equal(config.cfg1.slot,'radio2_wlan1');
 	assert.equal(config.cfg1.slot_5g,undefined);
 	assert.equal(config.cfg1.key,'fixture-only');
+	assert.equal(config.cfg1.vlan,'321');
 	panel('wireless').button('Edit').click();
+	vlan().select('0');
 	bandChoice('both').change();
 	assert(modal.button('Add on other band').hidden);
 	keep();
 	await view.handleSave();
 	assert.equal(config.cfg1.slot,'radio1_wlan1');
 	assert.equal(config.cfg1.slot_5g,'radio2_wlan1');
+	assert.equal(config.cfg1.vlan,'0');
 	add('three');
 	keep();
 	await view.handleReset();
@@ -1669,6 +1768,7 @@ async function testRoaming(monitor) {
 		events:Array.from({length:11},(_,i)=>({title:'Test '+i,time:i,identity:id}))};
 	const restricted=await view.render();
 	assert(!view.editor);
+	assert.equal(networkReads,1);
 	assert(!restricted.button('Lab'));
 	restricted.button('Manage').click();
 	assert(!modal.button('Radio overrides'));
@@ -1713,6 +1813,29 @@ async function testRoaming(monitor) {
 	await polls.at(-1).fn();
 	assert(!slowTab('pipit-panel-roaming').textContent.includes('Resume LuCI polling'));
 	form.Map = formMap;
+	let deliver;
+	const late = new Promise(resolve=>{deliver=resolve;});
+	for (localNetwork of [new Error('Access denied'),undefined,{},late]) {
+		const fallback = await Promise.race([view.render(),new Promise((_,reject)=>
+			setImmediate(()=>reject(new Error('Optional VLAN discovery blocked editing'))))]);
+		fallback.button('Add wireless network').click();
+		assert.deepEqual(vlan().choices,{0:'0 · Untagged'});
+		get('Network name (SSID)').value='External';
+		get('Passphrase').value='fixture-only';
+		vlan().select('4094');
+		if (localNetwork===late) {
+			deliver({vlan:bridge('br0','123')});
+			await polls.at(-1).fn();
+			assert.deepEqual(vlan().choices,{0:'0 · Untagged'});
+		}
+		keep();
+		assert.equal(view.editor.lists.rows().wlan.at(-1).vlan,'4094');
+		if (localNetwork===late) {
+			fallback.button('Add wireless network').click();
+			assert.equal(vlan().choices['123'].textContent,'123 · br0.123');
+			modal.button('Dismiss').click();
+		}
+	}
 	console.log('LuCI mock render and actions passed');
 })();
 

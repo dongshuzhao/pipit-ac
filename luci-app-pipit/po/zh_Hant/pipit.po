@@ -682,6 +682,18 @@ msgstr "所選 AP 還須屬於此設定檔。"
 msgid "0 · Untagged"
 msgstr "0 · 不打標籤"
 
+msgid "VLAN ID (1–4094)"
+msgstr "VLAN ID（1–4094）"
+
+msgid "Use 1–4094."
+msgstr "請輸入 1–4094。"
+
+msgid "Press Enter to confirm the VLAN ID."
+msgstr "請按 Enter 鍵確認 VLAN ID。"
+
+msgid "Choose a VLAN or enter an ID and press Enter. Check that the AP uplink carries the VLAN."
+msgstr "選擇 VLAN，或輸入 ID 後按 Enter 鍵。請確認 AP 上行連接埠允許該 VLAN 通過。"
+
 msgid "SSID client limit"
 msgstr "SSID 用戶端上限"
 

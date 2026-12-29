@@ -9,6 +9,58 @@ const legacy = a => a.driver === 'legacy' || a.model?.includes('TL-AP306I-PoE');
 const name = a => a.name || a.identity;
 const targets = w => list(w.aps).map(id => id.toLowerCase());
 const slotBand = slot => /^radio([12])_wlan[1-7]$/.exec(slot)?.[1];
+
+// Pipit parses its own WLAN setting as decimal, including existing padded IDs.
+function vlanId(value,untagged=false) {
+	if (!['string','number'].includes(typeof value) || !/^\d+$/.test(value)) return null;
+	const id = Number(value);
+	return id>=(untagged?0:1) && id<=4094 ? String(id) : null;
+}
+
+// Only explicit local VLAN definitions supply IDs. A dotted interface name
+// alone says nothing about the tags carried by a remote AP's uplink.
+function vlanHints(config, interfaces=[]) {
+	const devices = new Map(), networks = new Map(), tags = new Map();
+	const validName = s=>typeof s==='string' && s && !/\s/.test(s);
+	function add(map,key,value) {
+		if (!map.has(key)) map.set(key,new Set());
+		map.get(key).add(value);
+	}
+	for (const [key,s] of Object.entries(config||{})) {
+		if (s?.['.type']==='interface') {
+			const net = s['.name'] || key, dev = s.device || s.ifname;
+			if (!s['.anonymous'] && validName(net) && validName(dev)) add(networks,net,dev);
+			continue;
+		}
+		const bridge = s?.['.type']==='bridge-vlan';
+		if (!bridge && !(s?.['.type']==='device' && s.type==='8021q')) continue;
+		// Only suggest canonical decimal IDs. A leading zero in network
+		// config can mean octal to netifd, unlike Pipit's own setting.
+		const raw = bridge ? s.vlan : s.vid, vid = vlanId(raw);
+		if (!vid || vid!==String(raw)) continue;
+		if (!validName(bridge ? s.device : s.name)) continue;
+		const dev = bridge ? s.device+'.'+vid : s.name;
+		add(devices,vid,dev);
+		add(tags,dev,vid);
+	}
+	for (const row of interfaces) {
+		if (!validName(row?.interface)) continue;
+		const dev = row.device || row.l3_device;
+		if (validName(dev)) add(networks,row.interface,dev);
+	}
+	const labels = new Map();
+	for (const [net,links] of networks) {
+		const [dev] = links;
+		if (links.size===1 && tags.get(dev)?.size===1) add(labels,dev,net);
+	}
+	const hints = {};
+	for (const [vid,links] of devices) {
+		hints[vid] = Array.from(links).sort().map(dev=>labels.has(dev)
+			? Array.from(labels.get(dev)).sort().join(', ')+' ('+dev+')' : dev).join(' / ');
+	}
+	return hints;
+}
+
 function applies(w, a) {
 	return (w.profile === 'default' || a.profiles?.includes(w.profile)) &&
 		(!targets(w).length || targets(w).includes(a.identity.toLowerCase()));
@@ -161,4 +213,4 @@ function suggest(radios, pools) {
 	return result;
 }
 
-return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, applies, allocation, networkSlots, serviceWarnings, planRows, powerPlan, suggest});
+return baseclass.extend({bands, channels, list, legacy, name, targets, slotBand, vlanId, vlanHints, applies, allocation, networkSlots, serviceWarnings, planRows, powerPlan, suggest});

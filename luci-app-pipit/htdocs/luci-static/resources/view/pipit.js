@@ -883,6 +883,45 @@ function select(choices, value) {
 	}),'select');
 }
 
+function vlanSelector(value, hints, {untagged=false, onchange}={}) {
+	const choices = {};
+	if (untagged) choices['0'] = _('0 · Untagged');
+	for (const [id,context] of Object.entries(hints))
+		choices[id] = E('span',{},[text(id+' · '+context)]);
+	// LuCI includes a custom current value even when it has no local device.
+	const id = value=>policy.vlanId(value,untagged);
+	const combo = new ui.Combobox(id(value??'0'),choices,{
+		custom_placeholder:_('VLAN ID (1–4094)')
+	});
+	const node = combo.render(), manual = node.querySelector('.create-item-input');
+	manual.setAttribute('inputmode','numeric');
+	manual.setAttribute('aria-label',_('VLAN ID (1–4094)'));
+	const validate = ui.addValidator(manual,'string',true,value=>
+		!value || id(value)!=null || (untagged?_('Use 0–4094.'):_('Use 1–4094.')),'input');
+	function clearManual() {
+		manual.value = '';
+		validate?.();
+	}
+	// LuCI emits the same change event on close and reselect. Discard a
+	// pending entry only on an explicit choice, even for the current ID.
+	function reselect(ev) {
+		if (manual.value && (ev.type==='click' || ev.key==='Enter' || ev.key===' ') &&
+			ev.target.closest('ul.dropdown > li[selected]')) clearManual();
+	}
+	node.addEventListener('click',reselect,true);
+	node.addEventListener('keydown',reselect,true);
+	let previous = combo.getValue();
+	node.addEventListener('cbi-dropdown-change',()=>{
+		const current = combo.getValue();
+		if (current!==previous || current===manual.value) clearManual();
+		previous = current;
+		onchange?.();
+	});
+	// Closing a combobox without Enter leaves the old hidden value selected.
+	return {node, getValue:()=>manual.value ? '' : id(combo.getValue())??'',
+		pending:()=>id(manual.value)!=null};
+}
+
 function band(slot) {
 	return /^radio1_/.test(slot) ? '2.4 GHz' : /^radio2_/.test(slot) ? '5 GHz' : '–';
 }
@@ -1372,7 +1411,7 @@ function roaming(admin) {
 				const {names,count} = row;
 				if (count>names.length) shortened = true;
 				const label = count>names.length ? names[0]+' '+_('and %d more').replace('%d',count-1) : names.join(', ');
-				return E('div',{},[E('strong',{},[text(label)]),text(' — '+message)]);
+				return E('div',{},[text(label+' — '+message)]);
 			});
 			node.hidden = !rows.length;
 			dom.content(node,rows);
@@ -1732,7 +1771,7 @@ function networkError(w, allocation) {
 	if (!policy.slotBand(w.slot) || allocation.error) return ['slot',allocation.error || _('Choose a band to repair this assignment.')];
 	if (w.auth==='sae-mixed' && (w.cipher !== 'aes' && w.cipher || allocation.matched.some(policy.legacy)))
 		return ['auth',_('WPA3 mixed mode requires AES and modern APs.')];
-	if (!inRange(w.vlan??'0',0,4094)) return ['vlan',_('Use 0–4094.')];
+	if (!policy.vlanId(w.vlan??'0',true)) return ['vlan',_('Use 0–4094.')];
 	if (!inRange(w.max_sta??'0',0,allocation.matched.some(policy.legacy)?16:128))
 		return ['max_sta',_('Use 0–128, or 0–16 for legacy APs.')];
 	if (w.rekey != null && w.rekey !== '0' && !inRange(w.rekey,30,2147483647))
@@ -1795,7 +1834,9 @@ function dialog(scope, title, submit) {
 		const widget = widgets.get(el)?.widget;
 		if (widget?.setInvalid) widget.setInvalid(message);
 		else el.classList.add('cbi-input-invalid');
-		(el.querySelector('.cbi-dropdown') || el.querySelector('input:not(:disabled):not([type=hidden]),select,button') || (el.getAttribute?.('role')==='radiogroup' ? controls.scope : el)).focus();
+		const focus = el.hasAttribute('tabindex') ? el : el.querySelector('.cbi-dropdown') ||
+			el.querySelector('input:not(:disabled):not([type=hidden]),select,button');
+		(focus || (el.getAttribute?.('role')==='radiogroup' ? controls.scope : el)).focus();
 	}
 	function show(summary, refresh, problem) {
 		tabs = dialogTabs(scope,title,Array.from(groups,([label,node],i)=>[String(i),label,node]));
@@ -1817,7 +1858,7 @@ function dialog(scope, title, submit) {
 	return {root,group,field,show,fail,resume() { ui.showModal(title,[root],'cbi-modal'); root.onchange(); }};
 }
 
-function editors(getStatus,goWireless) {
+function editors(getStatus,goWireless,getVlanHints) {
 	let known = [], networks, radios, serial = 0, filter = '', updateDialog;
 	const networkList = E('div'), radioList = E('div');
 	const search = E('input',{type:'search',placeholder:_('Find a network'), 'aria-label':_('Find a network'),value:''});
@@ -1981,6 +2022,7 @@ function editors(getStatus,goWireless) {
 			if (check.error) return d.fail(['slot',check.error]);
 			draft.slot = check.slot;
 			draft.slot_5g = check.slot_5g;
+			if (vlan.pending()) return d.fail(['vlan',_('Press Enter to confirm the VLAN ID.')]);
 			const issue = networkError(draft,check);
 			if (issue) return d.fail(issue);
 			save(d.root,networks,original,draft);
@@ -2012,7 +2054,8 @@ function editors(getStatus,goWireless) {
 		const pickerUI = picker(policy.targets(w),false,refresh);
 		d.field('aps',_('Selected APs'),pickerUI.node,apHelp);
 		const more = (k,title,node,help)=>d.field(k,title,node,help,_('Advanced settings'));
-		const vlan = more('vlan','VLAN',input('vlan','0'),_('0 · Untagged'));
+		const vlan = vlanSelector(w.vlan,getVlanHints(),{untagged:true,onchange:()=>d.root.onchange()});
+		more('vlan','VLAN',vlan.node,_('Choose a VLAN or enter an ID and press Enter. Check that the AP uplink carries the VLAN.'));
 		const max = more('max_sta',_('SSID client limit'),input('max_sta','0'),_('0 · Device default. Legacy supports up to 16 clients.'));
 		const hidden = more('hidden',_('Hidden'),flag('hidden'),_('Stop broadcasting the network name (SSID). To connect, enter the exact name manually.'));
 		const isolate = more('isolate',_('Client isolation'),flag('isolate'),_('Experimental AP setting. Verify isolation before relying on it.'));
@@ -2049,7 +2092,7 @@ function editors(getStatus,goWireless) {
 		const summary = E('div',{class:'cbi-value-description',role:'status'});
 		function read() {
 			return {...w,schedule:windowValue(),allow_mac:addresses(allow),deny_mac:addresses(deny),ssid:ssid.value,enabled:enabled.checked?'1':'0',auth:auth.value,key:secret.value||w.key||'',
-				aps:scope.value==='all'?[]:pickerUI.values(),profile:profile.value,vlan:vlan.value,max_sta:max.value,
+				aps:scope.value==='all'?[]:pickerUI.values(),profile:profile.value,vlan:vlan.getValue(),max_sta:max.value,
 				hidden:hidden.checked?'1':'0',isolate:isolate.checked?'1':'0',cipher:cipher.value,rekey:rekey.value};
 		}
 		function refresh() {
@@ -2303,11 +2346,12 @@ function writeRows(uci, base, groups) {
 async function settings(getStatus, go, refresh, renderStatus) {
 	const m = new form.Map('pipit'), uci = m.data;
 	const s = m.section(form.NamedSection,'main','controller');
-	const readInterfaces = () => interfaces().then(r=>r.interface||[]).catch(()=>[]);
+	const readInterfaces = () => interfaces().then(r=>Array.isArray(r?.interface) ? r.interface.filter(i=>i?.interface) : []).catch(()=>[]);
 	let resolved = await readInterfaces();
 	const schedule = E('p');
 	const device = E('input',{type:'text',class:'cbi-input-text',disabled:'disabled','aria-label':_('Bind device')});
-	const options = [], lists = editors(getStatus,()=>go('wireless'));
+	let vlanHints = {};
+	const options = [], lists = editors(getStatus,()=>go('wireless'),()=>vlanHints);
 	let base, group = 'binding', saving = false;
 	function field(type,key,title,def,datatype,help) {
 		const o = s.option(type,key,title,help);
@@ -2399,6 +2443,8 @@ async function settings(getStatus, go, refresh, renderStatus) {
 	};
 	const node = await m.render();
 	if (m.readonly || !uci.get('pipit','main')) return null;
+	// One optional read. Never delay editing or replace a widget in use.
+	readConfig('network').then(config=>{ vlanHints=policy.vlanHints(config,resolved); }).catch(()=>{});
 	function load() {
 		base = uci.sections('pipit');
 		lists.load(base);
