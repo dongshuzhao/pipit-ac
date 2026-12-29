@@ -710,6 +710,7 @@ try {
   require("./lab-air")(dir,run);
   require("./lab-profiles")(run,secret);
   require("./lab-reply")(run,secret,xapBuilds);
+  require("./lab-btm")(run,secret,xapBuilds);
   require("./lab-ft")(run,secret,xapBuilds);
   require("./lab-restore")(run,secret,xapBuilds);
   state.devices[0].dtls = {attempts: 2, failures: 1, timeouts: 0,

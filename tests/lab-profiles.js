@@ -47,12 +47,14 @@ module.exports = (run,secret)=>{
   const cli=(...args)=>JSON.parse(run(['roam-profiles',...args]).stdout);
   assert.deepEqual(cli(stub),index.byId.get(stub));
   assert.deepEqual(cli(stub,standard).differences,{
+    'btm.path':[null,'ac_first_three'],
     'join.ft18':[false,true],'setup.k':['rrm','neighbor_bit'],
     'setup.v':['interface_btm','main_bss'],'setup.r':['ft_stub','ft_checked']});
   assert.deepEqual(cli(standard,edition).differences,{
     'neighborReply.empty':['empty_suppressed','token_only_possible']});
   assert.deepEqual(describe(edition,standard).differences['neighborReply.empty'],
     ['token_only_possible','empty_suppressed']);
+  assert.deepEqual(describe(edition,other).differences['btm.path'],['ac_first_three',null]);
   assert.equal(describe(standard,edition).sameProductAndRevision,false);
   assert.equal(describe(stub,other).sameProductAndRevision,true);
   assert.deepEqual(describe(stub,other).differences['join.ft18'],[false,null]);

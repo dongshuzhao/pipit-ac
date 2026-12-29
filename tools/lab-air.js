@@ -90,8 +90,9 @@ function elements(b,p) {
   return info;
 }
 
-function neighbors(b,p,request=false,ap=null) {
+function neighbors(b,p,{request=false,ap=null,ranked=false}={}) {
   let count=0, other=false, form='omitted';
+  const entries=ranked ? [] : null;
   tags(b,p,(id,d)=>{
     if (request && id===0) {
       check(form==='omitted' && d.length<=32);
@@ -100,11 +101,17 @@ function neighbors(b,p,request=false,ap=null) {
     if (id!==52) return;
     check(!request);
     const bssid=address(d,0);
-    tags(d,13);
+    // Keep at most three BSSIDs in the pending dialog, never in output.
+    // Require exactly one preference per row in the reviewed order.
+    let preference;
+    tags(d,13,ranked ? (sub,value)=>{
+      if (sub===3) preference=preference===undefined && value.length===1 ? value[0] : null;
+    } : null);
+    if (ranked && count<3 && preference===255-count) entries.push(bssid);
     if (ap!==null && bssid!==ap) other=true;
     count++;
   });
-  return {count,other,form};
+  return {count,other,form,shortList:count>0 && entries?.length===count ? entries : null};
 }
 
 function analyzer() {
@@ -113,7 +120,8 @@ function analyzer() {
     aboveFive:0,byRequest:{named:formCounters(),emptySsid:formCounters(),omitted:formCounters()}};
   const v={advertisements:0,queries:0,requests:0,responses:0,
     observedAccepts:0,observedRejects:0,matched:0,accepted:0,
-    rejected:0,targetReassociations:0};
+    rejected:0,targetReassociations:0,
+    shortList:{requests:0,refused:0,acceptedListed:0,acceptedUnlisted:0,reassociatedListed:0}};
   const r={advertisements:0,mobilityDomains:0,ftSuites:0,authenticationRequests:0,
     authenticationResponses:0,overDsRequests:0,overDsResponses:0,matched:0,
     exchangeAccepted:0,exchangeRejected:0,reassociationRequests:0,reassociationResponses:0,
@@ -229,7 +237,8 @@ function analyzer() {
         const ft=proof!==null && ready && ready.proof===proof && ready.target===ap &&
           (!ready.source || ready.source===source) && source!==ap;
         if (proof!==null) r.reassociationRequests++;
-        exchange('assoc',sta,ap,0,true,{proof,ft,move:move && move.target===ap && move.source===source});
+        const moved=move && move.target===ap && move.source===source;
+        exchange('assoc',sta,ap,0,true,{proof,ft,move:moved,listed:moved && move.listed});
       } else {
         const status=d.readUInt16LE(2);
         if (proof!==null) r.reassociationResponses++;
@@ -238,6 +247,7 @@ function analyzer() {
         if (status) { if (row.ft) r.rejected++; return; }
         out.reassociations++;
         if (row.move) v.targetReassociations++;
+        if (row.listed) v.shortList.reassociatedListed++;
         if (row.ft && row.proof===proof) r.successful++;
       }
       return;
@@ -258,7 +268,7 @@ function analyzer() {
     if (category===5 && (action===4 || action===5)) {
       const request=action===4;
       check(request!==down && d.length>=3 && d[2]);
-      const {count,other,form}=neighbors(d,3,request,ap);
+      const {count,other,form}=neighbors(d,3,{request,ap});
       if (request) {
         k.requests++;
         k.byRequest[form].requests++;
@@ -285,21 +295,31 @@ function analyzer() {
         let p=7;
         if (d[3]&8) { check(d[p]===4 && d[p+1]===10); p+=12; }
         if (d[3]&16) p+=1+d[p];
-        neighbors(d,p);
+        // A visible request shape, independent of AP build or controller.
+        const ranked=d[3]===3 && d.readUInt16LE(4)===0 && d[6]===255;
+        const {shortList}=neighbors(d,p,{ranked});
         v.requests++;
+        if (shortList) v.shortList.requests++;
         ledger.delete('move:'+sta);
-        exchange('btm',sta,ap,d[2],true);
+        exchange('btm',sta,ap,d[2],true,{shortList});
       } else {
         check(d.length>=5 && d[3]<=8);
         const target=d[3] ? null : address(d,5);
         neighbors(d,target ? 11 : 5);
         v.responses++;
         if (target) v.observedAccepts++; else v.observedRejects++;
-        if (!exchange('btm',sta,ap,d[2],false)) return;
+        const dialog=exchange('btm',sta,ap,d[2],false);
+        if (!dialog) return;
         v.matched++;
+        const listed=dialog.shortList?.includes(target);
+        if (dialog.shortList) {
+          if (!target) v.shortList.refused++;
+          else if (listed) v.shortList.acceptedListed++;
+          else v.shortList.acceptedUnlisted++;
+        }
         if (target) {
           v.accepted++;
-          if (target!==ap) put('move:'+sta,{source:ap,target});
+          if (target!==ap) put('move:'+sta,{source:ap,target,listed});
         } else v.rejected++;
       }
     } else if (category===6 && (action===1 || action===2)) {

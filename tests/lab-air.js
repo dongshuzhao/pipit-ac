@@ -17,6 +17,7 @@ const ask=(ap=a,s=sta,t=1)=>action(ap,s,false,[5,4,t]);
 const answer=(ap=a,s=sta,t=1)=>action(ap,s,true,bytes([5,5,t],nr));
 const btm=action(a,sta,true,bytes([10,7,2,1,0,0,1],nr));
 const accept=action(a,sta,false,bytes([10,8,2,0,0],mac(b)));
+const noList={requests:0,refused:0,acceptedListed:0,acceptedUnlisted:0,reassociatedListed:0};
 function ft(domain=1,suite=4) {
   return bytes(ie(48,[1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,suite]),
     ie(54,[domain,0,0]),ie(55,Buffer.alloc(82)));
@@ -78,7 +79,7 @@ module.exports=function tests(dir,run) {
         omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:1}
       },unresolved:0},
     btm:{advertisements:1,queries:1,requests:1,responses:1,observedAccepts:1,observedRejects:0,matched:1,accepted:1,rejected:0,
-      targetReassociations:1,unresolved:0,acceptedWithoutObservedMove:0},
+      targetReassociations:1,unresolved:0,acceptedWithoutObservedMove:0,shortList:noList},
     ft:{advertisements:1,mobilityDomains:1,ftSuites:1,authenticationRequests:1,
       authenticationResponses:1,overDsRequests:0,overDsResponses:0,matched:1,exchangeAccepted:1,
       exchangeRejected:0,reassociationRequests:1,reassociationResponses:1,successful:1,
@@ -186,6 +187,58 @@ module.exports=function tests(dir,run) {
   assert.equal(orphan.btm.observedAccepts,1);
   assert.equal(orphan.btm.accepted,0);
   const reject=action(a,sta,false,[10,8,2,1,0]);
+  // Independently constructed radio evidence for the wired XAP request
+  // shape. A candidate, a matched decision and a move are separate facts.
+  const ranked=(id,pref)=>ie(52,bytes(mac(id),[0,0,0,0,115,36,7],ie(3,[pref])));
+  const offer=(rows,mode=3,timer=0,validity=255,token=2)=>
+    action(a,sta,true,bytes([10,7,token,mode,timer,0,validity],...rows));
+  const entries=[ranked(c,255),ranked(b,254),ranked(4,253)];
+  const request=offer(entries);
+  const pending={...noList,requests:1};
+  const silent=read([request]);
+  assert.deepEqual(silent.btm.shortList,pending);
+  assert.equal(silent.btm.unresolved,1);
+  assert.equal(silent.neighborReport.responses,0);
+  const refusal=read([request,retry(request),reject,retry(reject),move(),done()]);
+  assert.deepEqual(refusal.btm.shortList,{...pending,refused:1});
+  assert.equal(refusal.btm.rejected,1);
+  assert.equal(refusal.btm.targetReassociations,0);
+  assert.equal(refusal.reassociations,1);
+  const stayed=read([request,accept]);
+  assert.deepEqual(stayed.btm.shortList,{...pending,acceptedListed:1});
+  assert.equal(stayed.btm.acceptedWithoutObservedMove,1);
+  const moved=read([low(request),low(accept),high(move()),high(done())],127);
+  assert.deepEqual(moved.btm.shortList,{...pending,acceptedListed:1,reassociatedListed:1});
+  assert.equal(moved.serviceContinuity,null);
+  assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout),moved);
+  const unlisted=read([offer(entries.slice(0,1)),accept,move(),done()]);
+  assert.deepEqual(unlisted.btm.shortList,{...pending,acceptedUnlisted:1});
+  assert.equal(unlisted.btm.targetReassociations,1); // The client moved to its own named target.
+  for (const response of [action(a,sta,false,[10,8,3,1,0]),action(c,sta,false,[10,8,2,1,0]),
+    action(a,other,false,[10,8,2,1,0]),[reject,5],[accept,5]]) {
+    const uncertain=read([request,response]);
+    assert.deepEqual(uncertain.btm.shortList,pending);
+    assert.equal(uncertain.btm.unresolved,1);
+    assert.equal(uncertain.unmatchedResponses,1);
+  }
+  // No reassignment to a later dialog, including an AP's fresh submission.
+  const second=offer([ranked(c,255)],3,0,255,3);
+  assert.deepEqual(read([request,second,accept,move(),done()]).btm.shortList,{...pending,requests:2});
+  assert.deepEqual(read([request,request,reject]).btm.shortList,{...pending,requests:2});
+  assert.deepEqual(read([low(request),high(reject)],127).btm.shortList,pending);
+  for (const trial of [[request,accept,move(c),done(c)],[request,accept,move(),done(b,[],1)],
+    [request,accept,[move(),7],[done(),7]],[request,accept,second,move(),done()]])
+    assert.equal(read(trial).btm.shortList.reassociatedListed,0);
+  // Other valid BTM dialogs retain their generic counters.
+  const duplicate=ie(52,bytes(mac(b),[0,0,0,0,115,36,7],ie(3,[255]),ie(3,[255])));
+  for (const different of [offer(entries,7),offer(entries,3,1),offer(entries,3,0,1),
+    offer([...entries,ranked(5,252)]),offer([nr]),offer([duplicate]),offer(entries.slice(1)),
+    offer([ranked(b,128)])]) {
+    const generic=read([different,reject]);
+    assert.deepEqual(generic.btm.shortList,noList);
+    assert.equal(generic.btm.rejected,1);
+  }
+  assert.equal(read([request.subarray(0,-1),reject]).btm.matched,0);
   for (const response of [accept,reject]) {
     const bad=read([low(btm),high(response),high(move()),high(done())],127);
     assert.equal(bad.btm.unresolved,1);
@@ -242,11 +295,12 @@ module.exports=function tests(dir,run) {
   assert.equal(read([Buffer.alloc(1),Buffer.from([0,0,8,0,2,0,0,0]),
     Buffer.from([0,0,9,0,2,0,0,0,64]),Buffer.from([0,0,8,0,0,0,0,128])],127).malformed,3);
   assert.equal(read([],105).frames,0);
-  const pressure=read([...Array.from({length:4200},(_,i)=>ask(1+Math.floor(i/200),100,1+i%200)),
-    ask(),answer()]);
+  const pressure=read([request,...Array.from({length:4200},(_,i)=>ask(1+Math.floor(i/200),100,1+i%200)),
+    ask(),answer(),accept,move(),done()]);
   assert(pressure.trackingLimited);
   assert.equal(pressure.neighborReport.unresolved,4201);
   assert.equal(pressure.neighborReport.matched,0);
+  assert.deepEqual(pressure.btm.shortList,pending);
   const tsft=bytes([0,0,17,0,3,0,0,0],Buffer.alloc(8),[0],beacon);
   assert.equal(read([tsft],127).ft.advertisements,1);
   const {crc32}=require('node:zlib');

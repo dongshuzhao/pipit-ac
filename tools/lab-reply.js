@@ -2,6 +2,7 @@
 // Host-only replay of the wired XAP Neighbor Report event. Input describes
 // synthetic comparisons in AP table order, never identities, frames or TLVs.
 'use strict';
+const {byte,flag,fields,operatingClass}=require('./lab-xap');
 
 // Review the driver separately for every build. A setup profile alone says
 // nothing about the request path or the treatment of a zero-length IE list.
@@ -14,29 +15,11 @@ const emptyPath=new Map([
 const limit=8192;
 const emptyReply=build=>emptyPath.get(build) ?? null;
 
-// These are the builder's byte mappings, not a regulatory/channel validator.
-function operatingClass(channel) {
-  if (channel==null) return null;
-  if (channel>=1 && channel<=13) return 81;
-  if (channel===14) return 82;
-  if (channel===16) return 112;
-  if (channel>=36 && channel<=48) return 115;
-  if ([52,56,60,64].includes(channel)) return 118;
-  if (channel>=100 && channel<=140 && channel%4===0) return 121;
-  if (channel>=149 && channel<=169) return 125;
-  return 255;
-}
 function phy(media) {
   if (media==null) return null;
   return ({0:2,1:4,2:4,3:7,4:7,5:9,24:11})[media] ?? 0;
 }
 
-const flag=x=>typeof x==='boolean';
-const byte=x=>Number.isInteger(x) && x>=0 && x<=255;
-function fields(obj,schema) {
-  return obj && typeof obj==='object' && !Array.isArray(obj) &&
-    Object.keys(obj).every(k=>Object.hasOwn(schema,k) && (obj[k]===null || schema[k](obj[k])));
-}
 function validBss(row) {
   return fields(row,{
     iface:x=>[0,1,2,'unbound'].includes(x),

@@ -64,7 +64,7 @@ For compatibility previews, `devices[].networks[]` also includes the configured 
 | 84 | AP statistics | Read interval counters and per-radio and per-WLAN measurements from events and echoes. |
 | 87 | Stock roaming settings | [R5010 offline decoder and per-BSS simulation](roaming.md#wired-xap-configuration-path). [Preservation and readback limits](roaming.md#can-a-switch-change-be-reversed) block live configuration. |
 | 88 | Station roaming trigger | Summarize AP event rows and neighbor counts without associating clients. |
-| 89 | AC candidate selection | [Offline inspection only](roaming.md#inspect-a-stock-candidate-list). No encoder or result reply. |
+| 89 | AC candidate selection | [Offline inspection](roaming.md#inspect-a-stock-candidate-list) and [synthetic XAP3000GI BTM rehearsal](roaming.md#rehearse-a-btm-request). No encoder or result reply. |
 | 93 | RRM neighbor measurements | Summarize AP event rows and RSSI samples separately. |
 | 118 | Private configuration | Send a compressed wireless section for modern profiles. |
 | 138 → 139 | Extended association | Reply to single-link requests. Observe multi-link requests separately. |

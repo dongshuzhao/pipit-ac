@@ -33,6 +33,9 @@ function describe(left,right) {
   const {emptyReply}=require('./lab-reply');
   const empty=[emptyReply(left),emptyReply(right)];
   if (empty[0]!==empty[1]) differences['neighborReply.empty']=empty;
+  const {btmPath}=require('./lab-btm');
+  const btm=[btmPath(left),btmPath(right)];
+  if (btm[0]!==btm[1]) differences['btm.path']=btm;
   for (const key of ['source','join.ft18','join.control25','join.extra53',
     'setup.k','setup.v','setup.r','hardware.k','hardware.v','hardware.r']) {
     const value=p=>key.split('.').reduce((obj,k)=>obj?.[k]??null,p);
