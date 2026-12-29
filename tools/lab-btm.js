@@ -35,17 +35,50 @@ function ap1200Candidate(channel) {
   return {operatingClass,phy,preference:128};
 }
 
+const ap1200Gates={stationBtm:flag,vEnabled:flag,radioBtm:flag,bssInRange:flag};
+function ap1200Branch(state,five) {
+  const checks=[state.vEnabled,state.stationBtm,state.radioBtm];
+  if (checks.includes(false)) return 'removal_check';
+  if (checks.some(x=>x==null) || (five && state.bssInRange==null)) return 'unknown';
+  if (five && !state.bssInRange) return 'bss_out_of_range';
+  return 'builder';
+}
+
 function ap1200Event(e) {
-  if (typeof e==='string') return ['submitted','buffer_failed','pass','held','gap'].includes(e);
+  if (typeof e==='string') return ['submitted','buffer_failed','pass','held','gap',
+    'row_copied','row_skipped','received88','received89'].includes(e);
   if (e?.event==='action8') return fields(e,{event:x=>x==='action8',status:x=>byte(x) && x<=8});
+  if (e?.event==='report') return fields(e,{event:x=>x==='report',
+    fit:flag,apUpload:flag,retained:flag,...ap1200Gates});
   return e?.event==='policy' && fields(e,{event:x=>x==='policy',signalRemoval:flag,rateRemoval:flag});
+}
+
+// The worker has reached a fresh report after its earlier pending-work
+// test. Neither Join nor controller intent supplies the effective flags.
+function ap1200Report(out,e,five) {
+  const report={route:null,countdownBefore:out.countdown,localSender:null,
+    collection:null,selectionCountAfterCollection:null,received88:null,received89:null};
+  out.report=report;
+  if (e.fit && e.apUpload) {
+    report.route='upload';
+    out.stage='upload_path';
+  } else if (e.fit===false || e.apUpload===false) {
+    report.route='local';
+    // Beacon observations and the stored selection are different lists.
+    if (e.retained==null) out.stage='unknown';
+    else if (!e.retained) out.stage='no_candidates';
+    else out.stage=ap1200Branch(e,five);
+    if (out.stage==='builder') out.stage='local_builder';
+    if (out.stage==='removal_check') out.policyCheck='report';
+  } else out.stage='unknown';
+  if (out.stage==='unknown') out.countdown=null;
 }
 
 // One fresh local row. The station counter belongs to the radio's periodic
 // checks. It is independent of the XAP service's submission/timer sequence.
 function replayAp1200(p,bad) {
   if (!fields(p,{...rowFields,rowDelivered:flag,stationReady:flag,configReady:flag,
-    stationBtm:flag,vEnabled:flag,radioBtm:flag,bssInRange:flag,exclusionEnabled:flag,
+    ...ap1200Gates,exclusionEnabled:flag,
     events:x=>Array.isArray(x) && x.length<=16 && x.every(ap1200Event)
   })) return bad;
   const out={status:'simulated',stage:'unknown',storedCandidates:null,projectedRequest:null,
@@ -72,22 +105,40 @@ function replayAp1200(p,bad) {
   if (p.configReady==null) return out;
   if (!p.configReady) return stop('no_config');
   const five=p.radio===2;
-  const gates=[p.vEnabled,p.stationBtm,p.radioBtm];
-  if (gates.includes(false)) {
-    out.stage='removal_check';
+  out.stage=ap1200Branch(p,five);
+  if (out.stage==='removal_check') {
     out.policyCheck='immediate';
-  } else {
-    if (gates.some(x=>x==null) || (five && p.bssInRange==null)) return out;
-    if (five && !p.bssInRange) return stop('bss_out_of_range');
+  } else if (out.stage==='builder') {
     const candidates=p.channels.slice(0,3).map(ap1200Candidate);
     out.projectedRequest={mode:2|(candidates.length&1),disassociationTimer:0,validityInterval:255,candidates};
-    out.stage='builder';
-  }
+  } else return out;
   for (const e of p.events ?? []) {
     if (e==='gap') return {...out,stage:'unknown',countdown:null};
-    if (out.stage==='builder' && (e==='submitted' || e==='buffer_failed')) {
+    if (e.event==='report' && !out.report && (out.stage==='pending' ||
+        (out.stage==='removal_disabled' && out.policyCheck==='countdown'))) {
+      ap1200Report(out,e,five);
+    } else if (e==='received89' && out.report && !out.report.received89) {
+      // Independent delivery ends this history. Rehearse the new selection
+      // with its own prerequisites. No causal link to an upload is assumed.
+      out.report.received89=true;
+      out.stage='new_selection';
+      out.countdown=null;
+    } else if (out.stage==='upload_path' && (e==='row_copied' || e==='row_skipped')) {
+      // The empty-row filter and the completed copy both clear the list
+      // count. Neither clears the pending BTM counter.
+      out.report.collection=e;
+      out.report.selectionCountAfterCollection=0;
+      out.stage=e;
+    } else if (e==='received88' && (out.stage==='upload_path' || out.stage==='row_copied' ||
+        (out.stage==='unknown' && out.report?.route===null))) {
+      // An independently received trigger cannot fill missing radio settings.
+      out.report.received88=true;
+      out.stage='received88';
+    } else if ((out.stage==='builder' || out.stage==='local_builder') &&
+        (e==='submitted' || e==='buffer_failed')) {
       // The caller writes three on return even if buffer allocation failed.
-      out.sender=e;
+      if (out.stage==='local_builder') out.report.localSender=e;
+      else out.sender=e;
       out.countdown=3;
       out.stage='pending';
     } else if (out.stage==='pending' && e.event==='action8') {
@@ -105,7 +156,8 @@ function replayAp1200(p,bad) {
       // Only the 5 GHz helper also tests the rate removal switch.
       const off=e.signalRemoval===false && (!five || e.rateRemoval===false);
       out.stage=off?'removal_disabled':'later_policy';
-      out.countdown=off && out.policyCheck==='countdown' ? 0 : null;
+      if (!off) out.countdown=null;
+      else if (out.policyCheck==='countdown') out.countdown=0;
     } else return bad;
   }
   return out;

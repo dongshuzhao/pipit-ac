@@ -1399,7 +1399,41 @@ The tool reads up to 4,096 JSON bytes plus an overflow check, with at most 16 ev
 | 2.4 GHz weak-client check | The effective signal removal switch (87 offset 5) gates removal at or below the adjusted signal threshold. This helper does not consult a rate removal switch. |
 | 5 GHz weak-client check | Signal removal (offset 12) and rate removal (offset 15) are independent. Either the signal test or a nonzero measured rate below its threshold can qualify with the corresponding switch enabled. |
 
-A fresh Beacon Measurement Report can take another path. The worker checks a separate FIT flag and report upload enable. Both must be set for that report branch to go toward the AC. Otherwise a local decision can reach the sender again and reload 3. R5010 delivery of those settings, a new AC selection and overlap with the original countdown remain unresolved. A second request alone cannot identify its cause. There is no verified guarantee of voluntary behavior.
+### Can R5010 keep a fresh report from restarting BTM?
+
+**No reliable stop is established.** On the same wired **TL-AP1200GI-PoE V3.0 1.0.4 Build 20200812 Rel.43255**, two effective settings together divert this report from the local BTM sender. **TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n** has a path to request both. It has no verified independent readback of either radio's pair, and the AC can make another selection. Refusal does not control these decisions. This is static firmware evidence. Leave live steering disabled.
+
+**FIT flag.** Outer element 50 carries different capabilities in each direction. Bit numbers start at zero.
+
+1. Successful R5010 `wsta_roam_init` sets controller capability bit 25. The Join Response builder copies four capability words. The AP parses those words and `CWSaveJoinResponseMessage` saves the controller capabilities. This supplies an input to a later write.
+2. In the configuration status exchange R5010 supplies private 38, a mask and value. Its mask selects bits 0–3, 5 and 6. The AP merges the selected bits into its saved settings. Neither this mask nor the AP's initial base bits 30 and 31 select bit 28. The normal AP writer **adds bit 28** to the outgoing word if saved controller capability 25 is set. It dispatches to each radio, even when the saved settings compare equal. Both radio handlers replace the whole word.
+3. That addition is absent from the saved settings. The AP's conditional offline-management reset can write the base bits alone. Its link-state handler for private 64 values 3 and 4 writes the saved switch word with the base bits, skipping the capability addition. These are possible overwrites. Their occurrence while the client stays associated in an ordinary R5010 session remains unknown.
+
+**Report upload.** This AP's Join Request writer sets AP capability bit 24. R5010 can use that bit to include a connected AP in its statistics update after entering Run. AP lookup, active link, eligibility, a nonempty recipient list and successful delivery still matter.
+
+1. `_stats_ctl_packet_create` takes a controller snapshot for private 85 in a Configuration Update. It serializes three switches (station, RSSI, AP) followed by their intervals. The third switch starts enabled in this build. The roaming statistics change recomputes the **second** switch and interval and can send 85 again. No ordinary caller of the separate third-switch setter or per-client override was established.
+2. The AP initializes all three cached switches to zero and sends the initial combined configuration to both radios. The update handler checks that each switch is 0 or 1 and needs a successful allocation. It compares the three switches and on change saves them **before** sending an 18-byte configuration to each radio. The third switch becomes radio byte 15. The second becomes byte 17. Both offsets start at zero. The [XAP probe-upload interpretation](#control-and-report-readiness) does not supply either effective value here.
+3. Each radio needs its own allocated configuration. The two copies can succeed independently. Repeating identical switch values skips the update through 85, even after a missed copy. Applying 87 can send the combined configuration again using the cached switches. Its AP1200GI layout supplies no replacement upload setting.
+
+**Readback limit.** The AP registrations for 38 and 85 have no return-data builder or serializer for these fields. The FIT wrapper discards the radio result and the combined configuration writer does not verify either copy. The configuration update loop frees handled entries without using the apply result as readback. A controller snapshot, Join capabilities, acknowledgement, observed 88 or absence of another request cannot establish the pair at the decision.
+
+### Fresh report handling on both radios
+
+Both radios handle a Beacon Measurement Report separately from the BTM Response. A nonzero measurement dialog token needs a successful local token lookup. A zero token skips that lookup. This does not match a report to a BTM dialog. The receivers can mark fresh work after preparing a nonempty observation list for the station. The 2.4 and 5 GHz workers each check existing pending work **before** testing the fresh marker. An eligible visit can decrement the old counter or reach removal policy in the same visit. A received frame alone cannot establish either checkpoint.
+
+| Effective FIT bit 28 | Effective AP upload | Decision at the fresh marker |
+| --- | --- | --- |
+| Set | Enabled | Take the upload branch. No local BTM submission or countdown reload from this branch. |
+| Clear | Any or unknown | Take the local branch. |
+| Set or unknown | Disabled | Take the local branch. |
+| Unknown | Enabled or unknown | Unresolved. |
+| Set | Unknown | Unresolved. |
+
+**Local.** Both builders read the retained selection from 89, separately from the fresh observations. With no stored candidates this branch makes no request. With candidates it repeats the station capability, v and radio enable checks and the 5 GHz interface guard [described above](#from-selection-to-the-radio). A closed BTM gate can lead straight to the weak-client check. Returning from the local sender reloads 3 even after buffer failure. This can happen after the old count reached zero.
+
+**Upload.** Each worker sets the report counter to 1, adds the station if the current collection has fewer than 100 entries and decrements that counter even if full. Space, allocation and row preparation can still prevent a report. The collector checks the station and serving BSS measurement bits and can discard observations. With none left and the second statistics switch clear it skips the row. Both skipping there and copying a row clear the stored selection count without clearing the BTM countdown. A later visit can therefore find no list. That does not establish cancellation.
+
+The collected rows can reach the dedicated 88 writer. Keep the separate [93 measurement path](#how-the-stock-controller-chooses-neighbors) distinct. R5010 still has to receive 88, check association, [select and admit candidates](#selection-stages) and deliver a populated 89. No refusal-specific block was established along this path. A later 89 needs its own evidence and fresh receiver checks. Timing alone cannot link it to this report.
 
 ### Rehearse an AP1200GI request
 
@@ -1418,17 +1452,34 @@ EOF
 
 Expect four stored pairs, three projected candidates with classes 115, 125 and 0, `action8` set to `default_return` and `removal_disabled` with countdown 0. Replace status 1 with 0 or omit the action entirely. All three reach the same policy decision. Stop just after the response to see 3 pending. Use radio 1 without `bssInRange` for 2.4 GHz.
 
-Supply one fresh local row and independent observations in order. `rowDelivered` includes allocation and delivery to the radio handler. Use false only for a failure before handler entry. `stationReady` includes the type check. `exclusionEnabled` supplies the separate list condition. `exclusionOnReturn` predicts only the attempt. The [input size and event bounds](#rehearse-a-btm-request) also apply here.
+Supply one fresh local row and independent observations in order. `rowDelivered` includes allocation and delivery to the radio handler. Use false only for a failure before handler entry. `stationReady` includes the type check. `exclusionEnabled` supplies the separate list condition. `exclusionOnReturn` predicts only the attempt. The [input size and event bounds](#rehearse-a-btm-request) also apply here. For additional work after a response, [replay a fresh report](#replay-a-fresh-report-after-refusal).
 
 | Event | Evidence supplied by the fixture |
 | --- | --- |
 | `submitted` or `buffer_failed` | Sender reached management submission or returned after allocation failed. Both start the countdown. |
 | `action8` with optional status 0–8 | The response reaches ordinary WNM dispatch. Status 0 represents acceptance, 1–8 refusal and omission an unknown value. No match or stored marker is assumed. |
 | `pass` or `held` | The same station reached the pending test or independently stayed behind a holdoff without new work. |
-| `policy` | Effective switches at the immediate or countdown check. If a relevant switch is enabled or unknown, `later_policy` leaves the outcome unresolved. |
+| `policy` | Effective switches at the initial selection, countdown or fresh report check. If a relevant switch is enabled or unknown, `later_policy` leaves the outcome unresolved. |
 | `gap` | Lost ordering, possible replacement work or lost station context. The remaining count is unknown. |
 
 Omit unknown inputs. Do not supply captures or identifiers. The observed request, matched response, target reassociation and service continuity stay unknown even when the local count reaches zero.
+
+### Replay a fresh report after refusal
+
+Use the [AP1200GI example](#rehearse-an-ap1200gi-request) with this replacement `events` array. A `report` event means the worker reached the fresh marker for the same associated station. Its `fit` and `apUpload` fields describe effective radio state at that point. Supply any earlier countdown visits and policy checks in order. Use `gap` for uncertain ordering. The tool accepts at most one such report per history.
+
+```json
+["submitted", {"event":"action8","status":1}, "pass",
+ {"event":"report","fit":true,"apUpload":false,"retained":true,
+  "stationBtm":true,"vEnabled":true,"radioBtm":true,"bssInRange":true},
+ "submitted"]
+```
+
+The control ending at `pass` leaves 2 pending. The full example takes `local` and records `report.countdownBefore` of 2, `report.localSender` of `submitted` and a new count of 3. Stop at `local_builder` to withhold sender return. Use `buffer_failed` instead of the last event to see the same reload without submission. Supply current gate values and `retained` independently. Set `retained` to false for a confirmed empty selection list. Unknown settings stay unresolved unless one effective flag already forces the local branch.
+
+For upload, replace the last two events with `{"event":"report","fit":true,"apUpload":true}`. Expect `upload_path` and no new sender. Use `row_copied` for a completed copy or `row_skipped` for the confirmed empty-row filter described above. Both predict `selectionCountAfterCollection` of 0 with the old countdown intact. A full collection, allocation failure or missing sample leaves that count unknown. Omit both events in those cases.
+
+`received88` records independent AC receipt for this report. `received89` records a separately observed new selection reaching this AP and ends the history with an unknown remaining count. Neither receipt implies the other. Even an observed 88 leaves missing settings and unobserved local collection unresolved. Start another rehearsal for a new selection. The original request, stored count, sender and exclusion fields always describe the initial 89.
 
 ## Passive management-frame analyzer
 

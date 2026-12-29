@@ -57,11 +57,13 @@ For compatibility previews, `devices[].networks[]` also includes the configured 
 | 3 | Departure | Match AP, radio, slot and client before marking a departure. |
 | 9, 99 | WLAN security | Encode PSK settings and client limit. Mixed mode requires type 99 and AES. |
 | 31 | Station list | Add observations without replacing a newer join on another endpoint. |
+| 38 | Stock message switches | R5010 supplies a mask and value. AP1200GI V3 can [add a FIT bit](roaming.md#can-r5010-keep-a-fresh-report-from-restarting-btm) from saved AC capabilities. Static evidence only. |
 | 56, 57 | LED report and command | Distinguish observed state from a requested default. |
 | 77 | Address list | Decode all IPv4 and IPv6 records after validating the full list. |
 | 81 | AP database report | Registered in all seven AP and both AC images. Decode [reported capabilities](compatibility.md#ap-database-evidence) during discovery and join. Synthetic tests only. |
 | 82 | Station statistics | Decode RSSI, negotiated rate, retry, loss, throughput and traffic deltas. |
 | 84 | AP statistics | Read interval counters and per-radio and per-WLAN measurements from events and echoes. |
+| 85 | Stock statistics control | The [AP1200GI report path](roaming.md#fresh-report-handling-on-both-radios) checks the third switch. No independent confirmation of radio state. |
 | 87 | Stock roaming settings | [R5010 offline decoder and per-BSS simulation](roaming.md#wired-xap-configuration-path). [Preservation and readback limits](roaming.md#can-a-switch-change-be-reversed) block live configuration. |
 | 88 | Station roaming trigger | Summarize AP event rows and neighbor counts without associating clients. |
 | 89 | AC candidate selection | [Offline inspection](roaming.md#inspect-a-stock-candidate-list) and synthetic wired BTM rehearsals for [XAP](roaming.md#rehearse-a-btm-request) and [AP1200GI V3](roaming.md#rehearse-an-ap1200gi-request). No encoder or result reply. |

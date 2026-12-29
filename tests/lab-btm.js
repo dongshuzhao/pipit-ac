@@ -6,6 +6,89 @@ const ap1200='ap1200gi-v3-20200812';
 const encode=p=>Buffer.from(JSON.stringify(p));
 const bad={status:'unsupported'};
 
+function ap1200ReportTests(steps,pending,radio,off,secret) {
+  const refusal={event:'action8',status:1};
+  const before=['submitted',refusal,'pass'];
+  const original={...pending,action8:'default_return',countdown:2};
+  const report={event:'report',fit:true,apUpload:true};
+  const gates={stationBtm:true,vEnabled:true,radioBtm:true,bssInRange:radio===2?true:undefined};
+  const local={...report,fit:false,retained:true,...gates};
+  const observe=(e,...later)=>steps(...before,e,...later);
+  const trace={countdownBefore:2,route:null,localSender:null,collection:null,
+    selectionCountAfterCollection:null,received88:null,received89:null};
+  const unresolved={...original,stage:'unknown',countdown:null,report:trace};
+  const upload={...original,stage:'upload_path',report:{...trace,route:'upload'}};
+  const builder={...original,stage:'local_builder',report:{...trace,route:'local'}};
+  const restarted={...original,countdown:3,report:{...builder.report,localSender:'submitted'}};
+  // Control with the original countdown only. A refusal is neither a gate
+  // nor a source of the effective settings.
+  assert.deepEqual(steps(...before),original);
+  for (const fit of [true,false,null,undefined]) for (const apUpload of [true,false,null,undefined]) {
+    const e={...report,fit,apUpload};
+    if (fit===false || apUpload===false) {
+      assert.deepEqual(observe(e),{...unresolved,report:builder.report});
+      assert.deepEqual(observe({...e,...gates,retained:true}),builder);
+      assert.deepEqual(observe({...e,...gates,retained:true},'submitted'),restarted);
+    } else assert.deepEqual(observe(e),fit && apUpload ? upload : unresolved);
+  }
+  assert.deepEqual(observe({event:'report'}),unresolved);
+  assert.deepEqual(observe({...local,retained:false}),{...builder,stage:'no_candidates'});
+  assert.deepEqual(observe({...local,retained:null}),{...unresolved,report:builder.report});
+  for (const gate of ['vEnabled','radioBtm','stationBtm']) {
+    assert.deepEqual(observe({...local,[gate]:undefined}),{...unresolved,report:builder.report});
+    const closedGate={...local,[gate]:false};
+    const fallback={...builder,stage:'removal_check',policyCheck:'report'};
+    assert.deepEqual(observe(closedGate),fallback);
+    assert.deepEqual(observe(closedGate,off),{...fallback,stage:'removal_disabled'});
+    assert.deepEqual(observe(closedGate,{...off,signalRemoval:true}),
+      {...fallback,stage:'later_policy',countdown:null});
+  }
+  if (radio===2) {
+    assert.deepEqual(observe({...local,bssInRange:false}),{...builder,stage:'bss_out_of_range'});
+    assert.deepEqual(observe({...local,bssInRange:null}),{...unresolved,report:builder.report});
+  }
+  assert.deepEqual(observe(local,'buffer_failed'),
+    {...restarted,report:{...builder.report,localSender:'buffer_failed'}});
+  assert.deepEqual(observe(local,'submitted','held','pass'),{...restarted,countdown:2});
+  assert.deepEqual(observe(local,'submitted','pass','pass','pass',off),
+    {...restarted,stage:'removal_disabled',policyCheck:'countdown',countdown:0});
+  // A quiet end to the first countdown does not block a later local request.
+  assert.deepEqual(steps(...before,'pass','pass',off,local,'submitted'),
+    {...restarted,policyCheck:'countdown',report:{...restarted.report,countdownBefore:0}});
+  assert.deepEqual(steps('submitted',{...refusal,status:0},'pass',local,'submitted'),restarted);
+  assert.deepEqual(steps('submitted','pass',local,'submitted'),{...restarted,action8:null});
+  assert.deepEqual(observe(local,'gap'),{...unresolved,report:builder.report});
+
+  // Reaching collection does not establish receipt, selection or another
+  // BTM. The original request and its exclusion attempt stay separate.
+  const copied={...upload,stage:'row_copied',
+    report:{...upload.report,collection:'row_copied',selectionCountAfterCollection:0}};
+  const received={...copied,stage:'received88',report:{...copied.report,received88:true}};
+  const newRow=out=>({...out,stage:'new_selection',countdown:null,report:{...out.report,received89:true}});
+  assert.deepEqual(observe(report,'row_skipped'),
+    {...upload,stage:'row_skipped',report:{...upload.report,collection:'row_skipped',selectionCountAfterCollection:0}});
+  assert.deepEqual(observe(report,'row_copied'),copied);
+  assert.deepEqual(observe(report,'row_copied','gap'),{...copied,stage:'unknown',countdown:null});
+  assert.deepEqual(observe(report,'row_copied','received88'),received);
+  assert.deepEqual(observe(report,'received88'),{...received,report:{...upload.report,received88:true}});
+  assert.deepEqual(observe({event:'report'},'received88'),
+    {...unresolved,stage:'received88',report:{...trace,received88:true}});
+  assert.deepEqual(observe(report,'row_copied','received88','received89'),newRow(received));
+  assert.deepEqual(observe(report,'received89'),newRow(upload));
+  assert.deepEqual(observe({event:'report'},'received89'),newRow(unresolved));
+  assert.deepEqual(observe(local,'submitted','received89'),newRow(restarted));
+  assert.deepEqual(steps(...before,'gap',report),{...original,stage:'unknown',countdown:null});
+  assert.deepEqual(steps('submitted','held',refusal,report),
+    {...upload,countdown:3,report:{...upload.report,countdownBefore:3}});
+  for (const invalid of [[report,'submitted'],[report,'row_skipped','received88'],
+    [report,'received88','received88'],[report,'received89','submitted'],[report,'received89','received89'],
+    [local,'received88'],[local,'submitted',report],[{...local,retained:false},'submitted'],
+    [{...local,apUpload:1}],[{...report,fit:25}],[{...report,join:true}],[{...report,station:secret}]])
+    assert.deepEqual(steps(...before,...invalid),bad);
+  assert.deepEqual(steps(report),bad);
+  assert.deepEqual(steps(...before,'received89'),bad);
+}
+
 function ap1200Tests(run,secret,xaps) {
   const args=['roam-btm','r5010',ap1200];
   assert.equal(btmPath(ap1200),'radio_countdown');
@@ -26,6 +109,14 @@ function ap1200Tests(run,secret,xaps) {
   for (const radio of [1,2]) {
     const band={radio,bssInRange:radio===2?true:undefined};
     const steps=(...events)=>replay({...band,events});
+    ap1200ReportTests(steps,pending,radio,off,secret);
+    const events=['submitted',{event:'action8',status:1},'pass',
+      {event:'report',fit:true,apUpload:true},'row_copied','received88'];
+    const example=run(args,encode({...row,...band,exclusionEnabled:true,events}));
+    assert.equal(example.status,0);
+    assert.deepEqual(JSON.parse(example.stdout),{...pending,exclusionOnReturn:true,stage:'received88',
+      action8:'default_return',countdown:2,report:{route:'upload',countdownBefore:2,localSender:null,
+        collection:'row_copied',selectionCountAfterCollection:0,received88:true,received89:null}});
     assert.deepEqual(steps(),ready);
     for (const size of [1,2,3,4,5,6]) {
       const result=replay({...band,channels:row.channels.slice(0,size)});
@@ -101,7 +192,8 @@ function ap1200Tests(run,secret,xaps) {
     {stationMask:3},{station:secret},{events:['submitted',{source:'current',handlerReady:true,status:1}]}])
     assert.deepEqual(replay(patch),bad);
   assert.equal(replayBtm(Buffer.from(JSON.stringify(row).padEnd(limit)),ap1200).stage,'builder');
-  for (const input of [JSON.stringify(row).padEnd(limit+1),encode({...row,token:secret}),'[']) {
+  for (const input of [JSON.stringify(row).padEnd(limit+1),encode({...row,token:secret}),
+    encode({...row,events:['submitted',{event:'report',station:secret}]}),'[']) {
     const cli=run(args,input);
     assert.equal(cli.status,2);
     assert.deepEqual(JSON.parse(cli.stdout),bad);
@@ -152,6 +244,8 @@ module.exports=function tests(run,secret,builds) {
       for (const value of [null,undefined]) assert.equal(replay({[field]:value}).stage,'unknown');
     }
     const waiting={...ready,stage:'waiting',submissions:1,timer:'requested'};
+    assert.deepEqual(steps('submitted',refused,{event:'report',fit:true,apUpload:true}),bad);
+    assert.deepEqual(steps('submitted',refused,'received89'),bad);
     assert.deepEqual(steps('failed'),{...ready,stage:'handoff_failed'});
     assert.deepEqual(steps('submitted'),waiting);
     assert.deepEqual(steps('submitted',accepted),{...waiting,responseMarker:'accepted'});
