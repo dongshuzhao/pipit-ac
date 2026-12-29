@@ -572,6 +572,30 @@ Two radio flags in this builder control name replacement and scan dispatch. The 
 
 **Inference for E41.** A scan entry could describe another wired AP without a [peer interface binding](#how-a-peer-bss-reaches-the-selector) in the named inventory. It could also be stale, local or on an incompatible WLAN. Neither this possibility nor an 88/89 steering selection proves usable peer discovery. The 1800-series drivers have a separate internal table path outside this comparison.
 
+### Scan cache after a peer change
+
+**A channel change can replace a row. A visible rename can leave two rows for one BSSID.** These are static findings for ordinary infrastructure BSSes on the [driver scan path](#omitted-and-empty-ssid-elements). The [named service inventory](#how-a-peer-bss-reaches-the-selector) has separate records and aging. The Join flags and a successful WLAN edit cannot establish cache freshness.
+
+| Wired FIT TL-XAP3000GI-PoE | Receive and update | Before the reply | E41 |
+| --- | --- | --- | --- |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Traced beacon and probe delivery, channel resolution, duplicate matching and insertion | Traced the configured age test, exemption, valid list traversal and channel read | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently found the same receive guards, first match and replacement order | Independently confirmed the same timer source, exemption and selector reads | Untested |
+
+**What changes the cache**
+
+1. `ucfg_scan_psoc_enable` registers `tgt_scan_bcn_probe_rx_callback` for both frame types. The callback can queue work for `__scm_handle_bcn_probe`. Queue, allocation and unpack failures can stop it. `util_scan_unpack_beacon_frame` records the frame's BSSID, name when visible, frequency and local processing time. A flagged channel mismatch or disabled frequency can drop the update before lookup. The two drop controls initialize enabled. Their runtime values and successful reception on the serving radio remain unknown.
+2. In that radio's BSSID bucket, `util_is_scan_entry_match` checks the same BSSID and matching visible name bytes for ordinary infrastructure entries. The channel is outside this comparison. A hidden name on either side can match the first such BSSID. A hidden update can inherit the old visible name **and its old name timestamp** while advancing the entry timestamp. A later visible observation can fill a hidden row.
+3. A successful match inserts the new node before the old one and invalidates the old node. Iteration skips invalid nodes even if another reference delays freeing them. A different visible name appends to the bucket, even at equal length. There is no newest-only or same-BSSID suppression in `ieee80211_fill_nrinfo`. A request for the former name can still select the older row. A walk without name comparison can include both.
+4. A failed node allocation leaves the prior match valid **unless separately removed**. At a count of 1,024 or more the handler can invalidate an oldest entry before allocating. A flush can also remove records. A failed update alone proves neither retention nor loss. A change at the other AP by itself establishes no local update.
+
+**Which channel matters.** The radio attach path registers `wlan_scan_cache_update_callback`. Before duplicate handling it can resolve a channel object using the parsed frequency and PHY. Later, for a matching beacon with neither DS Parameter Set nor HT Operation information, a different frequency and signed RSSI below −80, the handler restores the old numeric frequency. This write leaves the earlier channel object alone. Probe responses skip this correction. The reply reads the channel number from the object and consults the current record's Country element for class. A numeric frequency alone cannot establish the channel returned.
+
+**When aging removes a row.** `scm_iterate_scan_db` calls `scm_age_out_entries` before walking the lists. A Neighbor Request starts no scan here. The first entry with MLME state 2 provides a six-byte group comparison from the Multiple BSSID information. Matching groups skip the age test. The field can be zero when the information is absent, and the comparison has no nonzero guard. Whether such a reference exists in an ordinary wired FIT session is unknown.
+
+For other entries the pass invalidates a row when unsigned 32-bit **now minus entry timestamp is greater than or equal to the active limit**. Both times come from `qdf_mc_timer_get_system_time`, which uses wall-clock milliseconds. Clock changes and wrap can affect the subtraction. The older name timestamp does not enter this test. Both builds initialize `gScanAgingTime` to 30 seconds before configuration. `ucfg_scan_psoc_open` converts it to milliseconds and `wlan_scan_set_aging_time` accepts up to 200,999 ms. The initializer supplies no guaranteed lifetime, periodic purge or observed setting.
+
+**Independent check for E41.** The selector has no second freshness check. `get_scan_result` can report a BSSID, name and channel without either timestamp. A separate TP-Link listing uses `scm_scan_entry_is_outdated` to skip an older row if another row for that BSSID has a greater timestamp. The reply path omits this test. Listing the cache can itself invoke aging. No reviewed listing establishes the exact pre-reply state. [Compare the peer and the matched response independently](testing.md#neighbor-reports-after-a-peer-change). Even a recent row can contain a stale name or describe an incompatible WLAN.
+
 ### Which neighbors can be present
 
 Local interface enumeration and an operational-BSS information handler both reach BSS allocation on all four builds. The latter is reached from a device topology response. It looks up or creates the radio and BSS, updates the stored name and can bind an existing wireless interface by address and copy its channel. A new BSS without that binding cannot pass the selector. This establishes a possible source of records. It does **not** establish that a pair of independently Ethernet-managed APs will exchange or maintain these records under R5010 or Pipit.
@@ -655,10 +679,52 @@ Expect `scan_complete` with two entries and classes 0 and 115. Change only `requ
 | `rrmFilter`, `eventHandler` | With the filter set, supply true for a registered wireless event callback or false for no listener. A missing observation is unknown. Neither case runs the scan builder. |
 | `frameAllocated`, `radioMode` | With the filter clear, supply management buffer allocation success and the observed pair of radio flags as `direct`, `restore` or `skip` per the table above. |
 | `servingBytes`, `requestedBytes` | Stored serving name length (0–32), or the requested length (1–32) for a named bypass. Use byte lengths, with ordinary nonzero first bytes for nonempty names. A zero-length filter skips name comparison. |
-| `scan` | Up to 128 synthetic rows in callback order after aging, a lab bound. `[]` confirms a completed empty walk. `"unavailable"` confirms the iterator failed before visiting any row. Leave a missing or incomplete sample unknown. |
+| `scan` | Up to 128 synthetic rows in callback order as post-aging snapshots or [cache histories](#replay-a-scan-cache-history). `[]` confirms a completed empty walk. `"unavailable"` confirms the iterator failed before visiting any row. Leave a missing or incomplete sample unknown. |
 | Each scan row | `nameBytes` is 0–32. `sameName` compares bytes with the effective filter at equal length. Optional `origin` and `channel` describe the record independently. If `countryPresent` is true, `classResult` can supply a synthetic regulatory result. Omit it when unknown. An absent Country element leaves class zero. |
 
 The output `driverPath` separates the original form, parsed name source and scan filter. `scan_limit` retains the prefix. `scan_skipped` and `scan_unavailable` leave `entries` null, even if a token-only submission is possible. `scan_complete` with `entries:[]` records a completed empty selection. No result supplies an observed reply or proves a usable peer.
+
+### Replay a scan cache history
+
+A history in `driverPath.scan` represents one peer BSSID on the receiving radio. Supply adjacent records for that BSSID in the [scan order above](#scan-cache-after-a-peer-change). Mix histories with post-aging snapshots only when their relative order is known. Use synthetic observations on either XAP3000GI build.
+
+```sh
+node tools/lab.js roam-reply xap3000gi-v1-20211209 <<'JSON'
+{
+  "request":"omitted",
+  "driverPath":{
+    "hook":"normal", "rrmFilter":false, "frameAllocated":true,
+    "radioMode":"direct", "servingBytes":6,
+    "aging":{"nowMs":1999,"limitMs":1000},
+    "scan":[{
+      "origin":"other_ap", "nameLengths":[6,6], "filterName":0,
+      "currentName":1, "currentChannel":40, "ageExempt":false,
+      "events":[
+        "absent",
+        {"event":"beacon_linked","name":0,"atMs":1000,"channel":36,
+         "countryPresent":true,"classResult":115},
+        {"event":"probe_linked","name":1,"atMs":1800,"channel":40,
+         "countryPresent":false}
+      ]
+    }]
+  }
+}
+JSON
+```
+
+Expect two records in `driverPath.histories[0]`. The old name still matches the serving name, so only channel 36 reaches the selector's output. With `request:"empty"` both channels appear. At `nowMs:2000` the old row ages out and the omitted request has an empty selection. Change the probe response's name to 0 to rehearse a channel change alone, and set `currentName` to 0 for the independent comparison.
+
+| Input | Meaning |
+| --- | --- |
+| `nameLengths` | Up to 16 distinct visible names represented by byte lengths 1–32. Index from zero. Equal lengths at different indices mean different bytes. Use ordinary nonblank names. |
+| `filterName`, `currentName`, `currentChannel` | Compare a slot with the effective filter and independently with the peer's current name. Use `"other"` for a known different name. The current channel is also independent. Neither current value changes selection. |
+| `events` | Up to 16 events in processing order. `"absent"` establishes an empty baseline for this BSSID. `"gap"` loses completeness until another confirmed absence. `{"event":"removed","name":0}` confirms removal of one stored name. |
+| `"beacon_linked"`, `"probe_linked"` | A completed cache insertion from that frame, including normal replacement on a match. Supply the name index or `"hidden"`, local entry time `atMs`, resolved `channel` and optional Country and class fields as above. A frame sighting alone is insufficient. |
+| `frequency`, `channelInfo`, `rssi` | Optional parsed frequency in MHz, presence of either DS Parameter Set or HT Operation information, and signed receive level. These rehearse the later numeric correction separately from the resolved channel. |
+| `"rejected"`, `"allocation_failed"` | A confirmed stop before cache mutation, or a failed node allocation. Record any prior eviction separately. Use a gap for uncertain outcomes. |
+| `aging`, `ageExempt` | Use one synthetic pass with a common clock sample `nowMs`, an independently supplied `limitMs` (0–200999) and a known exemption result per history. Times are unsigned 32-bit milliseconds. An unknown that affects membership leaves it unresolved. |
+
+The 128-row lab bound counts at least one row per history and reserves space for every name slot. The byte limit stays at 8,192. The summary distinguishes `absent`, `aged_out`, `present` and `unknown`. Compare `ageMs` with `nameAgeMs` on hidden updates. Records show the last change, aging decision and independent channel and name comparisons. A filtered or expired row need not appear in `entries`. All results are simulated. Actual replies and peer usability remain unknown.
 
 ### Replay a peer BSS history
 

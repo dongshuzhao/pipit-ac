@@ -37,13 +37,128 @@ function validScanRow(row) {
     (row.classResult==null || row.countryPresent===true);
 }
 
+const clockMs=x=>Number.isInteger(x) && x>=0 && x<=0xffffffff;
+const elapsed=(now,then)=>now==null || then==null ? null : (now-then)>>>0;
+const channelNumber=x=>byte(x) && x>0;
+
+// One other AP's infrastructure BSSID on one radio. Indices denote
+// distinct visible names, even when their lengths coincide.
+function validScanHistory(row) {
+  if (!Array.isArray(row?.nameLengths) || !Array.isArray(row.events) || row.origin!=='other_ap')
+    return false;
+  const slot=x=>byte(x) && x<row.nameLengths.length;
+  const name=x=>x==='hidden' || slot(x);
+  const comparison=x=>x==='other' || slot(x);
+  const linked=x=>x==='beacon_linked' || x==='probe_linked';
+  if (!fields(row,{origin:x=>x==='other_ap',ageExempt:flag,currentChannel:channelNumber,
+    currentName:comparison,filterName:comparison,
+    nameLengths:x=>x.length<=16 && x.every(n=>nameBytes(n) && n>0),
+    events:x=>x.length<=16})) return false;
+  return row.events.every(e=>{
+    if (['absent','gap','rejected','allocation_failed'].includes(e)) return true;
+    if (e?.event==='removed') return name(e.name) && fields(e,{event:x=>x==='removed',name});
+    return linked(e?.event) && fields(e,{event:linked,name,
+      atMs:clockMs,channel:channelNumber,countryPresent:flag,classResult:byte,
+      frequency:x=>Number.isInteger(x) && x>0 && x<=65535,
+      channelInfo:flag,rssi:x=>Number.isInteger(x) && x>=-128 && x<=127}) &&
+      (e.classResult==null || e.countryPresent===true);
+  });
+}
+
+// The late weak-beacon correction writes the scalar frequency only.
+// The reply uses the separately resolved channel object.
+function storedFrequency(frame,old) {
+  const next=frame.frequency ?? null;
+  if (!old || frame.event!=='beacon_linked' || frame.channelInfo===true ||
+      (frame.rssi!=null && frame.rssi>=-80) || old.frequency===next) return next;
+  if (frame.channelInfo===false && frame.rssi!=null) return old.frequency;
+  return null;
+}
+
+function ageScanRow(ageMs,limitMs,exempt) {
+  if (exempt===true) return 'exempt';
+  // The unsigned age cannot be below a confirmed zero threshold.
+  if (limitMs===0 && exempt===false) return 'aged_out';
+  if (ageMs==null || limitMs==null) return 'unknown';
+  if (ageMs<limitMs) return 'retained';
+  return exempt===false?'aged_out':'unknown';
+}
+
+function scanHistory(row,index,aging) {
+  // A confirmed absence starts a complete interval. A gap can hide
+  // additional names for this BSSID, even after another successful link.
+  let cache=null;
+  for (const frame of row.events) {
+    if (frame==='absent') { cache=[]; continue; }
+    if (frame==='gap') { cache=null; continue; }
+    if (!cache) continue;
+    for (const record of cache) record.change='retained';
+    if (frame==='rejected' || frame==='allocation_failed') continue;
+    if (frame.event==='removed') {
+      const i=cache.findIndex(r=>r.name===frame.name);
+      if (i<0) cache=null;
+      else cache.splice(i,1);
+      continue;
+    }
+    if (frame.name==null) { cache=null; continue; }
+    const hidden=frame.name==='hidden';
+    const slot=cache.findIndex(r=>hidden || r.name==='hidden' || r.name===frame.name);
+    const old=cache[slot];
+    const record={
+      change:old?'replaced':'added',name:hidden && old?old.name:frame.name,
+      inheritedName:hidden && !!old && old.name!=='hidden',
+      atMs:frame.atMs,nameAtMs:hidden?old?.nameAtMs:frame.atMs,
+      frequency:storedFrequency(frame,old),channel:frame.channel ?? null,
+      countryPresent:frame.countryPresent,classResult:frame.classResult
+    };
+    if (old) cache[slot]=record;
+    else cache.push(record);
+  }
+  if (!cache) return {summary:{row:index,state:'unknown',records:null},rows:[{}]};
+  const rows=[];
+  const records=cache.map(r=>{
+    const ageMs=elapsed(aging?.nowMs,r.atMs);
+    const status=ageScanRow(ageMs,aging?.limitMs,row.ageExempt);
+    const hidden=r.name==='hidden';
+    if (status!=='aged_out') rows.push({
+      origin:'other_ap',nameBytes:hidden?0:row.nameLengths[r.name],
+      sameName:row.filterName==null?null:r.name===row.filterName,
+      channel:r.channel,countryPresent:r.countryPresent,classResult:r.classResult,
+      uncertain:status==='unknown'
+    });
+    return {change:r.change,name:r.name,inheritedName:r.inheritedName,
+      frequency:r.frequency,channel:r.channel,ageMs,nameAgeMs:elapsed(aging?.nowMs,r.nameAtMs),
+      aging:status,matchesCurrentName:hidden || row.currentName==null?null:r.name===row.currentName,
+      matchesCurrentChannel:r.channel==null || row.currentChannel==null?null:r.channel===row.currentChannel};
+  });
+  const state=!records.length?'absent':!rows.length?'aged_out':
+    rows.some(r=>r.uncertain)?'unknown':'present';
+  return {summary:{row:index,state,records},rows};
+}
+
+function validScan(scan) {
+  if (scan==='unavailable') return true;
+  if (!Array.isArray(scan) || scan.length>128) return false;
+  // Count the maximum expansion before aging. A hidden name can
+  // occupy a row of its own only when no visible name matched.
+  let bound=0;
+  for (const row of scan) {
+    if (validScanRow(row)) bound++;
+    else if (validScanHistory(row)) bound+=Math.max(1,row.nameLengths.length);
+    else return false;
+  }
+  return bound<=128;
+}
+
 function validDriverPath(path) {
   return fields(path,{
     hook:x=>['normal','action_blocked','inactive','no_peer','other_bss'].includes(x),
     rrmFilter:flag,eventHandler:flag,frameAllocated:flag,
     radioMode:x=>['direct','restore','skip'].includes(x),
     servingBytes:nameBytes,requestedBytes:x=>nameBytes(x) && x>0,
-    scan:x=>x==='unavailable' || (Array.isArray(x) && x.length<=128 && x.every(validScanRow))
+    // Upper bound of the two reviewed builds' millisecond setter.
+    aging:x=>fields(x,{nowMs:clockMs,limitMs:n=>clockMs(n) && n<=200999}),
+    scan:validScan
   });
 }
 
@@ -76,9 +191,16 @@ function driverReply(path,trace,result) {
   if (length!=null) trace.nameFilter=length===0?'none':named?'requested':'serving';
   if (path.scan==='unavailable') return result('scan_unavailable',null,'token_only_possible');
   if (!path.scan) return result('unknown');
-  const entries=[];
+  const entries=[],histories=[];
+  const rows=path.scan.flatMap((row,index)=>{
+    if (!row.events) return [row];
+    const history=scanHistory(row,index,path.aging);
+    histories.push(history.summary);
+    return history.rows;
+  });
+  if (histories.length) trace.histories=histories;
   let remaining=2472;
-  for (const row of path.scan) {
+  for (const row of rows) {
     if (row.nameBytes===0 || row.nameBytes===32 || length===32) continue;
     if (length>0 && row.sameName===false) continue;
     if (row.nameBytes==null || length==null) return result('unknown');
@@ -86,6 +208,7 @@ function driverReply(path,trace,result) {
       if (length!==row.nameBytes) continue;
       if (row.sameName==null) return result('unknown');
     }
+    if (row.uncertain) return result('unknown');
     // The plain builder reserves 24 bytes but advances by 23. The first
     // eligible entry without room stops iteration and keeps the prefix.
     if (remaining<24) return result('scan_limit',entries,'entries_possible');
@@ -102,7 +225,7 @@ function driverReply(path,trace,result) {
 // operations or independent observations. Nothing here discovers a peer.
 function peerHistory(row,index) {
   if (!fields(row,{origin:x=>x==='other_ap',events:x=>Array.isArray(x) && x.length<=16,
-    currentChannel:x=>byte(x) && x>0}) || !row.origin || !row.events) return null;
+    currentChannel:channelNumber}) || !row.origin || !row.events) return null;
   let state='unknown',iface=null,media=null,interfaceChannel=null;
   let enabled=null,sameSsid=null,channel=null;
   for (const event of row.events) {

@@ -3,6 +3,156 @@
 const assert=require('node:assert/strict');
 const {replayReply,limit}=require('../tools/lab-reply');
 
+function scanHistories(run,secret,build,replay) {
+  const old={event:'beacon_linked',name:0,atMs:1000,frequency:5180,channel:36,countryPresent:true,classResult:115};
+  const next={event:'probe_linked',name:0,atMs:1800,frequency:5200,channel:40,countryPresent:false};
+  const rename={...next,name:1};
+  const base={origin:'other_ap',nameLengths:[6,6],filterName:0,ageExempt:false,
+    currentName:1,currentChannel:40};
+  const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6,
+    aging:{nowMs:1999,limitMs:1000}};
+  const plan=(events,options={},driver={},request='omitted')=>({request,
+    driverPath:{...path,scan:[{...base,events,...options}],...driver}});
+  const check=(...args)=>replay(plan(...args),build);
+  const history=out=>out.driverPath.histories[0];
+  const first=out=>history(out).records[0];
+  const before={origin:'other_ap',channel:36,operatingClass:115};
+  const after={origin:'other_ap',channel:40,operatingClass:0};
+  const linked=['absent',old,next];
+  const changed=['absent',old,rename];
+  const replaced=check(linked,{currentName:0});
+  assert.deepEqual(replaced.entries,[after]);
+  assert.deepEqual(history(replaced),{row:0,state:'present',records:[{
+    change:'replaced',name:0,inheritedName:false,frequency:5200,channel:40,ageMs:199,nameAgeMs:199,
+    aging:'retained',matchesCurrentName:true,matchesCurrentChannel:true
+  }]});
+  assert.equal(replaced.observedReply,null);
+  assert.equal(replaced.usablePeer,null);
+  for (const failure of ['rejected','allocation_failed']) {
+    const missed=check(['absent',old,failure]);
+    assert.deepEqual(missed.entries,[before]);
+    assert.equal(first(missed).change,'retained');
+    assert.equal(first(missed).matchesCurrentName,false);
+    assert.equal(first(missed).matchesCurrentChannel,false);
+    assert.equal(first(missed).ageMs,999);
+  }
+  // A visible rename keeps both rows in cache order. An earlier matching
+  // name can survive even though the second AP now serves another WLAN.
+  const both=check(changed,{}, {},'empty');
+  assert.deepEqual(both.entries,[before,after]);
+  assert.deepEqual(history(both).records.map(r=>[r.name,r.change,r.matchesCurrentName]),
+    [[0,'retained',false],[1,'added',true]]);
+  assert.deepEqual(check(changed).entries,[before]);
+  assert.deepEqual(check(changed,{filterName:1}).entries,[after]);
+  assert.deepEqual(check(changed,{filterName:'other'}).entries,[]);
+  assert.deepEqual(check(changed,{}, {radioMode:'restore'},'empty').entries,[before]);
+  const refreshed=check([...changed,{...next,channel:44}],{}, {},'empty');
+  assert.deepEqual(refreshed.entries,[{...after,channel:44},after]);
+  assert.deepEqual(history(refreshed).records.map(r=>r.name),[0,1]);
+  const command=['roam-reply',build];
+  const cli=run(command,JSON.stringify(plan(changed,{}, {},'empty')));
+  assert.equal(cli.status,0);
+  assert.deepEqual(JSON.parse(cli.stdout),both);
+
+  // Hidden updates inherit the first matching name, even when its own
+  // timestamp would be too old. The entry timestamp controls aging.
+  const hidden={...next,event:'beacon_linked',name:'hidden',channelInfo:true};
+  const boundary={aging:{nowMs:2000,limitMs:1000}};
+  const inherited=check(['absent',old,hidden],{},boundary);
+  assert.deepEqual(inherited.entries,[after]);
+  assert.equal(first(inherited).inheritedName,true);
+  assert.equal(first(inherited).matchesCurrentName,false);
+  assert.equal(first(inherited).nameAgeMs,1000);
+  assert.equal(first(inherited).ageMs,200);
+  assert.deepEqual(check(['absent',hidden],{}, {},'empty').entries,[]);
+  assert.deepEqual(check(['absent',hidden,next]).entries,[after]);
+  const hiddenAfterRename=check([...changed,hidden]);
+  assert.deepEqual(hiddenAfterRename.entries,[after]);
+  assert.deepEqual(history(hiddenAfterRename).records.map(r=>r.inheritedName),[true,false]);
+  // Weak beacons can restore the old scalar without rewriting the
+  // channel object. Missing resolution cannot be filled from frequency.
+  const weak={...next,event:'beacon_linked',rssi:-81,channelInfo:false};
+  const corrected=check(['absent',old,weak]);
+  assert.equal(first(corrected).frequency,5180);
+  assert.deepEqual(corrected.entries,[after]);
+  for (const patch of [{rssi:-80},{channelInfo:true},{event:'probe_linked'}])
+    assert.equal(first(check(['absent',old,{...weak,...patch}])).frequency,5200);
+  assert.equal(first(check(['absent',old,{...weak,rssi:null}])).frequency,null);
+  assert.equal(check(['absent',old,{...weak,channel:null}]).entries[0].channel,null);
+
+  const lost=check(['absent',old],{},boundary);
+  assert.equal(history(lost).state,'aged_out');
+  assert.equal(first(lost).aging,'aged_out');
+  assert.deepEqual(lost.entries,[]);
+  assert.equal(lost.stage,'scan_complete');
+  assert.equal(lost.driver,'token_only_possible');
+  assert.equal(lost.observedReply,null);
+  assert.deepEqual(check(changed,{},boundary,'empty').entries,[after]);
+  assert.deepEqual(check(changed,{},boundary).entries,[]);
+  const exempt=check(['absent',old],{ageExempt:true},boundary);
+  assert.equal(first(exempt).aging,'exempt');
+  assert.deepEqual(exempt.entries,[before]);
+  assert.deepEqual(check(['absent',old],{}, {aging:{nowMs:1000,limitMs:0}}).entries,[]);
+  assert.deepEqual(check(['absent',old],{}, {aging:{limitMs:0}}).entries,[]);
+  assert.deepEqual(check(['absent',old],{ageExempt:null}).entries,[before]);
+  assert.deepEqual(check(['absent',old],{ageExempt:true},{aging:null}).entries,[before]);
+  const wrap=check(['absent',{...old,atMs:0xfffffffe}],{}, {aging:{nowMs:2,limitMs:5}});
+  assert.equal(first(wrap).ageMs,4);
+  assert.deepEqual(wrap.entries,[before]);
+  const cleared=check([...changed,'absent']);
+  assert.deepEqual(history(cleared),{row:0,state:'absent',records:[]});
+  assert.deepEqual(cleared.entries,[]);
+  const removed={event:'removed',name:0};
+  assert.deepEqual(check([...changed,removed],{}, {},'empty').entries,[after]);
+  assert.deepEqual(check(['absent',old,removed,hidden]).entries,[]);
+  assert.equal(history(check(['absent',old,removed,'allocation_failed'])).state,'absent');
+  assert.deepEqual(check(['gap','absent',next]).entries,[after]);
+
+  for (const uncertain of [check([]),check([old]),check(['absent',removed]),check([...linked,'gap',next]),
+    check(['absent',old,{...next,name:null}]),check(['absent',{...old,atMs:null}]),
+    check(linked,{}, {aging:null}),check(linked,{}, {aging:{nowMs:2000}}),
+    check(changed,{ageExempt:null},boundary),check(linked,{filterName:null})]) {
+    assert.equal(uncertain.stage,'unknown');
+    assert.equal(uncertain.entries,null);
+    assert.equal(uncertain.driver,null);
+  }
+  const missing=check(linked,{currentName:null,currentChannel:null});
+  assert.equal(first(missing).matchesCurrentName,null);
+  assert.equal(first(missing).matchesCurrentChannel,null);
+  assert.equal(history(check(['gap'])).records,null);
+  assert.equal(history(check(linked,{}, {aging:null})).state,'unknown');
+  // Uncertain membership cannot affect a confirmed name mismatch.
+  assert.deepEqual(check(changed,{filterName:1,ageExempt:null},boundary).entries,[after]);
+  assert.deepEqual(check(linked,{nameLengths:[32],currentName:0},{aging:null},'empty').entries,[]);
+  // Dispatch and truncation still belong to the original selector.
+  for (const out of [check(changed,{}, {},'listed'),check(changed,{}, {},'unlisted'),
+    check(changed,{}, {rrmFilter:true,eventHandler:true}),check(changed,{}, {radioMode:'skip'}),
+    check(changed,{}, {scan:'unavailable'})]) assert.equal(out.driverPath.histories,undefined);
+  const rows=[...Array(106).fill({nameBytes:1}),{...base,events:changed}];
+  const prefix=check([],{}, {scan:rows},'empty');
+  assert.equal(prefix.stage,'scan_limit');
+  assert.equal(prefix.entries.length,107);
+  assert.deepEqual(prefix.entries.at(-1),before);
+  assert.equal(history(prefix).row,106);
+
+  const bad={status:'unsupported'};
+  for (const patch of [{origin:'same_ap'},{events:null},{nameLengths:[0]},{nameLengths:[6,33]},
+    {nameLengths:Array(17).fill(1)},{currentChannel:0},{currentName:2},{filterName:secret},{ageExempt:1}])
+    assert.deepEqual(check(linked,patch),bad);
+  for (const event of [null,{},'scan',{event:'beacon'},{event:'removed'},{...removed,channel:36},
+    {...old,atMs:-1},{...next,name:2},{...old,atMs:0x100000000},
+    {...old,countryPresent:false},{...old,rssi:-129},{...old,frequency:65536},{...next,channelInfo:1}])
+    assert.deepEqual(check(['absent',event]),bad);
+  assert.deepEqual(check(Array(17).fill('gap')),bad);
+  for (const aging of [{limitMs:201000},{limitMs:-1},{nowMs:0.5},{nowMs:0x100000000},{clock:secret}])
+    assert.deepEqual(check(linked,{}, {aging}),bad);
+  assert.deepEqual(check([],{}, {scan:[...Array(127).fill({}),{...base,events:changed}]}),bad);
+  const invalid=plan([],{}, {scan:[...rows,{...base,events:['gap',{...old,ssid:secret}]}]});
+  const refused=run(command,JSON.stringify(invalid));
+  assert.equal(refused.status,2);
+  assert.deepEqual(JSON.parse(refused.stdout),bad);
+}
+
 function driverRequests(run,secret,build,replay) {
   const peer={origin:'other_ap',channel:36,nameBytes:6,sameName:true};
   const different={...peer,channel:40,sameName:false};
@@ -187,6 +337,7 @@ module.exports=function tests(run,secret,builds) {
   const history=(events,currentChannel)=>({origin:'other_ap',events,currentChannel});
   for (const build of ['xap3000gi-v1-20211209','xap3000gi-v2-20230209']) {
     driverRequests(run,secret,build,replay);
+    scanHistories(run,secret,build,replay);
     const trace=(events,current)=>replay({bsses:[history(events,current)]},build);
     // Allocation, a matching interface sample and a completed lookup
     // are independent. A late interface does not bind an old BSS.
