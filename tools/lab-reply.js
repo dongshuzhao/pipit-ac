@@ -150,6 +150,115 @@ function validScan(scan) {
   return bound<=128;
 }
 
+// One earlier opportunity to hear a peer. The serving radio's cache is a
+// separate observation, even if this attempt reached the link step.
+const includesPeer=x=>['includes','excludes'].includes(x);
+const coverageSources={
+  home:{sameChannel:flag},
+  startup_acs:{acsBusy:flag,reused:flag},
+  background_acs:{controlBits:x=>byte(x) && x<=7,stations:flag,acsBusy:flag,reused:flag},
+  acs_report:{acsBusy:flag},
+  cbs:{acsBusy:flag,resolved:flag,radar:flag},
+  beacon_measurement:{recent:flag,mode:x=>[0,1,2].includes(x)}
+};
+
+function validCoverage(c) {
+  if (typeof c?.source!=='string' || !Object.hasOwn(coverageSources,c.source)) return false;
+  const scan=c.source==='home'?{}:{
+    triggered:flag,prepared:x=>includesPeer(x) || x==='empty',
+    custom:x=>includesPeer(x) || x==='none',allowed:flag,
+    interfaces:x=>Array.isArray(x) && x.length>0 && x.length<=16 &&
+      x.every(v=>fields(v,{state:byte,substate:byte})),
+    apCac:flag,submitted:flag,completed:flag,visited:flag
+  };
+  return fields(c,{source:x=>x===c.source,sameRadio:flag,...coverageSources[c.source],...scan,
+    frame:x=>['beacon','probe','none'].includes(x),linked:flag});
+}
+
+// Ordinary scan serialization checks all virtual interfaces on the radio.
+// The driver's separate "is up" predicate also accepts (4,14).
+function interfaceAllowsScan({state,substate}) {
+  if (state==null || (state===3 && substate==null)) return null;
+  return state===0 || state===5 || (state===3 && substate===19);
+}
+
+function scanCoverage(c) {
+  const out={source:c.source,stage:'unknown',eligible:null,completed:null,
+    visited:null,frame:null,linked:null};
+  const blocked=stage=>({...out,stage,eligible:false});
+  if (c.sameRadio==null) return out;
+  if (!c.sameRadio) return blocked('other_radio');
+  if (c.source==='home') {
+    if (c.sameChannel==null) return out;
+    if (!c.sameChannel) return blocked('off_channel');
+    out.eligible=true;
+  } else {
+    if (c.triggered==null) return out;
+    if (!c.triggered) return blocked('not_triggered');
+    if (c.source==='background_acs') {
+      if (c.controlBits==null) return out;
+      // The station walk precedes dispatch, including mixed bit sets.
+      if (c.controlBits & 3) {
+        if (c.stations==null) return out;
+        return c.stations?blocked('stations_present'):{...out,stage:'other_control'};
+      }
+      if (!(c.controlBits & 4)) return blocked('no_control');
+    }
+    if (c.source==='beacon_measurement') {
+      if (c.recent==null) return out;
+      if (c.recent) return blocked('recent_measurement');
+      if (c.mode==null) return out;
+      if (c.mode===2) return blocked('table_mode');
+    } else {
+      if (c.acsBusy==null) return out;
+      if (c.acsBusy) return blocked('acs_busy');
+      if (c.source==='startup_acs' || c.source==='background_acs') {
+        if (c.reused==null) return out;
+        if (c.reused) return blocked('channel_reused');
+      }
+      if (c.source==='cbs') {
+        if (c.resolved==null) return out;
+        if (!c.resolved) return blocked('unresolved');
+        if (c.radar==null) return out;
+        if (c.radar) return blocked('radar');
+      }
+    }
+    // A custom list replaces the prepared list. It cannot revive an
+    // attempt that stopped before reaching the common scanner.
+    if (c.source!=='beacon_measurement') {
+      if (!c.prepared) return out;
+      if (c.prepared==='empty') return blocked('no_channels');
+    }
+    if (!c.custom) return out;
+    // The measurement path can use the common radio list if no custom
+    // list was installed. It has no AP-side single-channel prerequisite.
+    const list=c.custom==='none'?c.prepared:c.custom;
+    if (!list) return out;
+    if (list==='empty') return blocked('no_channels');
+    if (list==='excludes') return blocked('outside_list');
+    if (c.allowed==null) return out;
+    if (!c.allowed) return blocked('filtered');
+    const checks=c.interfaces?.map(interfaceAllowsScan);
+    if (checks?.includes(false)) return blocked('interface_state');
+    if (c.apCac===true) return blocked('cac_running');
+    if (!checks || checks.includes(null) || c.apCac==null) return out;
+    out.eligible=true;
+    if (c.submitted==null) return out;
+    if (!c.submitted) return {...out,stage:'not_submitted'};
+    // Completion gives no evidence of dwell on this particular channel.
+    out.completed=c.completed ?? null;
+    if (c.visited==null) return out;
+    out.visited=c.visited;
+    if (!c.visited) return {...out,stage:'not_visited'};
+  }
+  if (!c.frame) return out;
+  out.frame=c.frame;
+  if (c.frame==='none') return {...out,stage:'not_received'};
+  if (c.linked==null) return out;
+  out.linked=c.linked;
+  return {...out,stage:c.linked?'linked':'not_linked'};
+}
+
 function validDriverPath(path) {
   return fields(path,{
     hook:x=>['normal','action_blocked','inactive','no_peer','other_bss'].includes(x),
@@ -158,7 +267,7 @@ function validDriverPath(path) {
     servingBytes:nameBytes,requestedBytes:x=>nameBytes(x) && x>0,
     // Upper bound of the two reviewed builds' millisecond setter.
     aging:x=>fields(x,{nowMs:clockMs,limitMs:n=>clockMs(n) && n<=200999}),
-    scan:validScan
+    coverage:validCoverage,scan:validScan
   });
 }
 
@@ -186,6 +295,7 @@ function driverReply(path,trace,result) {
   // the iterator nor failing to start it is a completed empty selection.
   if (path.radioMode==='skip') return result('scan_skipped',null,'token_only_possible');
   trace.source='scan';
+  if (path.coverage) trace.coverage=scanCoverage(path.coverage);
   const unfiltered=trace.form==='empty' && path.radioMode==='direct';
   const length=unfiltered?0:named?path.requestedBytes:path.servingBytes;
   if (length!=null) trace.nameFilter=length===0?'none':named?'requested':'serving';

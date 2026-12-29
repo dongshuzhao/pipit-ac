@@ -3,6 +3,120 @@
 const assert=require('node:assert/strict');
 const {replayReply,limit}=require('../tools/lab-reply');
 
+function scanCoverage(run,secret,build,replay) {
+  const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6};
+  const plan=(coverage,patch={},request='omitted')=>({request,driverPath:{...path,coverage,...patch}});
+  const check=(...args)=>replay(plan(...args),build);
+  const home={source:'home',sameRadio:true,sameChannel:true,frame:'beacon',linked:true};
+  const common={sameRadio:true,triggered:true,prepared:'includes',custom:'none',allowed:true,
+    interfaces:[{state:3,substate:19}],apCac:false,submitted:true,visited:true,frame:'probe',linked:true};
+  const startup={...common,source:'startup_acs',acsBusy:false,reused:false};
+  const background={...startup,source:'background_acs',controlBits:4,stations:true};
+  const report={...common,source:'acs_report',acsBusy:false};
+  const cbs={...common,source:'cbs',acsBusy:false,resolved:true,radar:false};
+  const measurement={...common,source:'beacon_measurement',recent:false,mode:0};
+  const trace=c=>check(c).driverPath.coverage;
+  const row={origin:'other_ap',channel:40,nameBytes:6,sameName:true};
+  const entry={origin:'other_ap',channel:40,operatingClass:null};
+  const command=['roam-reply',build];
+  for (const attempt of [home,startup,background,report,cbs,measurement,{...measurement,mode:1}]) {
+    const out=check(attempt);
+    assert.deepEqual(out.driverPath.coverage,{source:attempt.source,stage:'linked',eligible:true,
+      completed:null,visited:attempt.visited ?? null,frame:attempt.frame,linked:true});
+    // Even a confirmed link does not tell us what survived until the walk.
+    assert.equal(out.stage,'unknown');
+    assert.equal(out.entries,null);
+    assert.equal(out.observedReply,null);
+    assert.equal(out.usablePeer,null);
+    for (const patch of [{sameRadio:null},{frame:null},{linked:null}])
+      assert.equal(trace({...attempt,...patch}).stage,'unknown');
+    for (const [patch,stage] of [[{sameRadio:false},'other_radio'],[{frame:'none'},'not_received'],
+      [{linked:false},'not_linked']]) assert.equal(trace({...attempt,...patch}).stage,stage);
+  }
+  assert.equal(trace({...home,sameChannel:false}).stage,'off_channel');
+  assert.equal(trace({...home,sameChannel:null}).eligible,null);
+  assert.equal(trace({...startup,reused:true}).stage,'channel_reused');
+  assert.equal(trace({...background,controlBits:0}).stage,'no_control');
+  for (const controlBits of [1,2,3,5,6,7]) {
+    const c={...background,controlBits};
+    assert.equal(trace(c).stage,'stations_present');
+    assert.equal(trace({...c,stations:false}).stage,'other_control');
+    assert.equal(trace({...c,stations:false}).eligible,null);
+    assert.equal(trace({...c,stations:null}).stage,'unknown');
+  }
+  assert.equal(trace({...background,stations:null}).stage,'linked');
+  assert.equal(trace({...cbs,resolved:false}).stage,'unresolved');
+  assert.equal(trace({...cbs,radar:true,custom:'includes'}).stage,'radar');
+  assert.equal(trace({...measurement,recent:true}).stage,'recent_measurement');
+  assert.equal(trace({...measurement,mode:2}).stage,'table_mode');
+  for (const c of [startup,background,report,cbs]) {
+    assert.equal(trace({...c,acsBusy:true}).stage,'acs_busy');
+    assert.equal(trace({...c,prepared:'empty',custom:'includes'}).stage,'no_channels');
+    assert.equal(trace({...c,prepared:null,custom:'includes'}).eligible,null);
+  }
+
+  for (const patch of [{triggered:null},{controlBits:null},{acsBusy:null},{reused:null},
+    {prepared:null},{custom:null},{allowed:null},{interfaces:null},{interfaces:[{}]},
+    {interfaces:[{state:3}]},{apCac:null}])
+    assert.equal(trace({...background,...patch}).eligible,null);
+  for (const [patch,stage] of [[{triggered:false},'not_triggered'],[{reused:true},'channel_reused'],
+    [{prepared:'excludes'},'outside_list'],[{custom:'excludes'},'outside_list'],[{allowed:false},'filtered'],
+    [{interfaces:[...common.interfaces,{state:4,substate:14}]},'interface_state'],
+    [{interfaces:[{state:3,substate:18},{}]},'interface_state'],[{apCac:true},'cac_running']]) {
+    const stopped=trace({...background,...patch});
+    assert.equal(stopped.stage,stage);
+    assert.equal(stopped.eligible,false);
+    assert.equal(stopped.linked,null);
+  }
+  assert.equal(trace({...background,prepared:'excludes',custom:'includes'}).stage,'linked');
+  assert.equal(trace({...cbs,interfaces:[{state:0},{state:5},...common.interfaces]}).stage,'linked');
+  assert.equal(trace({...measurement,prepared:null,custom:'includes'}).stage,'linked');
+  assert.equal(trace({...background,submitted:false}).stage,'not_submitted');
+  assert.equal(trace({...background,submitted:null}).stage,'unknown');
+  assert.equal(trace({...background,completed:true,visited:false}).stage,'not_visited');
+  assert.equal(trace({...background,completed:false}).stage,'linked');
+  const missing={...background,visited:null,completed:true};
+  assert.deepEqual(trace(missing),{source:'background_acs',stage:'unknown',eligible:true,
+    completed:true,visited:null,frame:null,linked:null});
+  assert.equal(check(missing).entries,null);
+  assert.deepEqual(check(missing,{scan:[]}).entries,[]);
+  assert.equal(check(missing,{scan:'unavailable'}).stage,'scan_unavailable');
+
+  // Compare the opportunity with independent evidence at selection time.
+  const history={origin:'other_ap',nameLengths:[6],filterName:0,ageExempt:true,
+    events:['absent',{event:'probe_linked',name:0,channel:40}]};
+  for (const form of ['omitted','empty']) {
+    const fixture=plan(background,{scan:[history]},form);
+    const found=replay(fixture,build);
+    assert.deepEqual(found.entries,[entry]);
+    assert.equal(found.driverPath.coverage.stage,'linked');
+    assert.equal(found.observedReply,null);
+    assert.equal(found.usablePeer,null);
+    const cli=run(command,JSON.stringify(fixture));
+    assert.equal(cli.status,0);
+    assert.deepEqual(JSON.parse(cli.stdout),found);
+    assert.deepEqual(check(home,{scan:[row]},form).entries,[entry]);
+    assert.deepEqual(check({...cbs,triggered:false},{scan:[row]},form).entries,[entry]);
+    assert.deepEqual(check(background,{scan:[{...row,sameName:false}]},form).entries,
+      form==='empty'?[entry]:[]);
+  }
+  for (const out of [check(background,{},'listed'),check(background,{},'unlisted'),
+    check(background,{rrmFilter:true}),check(background,{radioMode:'skip'})])
+    assert.equal(out.driverPath.coverage,undefined);
+  const bad={status:'unsupported'};
+  for (const c of [[],{},false,{source:null},{source:'neighbor_request'},{source:'constructor'},
+    {...home,completed:true},{...startup,stations:false},{...report,reused:false},{...cbs,radar:1},
+    {...measurement,mode:3},{...background,controlBits:8},{...background,prepared:'all'},
+    {...background,custom:'empty'},{...background,completed:1},{...home,frame:secret},
+    {...startup,interfaces:[]},{...startup,interfaces:Array(17).fill({})},{...startup,apCac:1},
+    {...startup,interfaces:[null]},{...startup,interfaces:[{state:256}]},
+    {...startup,interfaces:[{state:3,substate:-1}]},{...startup,interfaces:[{id:secret}]}])
+    assert.deepEqual(check(c),bad);
+  const rejected=run(command,JSON.stringify(plan({...home,bssid:secret},{},'listed')));
+  assert.equal(rejected.status,2);
+  assert.deepEqual(JSON.parse(rejected.stdout),bad);
+}
+
 function scanHistories(run,secret,build,replay) {
   const old={event:'beacon_linked',name:0,atMs:1000,frequency:5180,channel:36,countryPresent:true,classResult:115};
   const next={event:'probe_linked',name:0,atMs:1800,frequency:5200,channel:40,countryPresent:false};
@@ -338,6 +452,7 @@ module.exports=function tests(run,secret,builds) {
   for (const build of ['xap3000gi-v1-20211209','xap3000gi-v2-20230209']) {
     driverRequests(run,secret,build,replay);
     scanHistories(run,secret,build,replay);
+    scanCoverage(run,secret,build,replay);
     const trace=(events,current)=>replay({bsses:[history(events,current)]},build);
     // Allocation, a matching interface sample and a completed lookup
     // are independent. A late interface does not bind an old BSS.

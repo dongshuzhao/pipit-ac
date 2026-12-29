@@ -572,6 +572,38 @@ Two radio flags in this builder control name replacement and scan dispatch. The 
 
 **Inference for E41.** A scan entry could describe another wired AP without a [peer interface binding](#how-a-peer-bss-reaches-the-selector) in the named inventory. It could also be stale, local or on an incompatible WLAN. Neither this possibility nor an 88/89 steering selection proves usable peer discovery. The 1800-series drivers have a separate internal table path outside this comparison.
 
+### Can a serving radio hear a peer on another channel?
+
+**Both drivers have conditional paths to scan while an AP interface is active.** A station on that radio vetoes some timer branches. Other branches can reach scan submission without that check. We have no evidence of routine off-channel coverage with clients under wired FIT control. A plain Neighbor Request reads existing results on the [scan branch](#omitted-and-empty-ssid-elements). It does not schedule any of the scans below.
+
+| Wired FIT TL-XAP3000GI-PoE | Startup and in-service firmware evidence | Receive and reply evidence | E41 |
+| --- | --- | --- | --- |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Traced automatic channel selection (ACS), background timer, CBS and Beacon Measurement through scan preparation and submission guards | Traced management delivery, radio lookup, scan insertion and the reply iterator on that radio | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently confirmed the same triggers, station check, channel lists and filters. This build also lists 155. | Independently matched the receive callback and per-radio cache index to the reply walk | Untested |
+
+**Startup.** In AP mode an automatic channel request in `wlan_set_channel` can enter `wlan_autoselect_find_infra_bss_channel`. A resolved fixed channel takes the direct set path. An already-up interface normally skips this automatic start unless a separate radio flag is set. `wlan_cfg80211_do_acs` can also reach selection through `wlan_cfg80211_start_acs_scan` or report an existing channel. Ordinary ACS can reuse another AP interface's channel on the same radio. Even an observed startup scan says little about what the radio hears after clients associate.
+
+**While serving clients**
+
+| Trigger | Conditions on both builds |
+| --- | --- |
+| Background ACS timer | `ieee80211_acs_init` starts with the timer disabled and control flags clear. Both stock radio setup scripts read `acs_bkscanen`, `acs_scanintvl` and `acs_ctrlflags` conditionally. Once enabled, timer work can call `osif_acs_bk_scantimer_fn`. It needs an active interface, a clear radio guard and an AP interface. |
+| Timer dispatch | Either of the two lowest control bits causes a station walk across interfaces first. Any station hit stops this attempt, even with bit value 4 also set. With no hit the low bits select other paths, including possible interface shutdown or HT40 coexistence work. With **both low bits clear and value 4 set**, the callback can request ordinary ACS without the station walk. Channel reuse and busy checks still apply. |
+| Separate ACS report | `wlan_acs_start_scan_report` can bypass ordinary channel reuse and use a supplied list. Invocation on a serving FIT AP is unverified. The station-mode periodic scan timer does not establish an AP timer. |
+| CBS background cycle | CBS initializes disabled. When enabled, the setter, AP interface start or channel setup can reach `wlan_bk_scan`. It selects an AP interface. `ieee80211_cbs_event` needs the appropriate cycle state and free ACS context. It can schedule one frequency at a time with later events advancing or retrying. No equivalent station veto was found here. |
+| Separate Beacon Measurement request | Category 5 action 0, measurement type 5, can reach `ieee80211_rrm_recv_beacon_req` if the RRM path is available and free. A nonzero previous RRM tick less than 60,000 ms old suppresses a new scan. Otherwise modes 0 and 1 can reach `ieee80211_rrm_scan_start`. Table mode skips it. In AP mode the desired PHY sets band flags. The single-channel setup belongs to another mode. A requested channel alone cannot establish coverage. |
+
+**Which channels can reach the scanner**
+
+1. Ordinary ACS needs a free selection context, viable candidates and a nonempty scan list. The frequencies to visit can differ from the channels eligible for final AP operation. Preparation uses supplied channel restrictions or the radio's current regulatory list, with band, mode and channel lookup checks. For CBS, `ieee80211_acs_api_prepare` prefers a nonempty user list over the radio list. An unresolved or radar-marked channel is skipped in that cycle.
+2. ACS, the initial CBS launch and the measurement path can call `ucfg_scan_flush_results` on the radio **before** a start succeeds. Check the effect separately. `wlan_ucfg_scan_start` can stop for missing context, connection or roaming state. `wlan_scan_start` and the queued `scm_scan_start_req` check scan permission.
+3. A nonempty radio-specific custom list **replaces** the request list. Without either list the common scanner can derive one from current regulatory channels. Depending on scan type, list and policy, DFS and non-occupancy checks can remove frequencies. An empty final list stops before serialization.
+4. The ordinary scan rules registered with `wlan_serialization_request` can still block this list. `mlme_scan_serialization_comp_info_cb` checks the radio's virtual interfaces. `wlan_vdev_mlme_is_scan_allowed` accepts states 0 and 5, or state 3 with substate 19. The last pair also passes `wlan_vdev_is_up`. State 4 with substate 14 passes the up check alone. One disallowed interface can block the radio. A separate rule checks a running AP channel availability check (CAC) on 5 GHz. These findings cover the normal scan type initialized here, outside the special type 4 exception. Acceptance and activation still precede `tgt_scan_start`. A target completion event cannot confirm a visit to any one channel.
+
+**Where an actual result goes.** The management receive path through `ol_ath_mgmt_handler` can dispatch to `tgt_mgmt_txrx_rx_frame_handler`. The registered beacon and probe-response callback queues work separately from scan events. `__scm_handle_bcn_probe` looks up the physical radio from receive metadata. A [successful insertion](#scan-cache-after-a-peer-change) uses the same radio-indexed database that `ieee80211_send_neighbor_resp` walks via `wlan_vap_get_pdev` and `ucfg_scan_db_iterate` **if the receiving radio serves the request**. No transfer from a different radio was established.
+
+**Inference for E41.** A peer on the serving channel could be learned without going off channel. For a different channel, establish an actual visit, delivery of the peer's frame on that radio, insertion and a surviving eligible row separately. Neither a Join flag, registration or telemetry for 155/156, nor an 88/89 steering decision supplies these observations. The effective FIT settings, dwell, service continuity and [matched client reply](testing.md#neighbor-reports-across-channels) remain unknown.
+
 ### Scan cache after a peer change
 
 **A channel change can replace a row. A visible rename can leave two rows for one BSSID.** These are static findings for ordinary infrastructure BSSes on the [driver scan path](#omitted-and-empty-ssid-elements). The [named service inventory](#how-a-peer-bss-reaches-the-selector) has separate records and aging. The Join flags and a successful WLAN edit cannot establish cache freshness.
@@ -679,10 +711,49 @@ Expect `scan_complete` with two entries and classes 0 and 115. Change only `requ
 | `rrmFilter`, `eventHandler` | With the filter set, supply true for a registered wireless event callback or false for no listener. A missing observation is unknown. Neither case runs the scan builder. |
 | `frameAllocated`, `radioMode` | With the filter clear, supply management buffer allocation success and the observed pair of radio flags as `direct`, `restore` or `skip` per the table above. |
 | `servingBytes`, `requestedBytes` | Stored serving name length (0–32), or the requested length (1–32) for a named bypass. Use byte lengths, with ordinary nonzero first bytes for nonempty names. A zero-length filter skips name comparison. |
+| `coverage` | Optional [earlier opportunity to hear one peer](#replay-channel-coverage). Independent of the cache walk. |
 | `scan` | Up to 128 synthetic rows in callback order as post-aging snapshots or [cache histories](#replay-a-scan-cache-history). `[]` confirms a completed empty walk. `"unavailable"` confirms the iterator failed before visiting any row. Leave a missing or incomplete sample unknown. |
 | Each scan row | `nameBytes` is 0–32. `sameName` compares bytes with the effective filter at equal length. Optional `origin` and `channel` describe the record independently. If `countryPresent` is true, `classResult` can supply a synthetic regulatory result. Omit it when unknown. An absent Country element leaves class zero. |
 
 The output `driverPath` separates the original form, parsed name source and scan filter. `scan_limit` retains the prefix. `scan_skipped` and `scan_unavailable` leave `entries` null, even if a token-only submission is possible. `scan_complete` with `entries:[]` records a completed empty selection. No result supplies an observed reply or proves a usable peer.
+
+### Replay channel coverage
+
+On either XAP3000GI build, compare [an earlier scan attempt](#can-a-serving-radio-hear-a-peer-on-another-channel) with an independent cache sample. This synthetic example includes a scan completion but leaves the visit and the cache unknown.
+
+```sh
+node tools/lab.js roam-reply xap3000gi-v2-20230209 <<'JSON'
+{
+  "request":"omitted",
+  "driverPath":{
+    "hook":"normal", "rrmFilter":false, "frameAllocated":true,
+    "radioMode":"direct", "servingBytes":6,
+    "coverage":{
+      "source":"background_acs", "sameRadio":true, "triggered":true,
+      "controlBits":4, "stations":true, "acsBusy":false, "reused":false,
+      "prepared":"includes", "custom":"none", "allowed":true,
+      "interfaces":[{"state":3,"substate":19}], "apCac":false,
+      "submitted":true, "completed":true
+    }
+  }
+}
+JSON
+```
+
+Expect `driverPath.coverage.eligible:true`, `completed:true`, `stage:"unknown"` and top-level `entries:null`. Add `"visited":true, "frame":"probe", "linked":true` inside `coverage` for a confirmed synthetic link. The selection stays unknown until you supply `driverPath.scan` separately. Try a [cache history](#replay-a-scan-cache-history) and then change only `controlBits` to 5. The station check stops the new attempt. An independently retained row can still qualify.
+
+| Input inside `coverage` | Synthetic evidence |
+| --- | --- |
+| `source`, `sameRadio` | Choose one source below. Compare the receiving or scanning radio with the radio serving the request. A different radio stops this comparison. |
+| `home` | Supply `sameChannel` for ordinary reception on the home channel. Omit all scan controls. |
+| `startup_acs`, `background_acs`, `acs_report`, `cbs` | Supply `acsBusy`. The first two also take `reused` for an existing channel used without a scan. For the timer supply the three low `controlBits` (0–7) and `stations` for a station hit where checked. `other_control` leaves eligibility unknown. For one CBS step supply `resolved` and `radar` for the candidate frequency. |
+| `beacon_measurement` | Supply `recent` for the RRM tick check and `mode` 0, 1 or 2. This requires a separate measurement event. |
+| All scan sources | `triggered` records entry into the relevant path after its initial enable and context checks. Use false for a confirmed non-start such as a disabled timer. `prepared` is `includes` or `excludes` for the peer frequency in the initial list, or `empty` for failed list preparation. `custom` is `none`, `includes` or `excludes`. For a measurement without a custom list supply the radio fallback list comparison in `prepared`. |
+| Submission checks | `allowed` means the frequency survives the remaining scan filters. Supply `interfaces` as a complete synthetic set of 1–16 virtual interface states on this radio and `apCac` for the running AP CAC check. Leave missing states unknown. The size bound is for the fixture. |
+| Scan progress | `eligible` describes this opportunity only. Supply target submission `submitted`, scan completion `completed` and a confirmed channel visit `visited` independently. A link can precede completion. |
+| Any source | `frame` is `beacon`, `probe` or `none` for a confirmed miss. `linked` records insertion success or failure. Leave missing observations out. A stop or unknown prerequisite prevents credit for later steps. |
+
+The comparison runs only on the scan branch. It never adds or clears a row, starts a scan or sets `observedReply` or `usablePeer`. Top-level `scan_complete` describes completion of the **cache walk**.
 
 ### Replay a scan cache history
 

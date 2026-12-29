@@ -256,6 +256,8 @@ Run `node tests/lab.js` for the [Neighbor Report reply rehearsal](roaming.md#reh
 
 [Compare request forms offline](roaming.md#compare-request-forms-offline) with identical scan rows. Change only the SSID element form, then vary the radio flags. Check name filtering, missing Country elements, lists above five, the space limit and the separate event branch. Confirm that a rejected named event leaves the scan unused.
 
+[Replay channel coverage](roaming.md#replay-channel-coverage) for each XAP3000GI build. Compare home reception, startup reuse and an in-service attempt with clients. Vary the timer bits, CBS channel check, list replacement and final filter. Verify a completed scan with no visit evidence leaves reception unknown. Check a link without a cache sample and an independently retained row after a blocked scan.
+
 [Replay the scan cache](roaming.md#replay-a-scan-cache-history) on each XAP3000GI build. Compare same-name replacement with a visible rename, a hidden update and a failed allocation. Check the last millisecond before expiry, equality, an exempt group, a confirmed removal and a gap. Verify the independent comparisons never choose the reply entries.
 
 Run the [BTM rehearsal](roaming.md#rehearse-a-btm-request) for each reviewed XAP3000GI build. Check the three-entry limit, a different receiving AP, disabled v, missing station support and overlapping work. Compare refusal, no delivered status and acceptance. Expect two possible retry branches even with both local removal switches off. Check a failed resubmission, a queued timeout and a completed reset before dispatch. A late status cannot revive idle work. `node tests/lab.js` also exercises [radio shortlist matching](roaming.md#reading-the-counters) separately. Expect a new dialog after a matched refusal to count once, no match on a late or mismatched response and no listed move for an unlisted target.
@@ -306,6 +308,15 @@ Use a named request as the control. On the same client and serving BSS, record a
 - Use [`neighborReport.byRequest`](roaming.md#reading-the-counters) to separate matched token-only replies, serving-only lists and alternatives for each form. Keep unmatched requests and missing observations distinct. A local event, empty selection or driver submission cannot establish a matched reply.
 - For each alternative, verify physical ownership, WLAN compatibility, exact channel and operating class independently. Record stale or zero classes and incompatible entries even when the BSSID is current. An empty request can return a BSSID that belongs to another WLAN.
 - On the [two reviewed XAP3000GI builds](roaming.md#omitted-and-empty-ssid-elements), compare any independently observed service event, driver callback, scan cache and response in order. Record cache age and Country element availability where known. A list above five, a missing reply or the SSID form alone cannot identify the dispatch path. Leave unseen steps unknown.
+
+### Neighbor Reports across channels
+
+E41 remains **untested**. In an authorized two-AP wired trial, use ordinary AP behavior and passive observations. Do not force a scan or enable a background mode for this comparison.
+
+1. Record the exact builds, serving radio, home channel and second AP's independently verified radio, channel and WLAN. Compare a same-channel control with a peer on a different channel in the same band where authorized. Keep the serving BSS and client fixed. Distinguish the other physical AP from another radio on either unit.
+2. Separate startup selection or reuse from the period with an associated client and continued service. Record relative times for any independently established [scan trigger](roaming.md#can-a-serving-radio-hear-a-peer-on-another-channel), effective list, actual visit and return. Record service gaps. A completion or 155/156 event cannot confirm which frequencies the serving radio visited.
+3. Distinguish the peer transmitting from the serving radio receiving its beacon or probe response. A separate monitor seeing that frame, or another radio caching it, cannot confirm receipt on the serving radio. Where observable, record insertion there, any intervening flush and the surviving entry. Leave unobserved steps unknown.
+4. Repeat the [supported request forms](#compare-neighbor-request-forms) and match each reply independently. A peer still listed from startup cannot demonstrate in-service learning. Use the [peer change comparison](#neighbor-reports-after-a-peer-change) to distinguish an older listing from a new one. Require a current usable alternative on the second AP for E41.
 
 ### Neighbor Reports after a peer change
 
