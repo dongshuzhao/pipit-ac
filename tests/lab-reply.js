@@ -638,6 +638,182 @@ function scanSubelements(run,secret,build,replay) {
   assert.deepEqual(JSON.parse(invalid.stdout),bad);
 }
 
+function scanMeasurements(run,secret,build,replay) {
+  const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6};
+  const plan=(measurements,scan,request='omitted',patch={})=>
+    ({request,driverPath:{...path,measurements,scan,...patch}});
+  const check=(...args)=>replay(plan(...args),build);
+  const lci={length:4,type:8},civic={length:6,type:11},other={length:16,type:5};
+  const short={length:3,type:8};
+  const enabled={rttResponder:true,lciEnabled:true};
+  const absent={civicPresent:false},present={civicPresent:true,civicLength:9};
+  const report=(type,length)=>({id:39,type,length});
+  const a=report(8,32),b=report(11,9),c=report(11,19);
+  const peer={nameBytes:6,sameName:true,origin:'other_ap',channel:36};
+  const rows=Array.from({length:108},(_,i)=>({...peer,channel:i%2?40:36}));
+  const args=['roam-reply',build];
+  for (const form of ['omitted','empty']) {
+    const plain=check(undefined,rows,form);
+    assert.equal(plain.entries.length,107);
+    assert.equal(plain.stage,'scan_limit');
+    assert.equal(plain.driverPath.measurements,undefined);
+
+    // Independent constants for the same ordered 108 eligible rows.
+    // Include repeated types, the two-slot cutoff and a short first IE.
+    for (const [elements,data,requiredBytes,entryBytes,count,remainingBytes,reports] of [
+      [[],{},24,23,107,11,[]],
+      [[short],{},24,23,107,11,[]],
+      [[lci],{},58,57,43,21,[a]],
+      [[civic],absent,35,34,72,24,[b]],
+      [[civic],present,96,44,55,52,[c]],
+      [[civic],{civicPresent:true,civicLength:0},96,35,68,92,[report(11,10)]],
+      [[civic],{civicPresent:true,civicLength:60},96,95,26,2,[report(11,70)]],
+      [[other],{},29,28,88,8,[report(5,3)]],
+      [[lci,civic],absent,69,68,36,24,[a,b]],
+      [[short,civic,lci,other],present,130,78,31,54,[c,a]],
+      [[lci,lci,civic],{},92,91,27,15,[a,a]],
+      [[civic,civic],present,168,65,36,132,[c,c]]
+    ]) {
+      const m={elements,...data,...enabled};
+      const out=check(m,rows,form);
+      assert.equal(out.stage,'scan_limit');
+      assert.equal(out.driver,'entries_possible');
+      assert.equal(out.observedReply,null);
+      assert.equal(out.usablePeer,null);
+      assert.equal(out.entries.length,count);
+      const subelements=[...plainScan().subelements,...reports];
+      for (const [i,e] of out.entries.entries()) {
+        assert.equal(e.channel,rows[i].channel);
+        assert.equal(e.length,entryBytes-2);
+        assert.deepEqual(e.subelements,subelements);
+      }
+      const appendServing=reports.length>0;
+      const servingEntry=appendServing?{origin:'receiver',channel:null,operatingClass:null,
+        length:entryBytes-2,subelements}:null;
+      assert.deepEqual(out.driverPath.measurements,{types:reports.map(r=>r.type),requiredBytes,
+        entryBytes,remainingBytes,appendServing,servingEntry});
+      assert(remainingBytes<requiredBytes && remainingBytes+entryBytes>=requiredBytes);
+      // The last row fits at equality in the 44-byte case. A skipped
+      // row never consumes room or stops the walk.
+      const prefix=[...rows.slice(0,count),{nameBytes:32}];
+      const exact=check(m,prefix,form);
+      assert.equal(exact.stage,'scan_complete');
+      assert.deepEqual(exact.entries,out.entries);
+      const next=check(m,[...prefix,rows[count],{}],form);
+      assert.equal(next.stage,'scan_limit');
+      assert.deepEqual(next.entries,out.entries);
+      const disabled=check({...m,rttResponder:false},rows,form);
+      assert.deepEqual(disabled.entries,out.entries);
+      assert.equal(disabled.driverPath.measurements.appendServing,false);
+    }
+  }
+
+  // A serving append is a separate final write. The matching cache
+  // entry, another local BSS and the peer all keep their positions.
+  const m={elements:[lci],...enabled};
+  const origins=['receiver','same_ap','other_ap'];
+  const list=origins.map(origin=>({...peer,origin,channel:origin==='same_ap'?1:36}));
+  const all=check(m,list);
+  assert.deepEqual(all.entries.map(e=>e.origin),origins);
+  const serving=all.driverPath.measurements.servingEntry;
+  assert.equal(serving.origin,'receiver');
+  assert.equal(serving.channel,null);
+  assert.equal(all.entries[0].channel,36);
+  assert.equal(all.entries[1].channel,1);
+  const cli=run(args,JSON.stringify(plan(m,list)));
+  assert.equal(cli.status,0);
+  assert.deepEqual(JSON.parse(cli.stdout),all);
+  const different=[{...peer,sameName:false}];
+  assert.deepEqual(check(m,different).entries,[]);
+  assert.equal(check(m,different,'empty').entries.length,1);
+  assert.deepEqual(check(m,different,'empty',{radioMode:'restore'}).entries,[]);
+
+  // The gate needs either location flag, independent of retained type.
+  for (const [patch,append] of [
+    [{rttResponder:true,lcrEnabled:true},true],
+    [{rttResponder:true,lciEnabled:true},true],
+    [{rttResponder:true,lcrEnabled:false,lciEnabled:false},false],
+    [{lciEnabled:false,lcrEnabled:false},false],[{rttResponder:false},false],
+    [{rttResponder:true,lciEnabled:false},null],[{lcrEnabled:true},null],[{},null]
+  ]) {
+    const options={elements:[lci],...patch};
+    for (const [scan,radioMode,stage] of [[[],'direct','scan_complete'],
+      ['unavailable','direct','scan_unavailable'],[list,'skip','scan_skipped']]) {
+      const out=check(options,scan,'omitted',{radioMode});
+      assert.equal(out.stage,stage);
+      assert.deepEqual(out.entries,stage==='scan_complete'?[]:null);
+      assert.equal(out.driver,append==null?null:append?'entries_possible':'token_only_possible');
+      assert.equal(out.driverPath.measurements.appendServing,append);
+      assert.deepEqual(out.driverPath.measurements.servingEntry,append?serving:null);
+      assert.equal(out.driverPath.measurements.remainingBytes,2472);
+    }
+  }
+  const uncertain=check({elements:[lci]},[peer]);
+  assert.equal(uncertain.entries.length,1);
+  assert.equal(uncertain.driver,'entries_possible');
+  assert.equal(uncertain.driverPath.measurements.appendServing,null);
+  const missing=check({...m,elements:[civic],civicPresent:true},[peer]);
+  assert.equal(missing.driverPath.measurements.requiredBytes,96);
+  assert.equal(missing.driverPath.measurements.entryBytes,null);
+  // A confirmed empty walk needs no size calculation. The flags can
+  // still establish the append without establishing its length.
+  const partial=check({...m,elements:[civic]},[]);
+  assert.deepEqual(partial.entries,[]);
+  assert.equal(partial.driverPath.measurements.requiredBytes,null);
+  assert.equal(partial.driverPath.measurements.appendServing,true);
+  assert.equal(partial.driverPath.measurements.servingEntry.length,null);
+  assert.deepEqual(partial.driverPath.measurements.servingEntry.subelements.at(-1),report(11,null));
+  for (const incomplete of [null,{}, {elements:null},{elements:[{}]},{elements:[{length:4}]},
+    {elements:[civic]},{elements:[civic],civicPresent:true}]) {
+    const out=check(incomplete,[peer]);
+    assert.equal(out.stage,'unknown');
+    assert.equal(out.entries,null);
+    assert.equal(out.driver,null);
+  }
+  for (const patch of [{hook:null},{rrmFilter:null},{frameAllocated:null},{radioMode:null},
+    {scan:null},{scan:[{}]}]) {
+    const out=check(m,list,'empty',patch);
+    assert.equal(out.stage,'unknown');
+    assert.equal(out.driverPath.measurements?.appendServing ?? null,null);
+    assert.equal(out.driver,null);
+  }
+  for (const [patch,stage] of [[{hook:'inactive'},'inactive'],[{hook:'action_blocked'},'action_blocked'],
+    [{frameAllocated:false},'no_frame'],[{rrmFilter:true,eventHandler:true},'wireless_event'],
+    [{rrmFilter:true,eventHandler:false},'no_listener']]) {
+    const stopped=check(m,list,'empty',patch);
+    assert.equal(stopped.stage,stage);
+    assert.equal(stopped.driverPath.measurements,undefined);
+    assert.equal(stopped.driver,null);
+  }
+  for (const form of ['listed','unlisted']) {
+    assert.deepEqual(check(m,list,form),check(undefined,list,form));
+    for (const hook of ['other_bss','no_peer']) {
+      const bypass=check(m,list,form,{hook,requestedBytes:6});
+      assert.equal(bypass.driverPath.source,'scan');
+      assert.deepEqual(bypass.entries,all.entries);
+      assert.deepEqual(bypass.driverPath.measurements.servingEntry,serving);
+    }
+  }
+
+  // No standalone measurement action, opaque content or location data.
+  const bad={status:'unsupported'};
+  assert.deepEqual(check(m,list,'beacon'),bad);
+  assert.deepEqual(check({...m,elements:[{length:0},{length:2},lci]},list),all);
+  assert.deepEqual(check({...m,elements:Array(8).fill(lci)},list),
+    check({...m,elements:[lci,lci]},list));
+  for (const patch of [{elements:Array(9).fill(lci)},{elements:'beacon'},{elements:[null]},
+    {elements:[{length:2,type:5}]},{elements:[{length:256}]},{elements:[{length:4,type:-1}]},
+    {elements:[{length:4,type:256}]},{elements:[{length:4,type:secret}]},
+    {rttResponder:1},{lciEnabled:'yes'},{lcrEnabled:1},{civicPresent:'yes'},
+    {civicLength:0},{...absent,civicLength:1},{...present,civicLength:61},
+    {...present,civicLength:-1},{...present,civicLength:0.5},{location:secret}])
+    assert.deepEqual(check({...m,...patch},list),bad);
+  const invalid={...m,elements:[lci,lci,{...other,token:secret}]};
+  const failed=run(args,JSON.stringify(plan(invalid,list)));
+  assert.equal(failed.status,2);
+  assert.deepEqual(JSON.parse(failed.stdout),bad);
+}
+
 function driverRequests(run,secret,build,replay) {
   const peer={origin:'other_ap',channel:36,nameBytes:6,sameName:true};
   const different={...peer,channel:40,sameName:false};
@@ -824,6 +1000,7 @@ module.exports=function tests(run,secret,builds) {
     driverRequests(run,secret,build,replay);
     scanDescriptions(run,secret,build,replay);
     scanSubelements(run,secret,build,replay);
+    scanMeasurements(run,secret,build,replay);
     scanHistories(run,secret,build,replay);
     scanCoverage(run,secret,build,replay);
     const trace=(events,current)=>replay({bsses:[history(events,current)]},build);

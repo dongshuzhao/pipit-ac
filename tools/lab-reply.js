@@ -157,7 +157,7 @@ function matchesInfo({known,set},current) {
   return known===0xffffffff?true:null;
 }
 
-// Plain scan entries always carry these two subelements in this order.
+// Scan entries always start with these two subelements in this order.
 // The shared preference starts at zero and the iterator never changes it.
 const wide={id:6,length:3};
 const preference={id:3,length:1,preference:0};
@@ -245,12 +245,13 @@ function checkBandwidth({channel,operatingClass},d,table,bandwidth) {
   return checks;
 }
 
-function scanEntry(row) {
+function reportEntry(row,layout) {
   const d=row.description;
   const bandwidth=scanBandwidth(d);
   const entry={origin:row.origin ?? null,channel:row.channel ?? null,
     operatingClass:row.countryPresent===false?0:row.classResult ?? null,
-    length:scanLength,subelements:[bandwidth,{...preference}]};
+    length:layout.entryBytes==null?null:layout.entryBytes-2,
+    subelements:[bandwidth,{...preference},...layout.reports]};
   if (!d) return entry;
   const table=classTable(d);
   if (row.countryPresent===true) entry.operatingClass=scanClass(table,d);
@@ -532,6 +533,53 @@ function scanCoverage(c) {
   return {...out,stage:c.linked?'linked':'not_linked'};
 }
 
+// Only length and type of complete element 38 bodies inside a Neighbor
+// Request. Validate even the elements the second parser will skip.
+function validMeasurements(m) {
+  return fields(m,{
+    elements:x=>Array.isArray(x) && x.length<=8 && x.every(e=>
+      fields(e,{length:byte,type:byte}) && (e.length==null || e.length>=3 || e.type==null)),
+    rttResponder:flag,lciEnabled:flag,lcrEnabled:flag,
+    civicPresent:flag,civicLength:n=>byte(n) && n<=60
+  }) && (m.civicLength==null || m.civicPresent===true);
+}
+
+// Additional bytes checked and written, including the report header.
+// These two writers start with no co-located list in the LCI report.
+function reportSizes(type,m) {
+  if (type==null) return [null,null];
+  if (type===8) return [34,34];
+  if (type!==11) return [5,5];
+  if (m.civicPresent==null) return [null,null];
+  if (!m.civicPresent) return [11,11];
+  return [72,m.civicLength==null?null:12+m.civicLength];
+}
+
+// The scan callback checks room for one row, then subtracts the actual
+// emitted size. It makes no advance reservation for the serving BSS.
+function measurementLayout(m={elements:[]}) {
+  if (!m?.elements) return null;
+  const reports=[];
+  let requiredBytes=24,entryBytes=2+scanLength;
+  for (const {length,type} of m.elements) {
+    if (reports.length===2) break;
+    if (length==null) return null;
+    if (length<4) continue;
+    const [check,used]=reportSizes(type,m);
+    requiredBytes=requiredBytes==null || check==null?null:requiredBytes+check;
+    entryBytes=entryBytes==null || used==null?null:entryBytes+used;
+    reports.push({id:39,type:type ?? null,length:used==null?null:used-2});
+  }
+  return {reports,requiredBytes,entryBytes};
+}
+
+function servingAppend(m,reports) {
+  if (!reports.length || m.rttResponder===false ||
+      (m.lciEnabled===false && m.lcrEnabled===false)) return false;
+  if (m.rttResponder && (m.lciEnabled || m.lcrEnabled)) return true;
+  return null;
+}
+
 function validDriverPath(path) {
   return fields(path,{
     hook:x=>['normal','action_blocked','inactive','no_peer','other_bss'].includes(x),
@@ -539,11 +587,11 @@ function validDriverPath(path) {
     radioMode:x=>['direct','restore','skip'].includes(x),
     servingBytes:nameBytes,requestedBytes:x=>nameBytes(x) && x>0,
     aging:x=>fields(x,ageLimits),
-    coverage:validCoverage,scan:validScan
+    measurements:validMeasurements,coverage:validCoverage,scan:validScan
   });
 }
 
-// Plain requests only. The scan callback reads the filter's first byte.
+// The scan callback reads the filter's first byte.
 // For ordinary nonempty names the fixture supplies length and byte equality.
 function driverReply(path,trace,result) {
   if (!path.hook) return result('unknown');
@@ -563,15 +611,35 @@ function driverReply(path,trace,result) {
   if (path.frameAllocated==null) return result('unknown');
   if (!path.frameAllocated) return result('no_frame');
   if (!path.radioMode) return result('unknown');
+  const layout=measurementLayout(path.measurements);
+  if (!layout) return result('unknown');
+  let remaining=2472;
+  if (path.measurements) trace.measurements={
+    types:layout.reports.map(r=>r.type),requiredBytes:layout.requiredBytes,
+    entryBytes:layout.entryBytes,remainingBytes:null,appendServing:null,servingEntry:null
+  };
+  // The final local writer runs after the walk, including early returns.
+  // Keep its entry separate from a cached row with the same origin.
+  function finishScan(stage,entries=null) {
+    const append=servingAppend(path.measurements,layout.reports);
+    if (trace.measurements) {
+      trace.measurements.remainingBytes=remaining;
+      trace.measurements.appendServing=append;
+      if (append) trace.measurements.servingEntry=reportEntry({origin:'receiver'},layout);
+    }
+    const driver=entries?.length || append?'entries_possible':
+      append===false?'token_only_possible':null;
+    return result(stage,entries,driver);
+  }
   // The action header and dialog token already exist. Neither skipping
   // the iterator nor failing to start it is a completed empty selection.
-  if (path.radioMode==='skip') return result('scan_skipped',null,'token_only_possible');
+  if (path.radioMode==='skip') return finishScan('scan_skipped');
   trace.source='scan';
   if (path.coverage) trace.coverage=scanCoverage(path.coverage);
   const unfiltered=trace.form==='empty' && path.radioMode==='direct';
   const length=unfiltered?0:named?path.requestedBytes:path.servingBytes;
   if (length!=null) trace.nameFilter=length===0?'none':named?'requested':'serving';
-  if (path.scan==='unavailable') return result('scan_unavailable',null,'token_only_possible');
+  if (path.scan==='unavailable') return finishScan('scan_unavailable');
   if (!path.scan) return result('unknown');
   const entries=[],histories=[];
   const rows=path.scan.flatMap((row,index)=>{
@@ -581,7 +649,6 @@ function driverReply(path,trace,result) {
     return history.rows;
   });
   if (histories.length) trace.histories=histories;
-  let remaining=2472;
   for (const row of rows) {
     if (row.nameBytes===0 || row.nameBytes===32 || length===32) continue;
     if (length>0 && row.sameName===false) continue;
@@ -591,13 +658,12 @@ function driverReply(path,trace,result) {
       if (row.sameName==null) return result('unknown');
     }
     if (row.uncertain) return result('unknown');
-    // The plain builder reserves 24 bytes but advances by 23. The first
-    // eligible entry without room stops iteration and keeps the prefix.
-    if (remaining<24) return result('scan_limit',entries,'entries_possible');
-    entries.push(scanEntry(row));
-    remaining-=2+scanLength;
+    if (layout.requiredBytes==null || layout.entryBytes==null) return result('unknown');
+    if (remaining<layout.requiredBytes) return finishScan('scan_limit',entries);
+    entries.push(reportEntry(row,layout));
+    remaining-=layout.entryBytes;
   }
-  return result('scan_complete',entries,entries.length?'entries_possible':'token_only_possible');
+  return finishScan('scan_complete',entries);
 }
 
 // One anonymous BSSID on one other device. These are completed local

@@ -309,11 +309,20 @@ Record these [checklist results](checklist.md#first-stable-release) as separate 
 
 ### Compare Neighbor Request forms
 
-Use a named request as the control. On the same client and serving BSS, record an explicit zero-length SSID element and an omitted element in separate trials where supported. Verify the actual element form privately. Keep requests with additional measurements separate. Mark forms the client cannot generate untested.
+Use a named request as the control. On the same client and serving BSS, record an explicit zero-length SSID element and an omitted element in separate trials where supported. Verify the actual element form privately. [Compare requests with embedded measurements](#compare-embedded-measurement-requests) in separate trials. Mark forms the client cannot generate untested.
 
 - Use [`neighborReport.byRequest`](roaming.md#reading-the-counters) to separate matched token-only replies, serving-only lists and alternatives for each form. Keep unmatched requests and missing observations distinct. A local event, empty selection or driver submission cannot establish a matched reply.
 - For each alternative, [check the peer description](#check-the-peer-description-in-element-52) independently. An empty request can return a BSSID that belongs to another WLAN.
 - On the [two reviewed XAP3000GI builds](roaming.md#omitted-and-empty-ssid-elements), compare any independently observed service event, driver callback, scan cache and response in order. Record cache age and Country element availability where known. A list above five, a missing reply or the SSID form alone cannot identify the dispatch path. Leave unseen steps unknown.
+
+### Compare embedded Measurement Requests
+
+E41 remains **untested**. Run [the synthetic comparisons](roaming.md#replay-measurement-requests-offline) first. In a separately authorized wired trial, use only ordinary client requests supported by the devices. Keep all frames, tokens, identifiers and location data private.
+
+1. On the same serving BSS, compare a plain request with the same SSID form carrying Measurement Request elements (38). Keep omitted, zero-length and named controls separate. A standalone Beacon Measurement action is a different trial. Match each response to the original client, BSS and dialog. Mark missing or unsupported trials unknown.
+2. For each matched response, check the [retained slots and space calculation](roaming.md#measurement-requests-inside-a-neighbor-request) privately. Compare the number, order and lengths of Measurement Reports (39) after bandwidth and preference in each element 52. `roam-air` counts additional subelements as `extra`. It cannot identify their types or distinguish these trials within one SSID group.
+3. With independent evidence of the ordered eligible cache rows, check the last included and first omitted peer. Keep changes in cache membership, order or name filtering separate from a space stop. Without that evidence leave the cause unknown. A shorter list cannot establish peer loss.
+4. Check the responder and location flags independently where observable. Compare a possible final serving entry with any cached serving row, another radio on the same unit and the second wired AP. A last or repeated serving BSSID alone cannot prove the append. Verify the second AP's current [peer description](#check-the-peer-description-in-element-52) and usability separately. Report only counts, comparisons and evidence gaps.
 
 ### Check the peer description in element 52
 

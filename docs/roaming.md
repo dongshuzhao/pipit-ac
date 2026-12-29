@@ -567,10 +567,43 @@ Two radio flags in this builder control name replacement and scan dispatch. The 
 
 1. `ieee80211_fill_nrinfo` first accepts stored SSID lengths **1–31 bytes**. Zero and 32 are skipped even without a name comparison. A nonzero first filter byte requires matching length and equal bytes. A zero first byte bypasses only that comparison. An empty request alone cannot establish wildcard behavior.
 2. The callback builds [element 52 from the cached row](#how-the-scan-cache-describes-a-peer). It has no separate check for the receiving BSSID, physical owner, security compatibility or live service on the peer.
-3. For plain requests without measurement elements the builder starts with 2,472 bytes, requires 24 free bytes for the next eligible entry and writes 23 including the IE header. After 107 such entries the next eligible row stops the walk. This bound follows from the builder alone. Actual cache occupancy remains unknown. Extra measurement requests can change the space calculation and, under additional flags, append the serving BSS itself.
+3. For plain requests without measurement elements the builder starts with 2,472 bytes, requires 24 free bytes for the next eligible entry and writes 23 including the IE header. After 107 such entries the next eligible row stops the walk. This bound follows from the builder alone. Actual cache occupancy remains unknown. [Embedded Measurement Requests](#measurement-requests-inside-a-neighbor-request) change the space calculation and, under additional flags, append the serving BSS itself.
 4. The caller continues with the accumulated prefix even when iteration stops. A completed empty walk, a skipped walk and a failure to start the iterator can each leave only the token after the action header on the plain path. None proves an actual transmission, a matched reply or silence.
 
 **Inference for E41.** A scan entry could describe another wired AP without a [peer interface binding](#how-a-peer-bss-reaches-the-selector) in the named inventory. It could also be stale, local or on an incompatible WLAN. Neither this possibility nor an 88/89 steering selection proves usable peer discovery. The 1800-series drivers have a separate internal table path outside this comparison.
+
+### Measurement Requests inside a Neighbor Request
+
+**Each retained request adds a report to every selected row.** This can cut the list short without changing the name filter or cache. A separate check can add the serving BSS last. These findings come from the wired FIT driver paths. Join settings, runtime flags and actual replies need separate evidence.
+
+| TL-XAP3000GI-PoE | Firmware evidence | E41 |
+| --- | --- | --- |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Traced the second parser, two retained slots, scan room check, report sizes and post-scan serving writer. | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently traced the same limits, type branches, local flags and write order. | Untested |
+
+**Dispatch and retention.** In category 5 action 4, the [normal named event](#omitted-and-empty-ssid-elements) still goes to the service. Its inventory has a separate five-entry limit. Only the second parser in `ieee80211_recv_neighbor_req` handles these measurements here. This includes omitted and empty SSID elements and the named bypass. With the RRM filter set it forwards the event instead of running this builder. Allocation failure stops the builder.
+
+Among complete Measurement Request elements (38), the parser takes the first **two** with a body of at least four bytes, in order. Shorter elements use no slot. Repeats count. It keeps the token, mode, type and fourth byte of each. The type selects the size branch. The fourth byte and further request content do not filter these scan entries. A **standalone** Radio Measurement Request (category 5 action 0) goes to `ieee80211_recv_radio_measurement_req`. Its Beacon Measurement handler is separate. A retained type 5 inside action 4 takes the generic branch below.
+
+**Room for peers.** After the name check, `ieee80211_fill_nrinfo` tests the remaining scan budget against 24 bytes plus the checks below. Equality passes. It deducts the actual element length including the header, starting at 23 bytes plus the writes below. `ieee80211_add_nr_ie` writes [bandwidth and zero preference](#wide-bandwidth-and-candidate-preference) first, then one Measurement Report (39) per retained slot in order. Each report copies that slot's token, mode and type. All sizes below include the two-byte report header.
+
+| Retained slot | Extra bytes required | Extra bytes written | Maximum cached rows if this is the only slot |
+| --- | ---: | ---: | ---: |
+| None | 0 | 0 | 107 |
+| Type 8, location configuration information (LCI) | 34 | 34 | 43 |
+| Type 11, civic location (LCR), data absent | 11 | 11 | 72 |
+| Type 11, civic data present | 72 | 12 + `n` | 55 for `n` = 9 |
+| Any other type | 5 | 5 | 88 |
+
+Both the cached and serving writers start with an empty co-located list. LCI availability changes content without changing the 34-byte size here. For LCR, `num_ap_lcr` selects the branch. When nonzero the writer copies four bytes plus the stored length byte's value `n`. The counter is in zero-initialized storage. No ordinary stock wired path populating this data was confirmed. Keep its actual state unknown without an independent observation.
+
+Add the costs of both retained slots. For example, type 8 followed by type 11 with confirmed absent civic data requires 69 bytes and uses 68 per row. From 2,472 bytes, 36 eligible rows leave 24. The next eligible row stops the walk. Filtered rows cost nothing. These are builder limits assuming stable inputs, independent of actual cache occupancy.
+
+**Serving BSS last.** `ieee80211_send_neighbor_resp` checks for at least one retained request, **RTT responder enabled** and **either LCI or LCR enabled** on the VAP. The flag need not correspond to the retained type. The RTT and location branches of `ieee80211_ucfg_setparam` and `ieee80211_ucfg_rtt_params` identify the flags. They also feed Extended Capabilities bits 70, 15 and 14 respectively. An advertisement alone cannot establish their values at request time.
+
+The check follows the scan, including a stopped, failed or skipped walk. When it passes, the local writer takes the serving BSS and current interface channel, uses the same report sequence and writes after the accumulated prefix. It neither reserves scan room in advance nor repeats the scan room check or deduplicates a cached serving row. This describes the append attempt only. Final delivery and client use remain unverified.
+
+[Replay the cutoffs](#replay-measurement-requests-offline) and [compare matched trials for E41](testing.md#compare-embedded-measurement-requests). A serving BSSID can occur in the cache, in the final write or in both. Another radio on that same unit still cannot establish a second physical AP.
 
 ### How the scan cache describes a peer
 
@@ -786,7 +819,7 @@ JSON
 
 ### Compare request forms offline
 
-On the two [XAP3000GI builds](#omitted-and-empty-ssid-elements), supply `driverPath` for a plain request with at most one SSID element and no additional measurements. Without it, `empty` and `omitted` still return `outside_common_path`. That result leaves the driver branch unresolved.
+On the two [XAP3000GI builds](#omitted-and-empty-ssid-elements), supply `driverPath` for a request with at most one SSID element. Start with the plain case below. To compare additional elements, use [the measurement replay](#replay-measurement-requests-offline). Without it, `empty` and `omitted` still return `outside_common_path`. That result leaves the driver branch unresolved.
 
 ```sh
 node tools/lab.js roam-reply xap3000gi-v2-20230209 <<'JSON'
@@ -815,10 +848,43 @@ Expect `scan_complete` with two entries and classes 0 and 115. Change only `requ
 | `frameAllocated`, `radioMode` | With the filter clear, supply management buffer allocation success and the observed pair of radio flags as `direct`, `restore` or `skip` per the table above. |
 | `servingBytes`, `requestedBytes` | Stored serving name length (0–32), or the requested length (1–32) for a named bypass. Use byte lengths, with ordinary nonzero first bytes for nonempty names. A zero-length filter skips name comparison. |
 | `coverage` | Optional [earlier opportunity to hear one peer](#replay-channel-coverage). Independent of the cache walk. |
+| `measurements` | Optional [ordered element lengths, types and local flags](#replay-measurement-requests-offline) for the driver builder. The normal named service ignores these. |
 | `scan` | Up to 128 synthetic rows in callback order as post-aging snapshots or [cache histories](#replay-a-scan-cache-history). `[]` confirms a completed empty walk. `"unavailable"` confirms the iterator failed before visiting any row. Leave a missing or incomplete sample unknown. |
 | Each scan row | `nameBytes` is 0–32. `sameName` compares bytes with the effective filter at equal length. Optional `origin` and `channel` describe the record independently. If `countryPresent` is true, `classResult` can supply a synthetic regulatory result. Omit it when unknown or when using the [field comparison](#compare-a-scan-description-offline). An absent Country element leaves class zero. |
 
 The output `driverPath` separates the original form, parsed name source and scan filter. `scan_limit` retains the prefix. `scan_skipped` and `scan_unavailable` leave `entries` null, even if a token-only submission is possible. `scan_complete` with `entries:[]` records a completed empty selection. No result supplies an observed reply or proves a usable peer.
+
+### Replay measurement requests offline
+
+Use the same `driverPath.scan` for each comparison on `xap3000gi-v1-20211209` and `xap3000gi-v2-20230209`. Omitting `measurements` models a plain request. Supply it only for [Measurement Requests inside a Neighbor Request](#measurement-requests-inside-a-neighbor-request). Use synthetic lengths and flags only.
+
+```sh
+node tools/lab.js roam-reply xap3000gi-v1-20211209 <<'JSON'
+{
+  "request":"omitted",
+  "driverPath":{
+    "hook":"normal", "rrmFilter":false, "frameAllocated":true,
+    "radioMode":"direct", "servingBytes":6,
+    "measurements":{
+      "elements":[{"type":8,"length":4},{"type":11,"length":6}],
+      "rttResponder":true, "lciEnabled":true, "civicPresent":false
+    },
+    "scan":[
+      {"nameBytes":6,"sameName":true,"origin":"receiver","channel":36},
+      {"nameBytes":6,"sameName":true,"origin":"same_ap","channel":1},
+      {"nameBytes":6,"sameName":true,"origin":"other_ap","channel":36}
+    ]
+  }
+}
+JSON
+```
+
+Expect three cached `entries` in order. Under `driverPath.measurements`, `types` is `[8,11]`, `requiredBytes` is 69 and `entryBytes` is 68. The scan leaves 2,268 bytes in `remainingBytes`. `appendServing` is true and `servingEntry` represents the separate final write, outside that count and budget. Its channel and class remain unknown. Both cached and appended entries declare length 66 with reports of length 32 and 9 after the two plain subelements.
+
+- `elements` lists up to eight complete element 38 bodies in order. Supply the body `length` and `type` as byte counts and codes. A body shorter than three bytes cannot supply a type. Eight is a fixture bound. The parser keeps only the first two bodies at least four bytes long. Unknown length before the cutoff leaves parsing unresolved. Never supply tokens, names, coordinates or report content.
+- Supply `civicPresent` independently of the enable flags. False means confirmed absence. When true, supply `civicLength` for the stored length byte. The fixture covers 0–60 so that four bytes plus this length fit within the reviewed 72-byte check including report overhead. Larger cases are unsupported. A missing size leaves a dependent selection unknown.
+- Repeat with `empty`, then change `rttResponder` to false. The cached prefix stays fixed. Only the append disappears. With `rttResponder` true and both `lciEnabled` and `lcrEnabled` unknown, `appendServing` stays null. A completed empty walk can still have an append. A skipped or unavailable walk keeps `entries` null.
+- Run `node tests/lab.js` for [the boundary fixtures](../tests/lab-reply.js). With the same 108 eligible rows the example retains 36. Delete `measurements` for 107. With just type 11, `civicPresent` true and `civicLength` 9, row 55 meets the 96-byte check exactly, uses 44 bytes and leaves 52. Row 56 stops the walk. The output never establishes a matched reply or peer usability.
 
 ### Compare a scan description offline
 
@@ -1348,7 +1414,7 @@ Two counters count **replies**. `allEntriesMatch` requires a nonempty list with 
 
 A wrong payload length contained within an entry leaves the dialog readable. A truncated header, overrun or short base makes the entire frame malformed and breaks pending correlations. No partial result survives from that frame. The reader keeps fixed-size totals and applies its [frame limits](#correlation-limits) independently of the 107-entry plain writer bound. It exports no per-entry values or identifiers.
 
-The counts exclude other top-level elements from the comparison. Even full agreement cannot identify firmware, the dispatch path, a second physical AP or a usable peer. [Verify the peer privately for E41](testing.md#check-the-peer-description-in-element-52).
+The counts exclude other top-level elements from the comparison. For [requests with measurements](testing.md#compare-embedded-measurement-requests), even a correctly formed Measurement Report (39) counts as `extra` here. Even full agreement cannot identify firmware, the dispatch path, a second physical AP or a usable peer. [Verify the peer privately for E41](testing.md#check-the-peer-description-in-element-52).
 
 ### Capture frequency evidence
 
