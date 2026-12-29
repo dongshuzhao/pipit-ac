@@ -3,6 +3,7 @@
 #include "capabilities.hpp"
 #include "events.hpp"
 #include "history.hpp"
+#include "journal.hpp"
 #include <functional>
 struct ManagedConfig {
   set<string> slots;
@@ -102,7 +103,8 @@ struct Controller {
   map<string, Client> clients;
   map<string, string> aliases;
   long lastReboot = -1;
-  deque<J> events;
+  using Log = EventJournal;
+  Log journal;
   // Local consumers receive only bindings that qualify for associations().
   function<void(J)> publish;
   uint64_t sequence = 0;
@@ -114,10 +116,12 @@ struct Controller {
       publish(move(data));
     }
   }
-  void retire(const string &addr, Client &c, const char *reason) {
-    if (c.mapped && c.generation)
-      changed({{"type","leave"}, {"reason",reason}, {"mac",addr},
+  void retire(const string &addr, Client &c, Log::Kind why) {
+    if (c.mapped && c.generation) {
+      journal.add(why, c.owner, addr, c.service);
+      changed({{"type","leave"}, {"reason",Log::leaveReason(why)}, {"mac",addr},
                {"ap",c.owner}, {"slot",c.service}, {"generation",c.generation}});
+    }
     c.mapped = false;
     c.generation = 0;
   }
@@ -202,11 +206,12 @@ struct Controller {
       throw;
     }
   }
-  void event(string id, string title) {
-    events.push_back(
-        {{"time", time(nullptr)}, {"identity", id}, {"title", title}});
-    if (events.size() > 40)
-      events.pop_front();
+  void commandFailure(const string &id, const Session &s) {
+    auto kind = s.lastCode == -2 ? Log::Timeout : s.lastCode == -1 ? Log::BadResult : Log::Rejected;
+    auto op = s.operation == "provision" ? Log::Provision : s.operation == "led" ? Log::Indicator :
+              s.operation == "reboot" ? Log::Restart : s.operation == "reset" ? Log::Reset : Log::None;
+    journal.add(kind, id, {}, op == Log::Provision ? val(s.provisionFailure,"slot") : "", op).value =
+        s.lastCode;
   }
   const J &capabilities(const AP &a) const {
     if (a.online() && !a.session->joinReport.is_null())
@@ -341,10 +346,19 @@ struct Controller {
   string statusLine(size_t limit, time_t wall = time(nullptr)) {
     string line = "{\"devices\":[";
     auto metadata = status(&line, limit, wall);
-    line += ']';
+    line += "],";
+    journal.recent(metadata, &line);
     appendFields(line, metadata);
     line += "}\n";
     require(line.size() <= limit, "Response too large");
+    return line;
+  }
+  string eventLine(const J &request) const {
+    string line = "{";
+    auto metadata = journal.page(request, instance, &line);
+    appendFields(line, metadata);
+    line += "}\n";
+    require(line.size() <= Log::maxPageBytes, "Response too large");
     return line;
   }
   // Append fields to a JSON object that already has an array member.
@@ -628,12 +642,15 @@ struct Controller {
             {"instance", instance},
             {"sessions", sessions},
             {"profiles", names},
-            {"events", events},
+            {"journal", journal.summary()},
             {"countries", countries},
             {"counters",
              {{"discovery_requests", requests},
               {"discovery_responses", responses}}}};
-    if (!line) result["devices"] = move(devices);
+    if (!line) {
+      result["devices"] = move(devices);
+      journal.recent(result);
+    }
     return result;
   }
   Nets recoverySlots(const AP &a, Nets old, const Nets &desired,
@@ -828,7 +845,10 @@ struct Controller {
     }
   };
   J call(const J &r, time_t wall = time(nullptr)) {
-    string op = val(r, "method"), id = val(r, "identity"), v = val(r, "value");
+    string op = val(r, "method");
+    if (op == "events")
+      return journal.page(r, instance);
+    string id = val(r, "identity"), v = val(r, "value");
     if (op == "status")
       return status(nullptr, 0, wall);
     if (op == "preview") {
@@ -896,8 +916,9 @@ struct Controller {
       if (seconds) {
         require(blocks.size() < 256 || blocks.count(id), "Temporary block limit reached");
         blocks[id] = Clock::now() + chrono::seconds(seconds);
-      } else
-        blocks.erase(id);
+        journal.add(Log::Block, {}, id);
+      } else if (blocks.erase(id))
+        journal.add(Log::Unblock, {}, id);
       recheckAdmissions();
       return {{"ok", true}};
     }
@@ -918,6 +939,7 @@ struct Controller {
         else
           next[id] = v;
         commit(aliases, move(next));
+        journal.add(Log::ClientName, {}, id);
         return {{"ok", true}};
       }
     }
@@ -1011,7 +1033,7 @@ struct Controller {
       } else
         throw runtime_error("Unknown action or missing confirmation");
     }
-    event(id, op);
+    journal.action(id, op);
     return {{"ok", true}};
   }
   // A binding belongs to one live AP session and configured endpoint.
@@ -1022,7 +1044,7 @@ struct Controller {
       if (c.owner == id && c.heard) {
         c.heard = 0;
         c.left = nowSec();
-        retire(addr, c, "invalidated");
+        retire(addr, c, Log::Invalidated);
       }
   }
   void station(const string &id, const StationEvent &e) {
@@ -1045,7 +1067,7 @@ struct Controller {
       if (it != clients.end() && it->second.owner == id &&
           it->second.service == service && !it->second.left) {
         it->second.left = nowSec();
-        retire(addr, it->second, "departure");
+        retire(addr, it->second, Log::Departure);
       }
       return;
     }
@@ -1072,7 +1094,7 @@ struct Controller {
     if (!joining && ((c.heard && moved) ||
                      (c.left && (c.heard || nowSec() - c.left < 120))))
       return;
-    const bool wasActive = c.mapped && c.generation && c.heard && !c.left;
+    const bool wasActive = c.confirmed();
     const auto previous = c.generation;
     Nets nets;
     if (joining) {
@@ -1083,12 +1105,22 @@ struct Controller {
         // An observing or still-provisioning peer cannot take ownership
         // from a different AP with a confirmed mapping.
         if (c.owner != id) return;
-        retire(addr, c, "unmapped");
+        retire(addr, c, Log::Unmapped);
       }
     }
-    if (!c.heard || moved || c.left) {
-      event(addr,
-            (wasActive && moved ? "Moved to " : "Connected to ") + id + " " + service);
+    const bool fresh = !c.heard || moved || c.left;
+    if (joining && nets.count(service) && (!wasActive || moved)) {
+      auto &record = journal.add(wasActive ? Log::Move : Log::Join, id, addr, service);
+      if (wasActive) {
+        record.previousAP = Log::Address(c.owner);
+        record.previousSlot = Log::Slot(c.service);
+      }
+    } else if (joining && !nets.count(service) && (fresh || !c.generation)) {
+      journal.add(Log::Report, id, addr, service);
+    } else if (!joining && fresh) {
+      journal.add(Log::Sample, id, addr, service);
+    }
+    if (fresh) {
       Client next;
       if (wasActive && moved && nets.count(service)) {
         next.previousAP = c.owner;
@@ -1122,7 +1154,7 @@ struct Controller {
       bool weak = cfg.monitor && e.radio >= 1 && e.radio <= 2 &&
                   e.rssi <= cfg.warn[e.radio - 1];
       if (weak && !c.weak)
-        event(addr, "Weak signal on " + id);
+        journal.add(Log::Weak, id, addr, service).value = e.rssi.get<int>();
       c.weak = weak;
       c.rssi = e.rssi;
       c.signalAt = nowSec();
@@ -1165,14 +1197,12 @@ struct Controller {
         } catch (const runtime_error &) {
           // Packet dispatch closes the session. Keep the reason visible
           // without writing again or exposing the local state path.
-          event(id, "WLAN deletion acknowledged but not saved");
-          events.back()["slot"] = removed;
+          journal.add(Log::DeleteUnsaved, id, {}, removed);
           throw;
         }
       });
       if (prior == "pending" && s.result == "failed")
-        event(id, "AP rejected " + s.operation + " (" + to_string(s.lastCode) +
-                      ")");
+        commandFailure(id, s);
       return;
     }
     if (t == 18) {
@@ -1221,29 +1251,34 @@ struct Controller {
     }
     Rules local;
     bool resolved = false;
-    auto refuse = [&](const StationEvent &e) {
+    auto refusal = [&](const StationEvent &e) {
       if (a.driver == "probe")
-        return false;
+        return Log::None;
       if (declined(e.addr))
-        return true;
+        return blocks.count(e.addr) ? Log::TemporaryBlock : Log::ControllerList;
       if (cfg.rules.empty())
-        return false;
+        return Log::None;
       if (!resolved) {
         cfg.merge(a.profiles, id, a.minute, &local);
         resolved = true;
       }
       auto rule = local.find(slot(e.radio, e.network));
-      return rule != local.end() && rule->second->declines(e.addr, minute);
+      if (rule == local.end() || !rule->second->declines(e.addr, minute))
+        return Log::None;
+      return rule->second->window.open(minute) ? Log::WirelessList : Log::ClosedWindow;
     };
     vector<Session::Cached::Admission> decisions;
     vector<StationEvent> newJoins;
     unsigned newRefusals = 0;
     TriggerLookup sources{*this, id, {}};
     EventBatch batch(m, [&](const StationEvent &e) {
-      bool allowed = !refuse(e);
+      auto reason = refusal(e);
+      bool allowed = reason == Log::None;
+      bool decisionChanged = !retry;
       bool recorded = false;
       if (retry) {
         const auto &old = retry->admissions.at(decisions.size());
+        decisionChanged = allowed != old.allowed;
         recorded = old.recorded;
         if (allowed && !recorded) {
           auto client = clients.find(e.addr);
@@ -1252,6 +1287,11 @@ struct Controller {
         }
         if (!allowed && old.allowed) ++newRefusals;
       }
+      // Validated single-link decisions only. A Probe has no admission
+      // reply. A cached replay is evidence only if the decision changed.
+      if (decisionChanged && a.driver != "probe")
+        journal.add(allowed ? Log::Allowed : Log::Refused, id, e.addr,
+                    slot(e.radio, e.network), reason);
       decisions.push_back({allowed, recorded || allowed});
       return !allowed;
     }, retry ? NeighborReports::SourceCheck{} : ref(sources));
@@ -1301,7 +1341,8 @@ struct Controller {
       a.scheduleRetry = 0;
       s.phase = "run";
       s.started = true;
-      event(id, "Joined (" + a.driver + ")");
+      journal.add(Log::Joined, id, {}, {}, a.driver == "modern" ? Log::Modern :
+                  a.driver == "legacy" ? Log::Legacy : Log::Probe);
       if (a.driver == "probe") {
         s.result = "observing";
         return;
@@ -1310,7 +1351,7 @@ struct Controller {
         s.operation = "provision";
         s.result = s.provisionResult = "failed";
         s.provisionFailure = {{"step", "width_unverified"}, {"completed", 0}};
-        event(id, "160 MHz needs a matching join report");
+        journal.add(Log::WidthUnverified, id);
         return;
       }
       apply(id, {}, cfg.merge(a.profiles, id, a.minute), true);
@@ -1406,21 +1447,21 @@ struct Controller {
     try {
       commit(lastReboot, day);
     } catch (const exception &) {
-      event("", "Scheduled reboot deferred (state write failed)");
+      journal.add(Log::RebootDeferred);
       return;
     }
     for (auto &[id, a] : aps)
       if (a.adopted && a.driver != "probe") {
         if (!a.online() || !a.session->started || !a.session->q.empty()) {
-          event(id, "Scheduled reboot skipped (offline or busy)");
+          journal.add(Log::RebootSkipped, id);
           continue;
         }
         try {
           a.session->start({msg(17, 0)}, "reboot");
           invalidate(id);
-          event(id, "Scheduled reboot requested");
+          journal.add(Log::RebootRequested, id);
         } catch (...) {
-          event(id, "Scheduled reboot failed");
+          journal.add(Log::RebootFailed, id);
         }
       }
   }
@@ -1443,11 +1484,11 @@ struct Controller {
       try {
         apply(id, before, after, false);
       } catch (const exception &) {
-        event(id, "WLAN schedule deferred");
+        journal.add(Log::ScheduleDeferred, id);
         a.scheduleRetry = now + 30;
         return;
       }
-      event(id, "WLAN schedule changed");
+      journal.add(Log::ScheduleChanged, id);
     }
     a.minute = minute;
     a.scheduleRetry = 0;
@@ -1459,7 +1500,7 @@ struct Controller {
       if (a.session && (!a.session->last || now - a.session->last > 120)) {
         a.closeSession("timeout");
         invalidate(id);
-        event(id, "Session closed");
+        journal.add(Log::Closed, id);
       }
     scheduled(wall);
     int minute = Window::current(wall);
@@ -1475,13 +1516,13 @@ struct Controller {
           auto previous = a.session->result;
           a.session->tick();
           if (previous != "timed_out" && a.session->result == "timed_out")
-            event(it->first, "Timeout during " + a.session->operation);
+            commandFailure(it->first, *a.session);
         } catch (...) {
           a.closeSession("handshake");
         }
         if (!a.session) {
           invalidate(it->first);
-          event(it->first, "Session closed");
+          journal.add(Log::Closed, it->first);
         }
       }
       ++it;
@@ -1490,10 +1531,9 @@ struct Controller {
       auto &c = it->second;
       if (c.heard && !c.left && now - c.heard >= 120) {
         c.left = c.heard + 120;
-        retire(it->first, c, "expired");
+        retire(it->first, c, Log::Expired);
       }
       if (c.heard && c.left && now - c.left >= cfg.grace) {
-        event(it->first, "Disconnected");
         c.heard = 0;
       }
       if (!c.heard && now - c.left > cfg.retention * 86400L)

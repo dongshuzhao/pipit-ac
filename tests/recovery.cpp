@@ -1558,6 +1558,67 @@ void schedules(const string &path) {
   require(!a.scheduleRetry && s.q.empty() && !ap.count(added), "stale opening");
   cout << "Overnight schedule and clock jumps passed" << endl;
 }
+// Alternate two real controller bindings so the entire retained window
+// contains moves, the largest ordinary rows. Keep watches independent.
+void journalHistory(const string &path) {
+  using Log = EventJournal;
+  auto cfg = config(network(first,"Office A"),network(stale,"Office B"));
+  Controller ac(cfg,path,"");
+  const string other = "02:00:00:00:00:02", client = "02:00:00:00:00:03";
+  for (auto &who : {id,other}) {
+    auto &a = ac.aps[who];
+    a.info = {{"identity",who}};
+    a.adopted = true;
+    a.driver = who == id ? "legacy" : "modern";
+    auto &s = connectAP(ac,who);
+    s.remote.ss_family = AF_INET;
+    s.started = s.configured = true;
+    s.last = nowSec();
+  }
+  J request = {{"method","events"}};
+  require(ac.call(request).at("events").empty(), "nonempty new journal");
+  ac.station(id,{Evidence::Join,client,1,1});
+  ac.station(id,{Evidence::Join,client,1,1});
+  require(ac.sequence == 2 && ac.journal.retained() == 1, "refresh logged as join");
+  for (size_t i = 0; i < Log::capacity; ++i)
+    ac.station(i%2 ? id : other,{Evidence::Join,client,1,i%2 ? 1 : 2});
+  string wire = ac.eventLine(request);
+  J page = J::parse(wire);
+  require(page == ac.call(request) && page.at("events").size() == 64 &&
+          page.at("evicted") == 1 && page.at("oldest") == 2 && page.at("newest") == 1025 &&
+          wire.size() <= Log::maxPageBytes && wire.find("Office") == string::npos &&
+          wire.find("example-only") == string::npos, "move page size, contents or order");
+  for (size_t i = 0; i < Log::pageLimit; ++i) {
+    auto &row = page.at("events").at(i);
+    require(row.at("code") == "client.move" && row.at("sequence") == 1025-i &&
+            row.at("client") == client && row.at("ap") == (i%2 ? other : id) &&
+            row.at("previous_ap") == (i%2 ? id : other) &&
+            row.at("slot") == (i%2 ? stale : first) &&
+            row.at("previous_slot") == (i%2 ? first : stale), "move lost prior binding");
+  }
+  auto status = J::parse(ac.statusLine(ControlPeers::limit));
+  auto &recent = status.at("events");
+  require(recent.size() == 40 && recent == ac.status().at("events") &&
+          recent.dump().size() <= 8192 && ac.sequence == 1026, "recent history diverged");
+  // A stale owner cannot end a new binding. Expiry is a distinct reason,
+  // and neither the grace interval nor a late departure should log it again.
+  ac.station(other,{Evidence::Leave,client,1,2});
+  auto &c = ac.clients.at(client);
+  c.heard = nowSec()-121;
+  ac.tick();
+  ac.station(id,{Evidence::Leave,client,1,1});
+  c.left = nowSec()-ac.cfg.grace-1;
+  ac.tick();
+  auto expired = ac.call(request);
+  require(expired.at("newest") == 1026 && ac.sequence == 1027 &&
+          expired.at("events").front().at("code") == "client.expired" &&
+          expired.at("events").front().at("reason") == "expired" &&
+          !fs::exists(path), "missing or duplicate expiry");
+  cout << "Event journal passed: record " << sizeof(Log::Record) << ", ring "
+       << sizeof(Log::Ring) << ", bookkeeping " << sizeof(Log) << ", move page "
+       << wire.size() << " (string capacity " << wire.capacity() << "), recent "
+       << recent.dump().size() << " bytes" << endl;
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1566,6 +1627,7 @@ int main(int argc, char **argv) {
     string path = string(argv[1]) + "/fixture.json";
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
     if (argc == 3) {
+      journalHistory(path);
       neighborBounds();
       triggerSources(path);
       for (auto driver : {"legacy","modern","probe"}) dispatchTypes(path,driver);

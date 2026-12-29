@@ -7,6 +7,7 @@ Use one repository named **pipit-ac** and release the controller and web app tog
 | [pipit-ac/src/protocol.hpp](../pipit-ac/src/protocol.hpp) | Validate configuration, merge profiles and encode AP settings |
 | [pipit-ac/src/session.hpp](../pipit-ac/src/session.hpp) | DTLS, control fragments, response cache and command queue |
 | [pipit-ac/src/events.hpp](../pipit-ac/src/events.hpp) | Decode vendor messages into station observations |
+| [pipit-ac/src/journal.hpp](../pipit-ac/src/journal.hpp) | Retain typed controller, AP and client events in RAM and render the requested rows |
 | [pipit-ac/src/controller.hpp](../pipit-ac/src/controller.hpp) | Device state, station ownership, configuration and actions |
 | [pipit-ac/src/control.hpp](../pipit-ac/src/control.hpp) | Bounded local requests, replies and watch queues |
 | [pipit-ac/src/main.cpp](../pipit-ac/src/main.cpp) | Linux sockets, CLI, JSON configuration and OpenWrt adapters |
@@ -37,6 +38,33 @@ Consecutive status requests ready in the same poll share one immutable serialize
 Local control I/O uses nonblocking reads and writes. Up to eight pending socket requests or replies share the poll loop. Each phase has a five-second deadline. Once queued reply payloads reach 4 MiB, further ordinary requests receive a busy error until space clears. Each reply is capped at 4 MiB, so the last admitted payload can bring queued data close to 8 MiB plus small errors. These limits exclude JSON construction, socket buffers and watch queues. Treat a missing final newline as a failed read. If an action loses its reply, check current state before retrying it.
 
 The daemon groups references to visible stations by AP, encodes one station at a time and queues a complete status line. Local CLI and rpcd helpers validate that line without rebuilding a full station tree. The status read timeout is ten seconds per blocking read. The five-second server request and reply deadlines still apply. Snapshot construction remains synchronous and can delay AP work. See the [bounded measurements](testing.md#metric-rich-status-measurements).
+
+## Event journal
+
+One FIFO ring covers the controller and all APs, WLANs and clients. Record 1,025 overwrites record 1. Restart clears the journal and changes `instance`. The daemon allocates the 1,024 records once and stores compact addresses, slots, codes, numbers and timestamps. It renders titles and JSON on demand. The journal has no storage or logging sink. The traffic history checkpoint option applies only to AP rates.
+
+Status includes `journal` with the current `capacity`, `retained`, `oldest`, `newest` and lifetime `evicted` count. Both sequence bounds are zero when empty. The compatible `events` array contains at most 40 entries in **oldest first** order with `time` (Unix seconds), `identity`, `title` and, for an unsaved WLAN deletion, `slot`.
+
+### Reading a window
+
+Use `pipit-ctl events [LIMIT [CURSOR]]`, the [OpenWrt read method](openwrt.md#operations) or a local socket request such as `{"method":"events","limit":16}`. The limit is an integer from 1 to 64, default 64. Omit the cursor or pass an empty string to begin. Each reply contains the current bounds and counts above at the top level, plus the following fields.
+
+| Field | Reader behavior |
+| --- | --- |
+| `instance`, `snapshot` | Keep both for the whole read. The first page fixes the newest sequence to include. New arrivals stay out until a new traversal. |
+| `events` | Read **newest first**. Deduplicate retries by instance and journal `sequence`. Use sequence for ordering even when several rows have the same time or the clock changes. |
+| `next` | Pass this opaque string back as `cursor` for the next page. Stop when empty. Readers hold their own cursors. The server keeps no per-reader snapshot. |
+| `gap`, `lost` | Older records in this snapshot have been overwritten. Mark the read incomplete. The count covers the missing tail of the requested range. Do not add it across pages. Surviving rows are still returned. |
+| `stale` | A cursor belongs to another controller instance. There are no rows or continuation. Discard the partial result and start again. Malformed parameters return an error. |
+
+Paged rows add a stable `code`, `category`, `severity` and journal `sequence` to the recent fields. Use structured fields for filtering. Where available they include `ap`, `client`, `slot`, `previous_ap`, `previous_slot`, `reason`, `driver`, `operation`, `result_code` or `rssi`. Identifiers are private. Names, SSIDs, raw packets, error strings and credentials are excluded.
+
+- `controller`, `ap` and `wlan` cover reloads, operator actions, session and provisioning outcomes, schedules and `wlan.delete_unsaved`. A queued action does not establish device success.
+- `client.sample` records an initial observation. `client.report` lacks a confirmed mapping. `client.join` and `client.move` require a mapped association. A move can be a slot change on the same AP. It proves no 802.11k/v/r outcome. A refresh of the same binding adds no move.
+- `client.departure`, `client.expired`, `client.invalidated` and `client.unmapped` distinguish a reported leave from three local reasons for ending a binding. Display grace adds no second departure. `signal.weak` records entry into a warning condition.
+- `admission.allowed` and `admission.refused` describe controller decisions for decoded single-link requests on managed drivers. A refusal can reflect a temporary block, controller list, WLAN list or schedule. An approval does not prove connection, and a refusal does not establish an authentication failure. A cached retry adds a decision only if it changes. Aggregate statistics create no individual records.
+
+The [association stream](#association-stream) has its own sequence and eligibility rules. Reading history never advances that sequence. Use the stream and current snapshot for ownership, since the journal can omit refreshes, expire or wrap.
 
 ## Association stream
 

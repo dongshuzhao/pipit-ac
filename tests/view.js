@@ -601,6 +601,8 @@ async function testRoaming(monitor) {
 	const acl=JSON.parse(fs.readFileSync('luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json'));
 	assert(!acl['luci-app-pipit'].read.uci);
 	assert(!acl['luci-app-pipit'].read.ubus.pipit.includes('action'));
+	assert.deepEqual(acl['luci-app-pipit'].read.ubus.pipit,['status','associations','events']);
+	assert.deepEqual(acl['luci-app-pipit'].write.ubus.pipit,['action']);
 	assert.deepEqual(acl['pipit-settings'].read.uci,['pipit']);
 	const product = id => catalogRaw.products.find(p => p.id===id);
 	const index = catalog.createIndex(catalogRaw);

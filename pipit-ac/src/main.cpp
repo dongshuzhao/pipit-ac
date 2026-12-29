@@ -110,11 +110,19 @@ int client(vector<string> args, string path, bool rpc) {
   if (args[0] == "list")
     return output({{"status", J::object()},
             {"associations", J::object()},
+            {"events", {{"limit", 0}, {"cursor", ""}}},
             {"action", {{"action", ""}, {"identity", ""}, {"value", ""}}}});
   J r;
   if (args[0] == "call") {
     cin >> r;
+    if (args.at(1) == "events" && r.is_object()) r.erase("ubus_rpc_session");
     r["method"] = args.at(1) == "action" ? val(r, "action") : args.at(1);
+    require(args[1] != "action" || val(r, "method") != "events", "Use the events method");
+  } else if (args[0] == "events") {
+    require(args.size() <= 3, "Usage: pipit-ctl events [LIMIT [CURSOR]]");
+    r = {{"method", "events"}};
+    if (args.size() > 1) r["limit"] = number(args[1], 1, EventJournal::pageLimit);
+    if (args.size() > 2) r["cursor"] = args[2];
   } else {
     args.resize(3);
     r = {{"method", args[0]}, {"identity", args[1]}, {"value", args[2]}};
@@ -152,11 +160,13 @@ int client(vector<string> args, string path, bool rpc) {
   shutdown(fd, SHUT_WR);
   // A large snapshot can take longer than a normal action on a slow CPU.
   if (val(r,"method") == "status") timeout(fd, 10);
-  auto reply = readAll(fd);
+  const bool events = val(r,"method") == "events";
+  auto reply = readAll(fd, events ? EventJournal::maxPageBytes : ControlPeers::limit);
   require(!reply.empty() && reply.back() == '\n', "Incomplete controller response");
-  // A successful status line starts with the devices array. Validate it
-  // without allocating a second tree in the CLI or rpcd helper process.
-  if (val(r,"method") == "status" && reply.rfind("{\"devices\":[", 0) == 0) {
+  // Validate streamed arrays without allocating a second tree in the
+  // CLI or rpcd helper process. Errors still go through output().
+  if ((val(r,"method") == "status" && reply.rfind("{\"devices\":[", 0) == 0) ||
+      (events && reply.rfind("{\"events\":[", 0) == 0)) {
     require(reply.find('\0') == string::npos && J::accept(reply), "Invalid controller response");
     cout << reply;
     return 0;
@@ -229,8 +239,10 @@ void serve(Config cfg, string file, string dir, string path) {
         try {
           ac.reload(readConfig(file));
           ac.configReload = {{"result", "accepted"}, {"time", nowSec()}};
+          ac.journal.add(EventJournal::Reloaded);
         } catch (const exception &e) {
           ac.configReload = {{"result", "failed"}, {"time", nowSec()}};
+          ac.journal.add(EventJournal::ReloadFailed);
           cerr << "Configuration reload failed: " << publicError(e) << "\n";
         }
       }

@@ -141,6 +141,8 @@ struct ControlPeers {
         if (!batch) batch = make_shared<const string>(ac.statusLine(limit));
         p.snapshot = batch;
         string().swap(p.data);
+      } else if (val(request, "method") == "events") {
+        p.data = ac.eventLine(request);
       } else {
         p.data = Subscribers::line(ac.call(request));
         require(p.data.size() <= limit, "Response too large");

@@ -246,7 +246,8 @@ void pressure(Controller &ac, const string &owner, const string &station) {
     }
   }
   require(observed, "missing trigger counts under backpressure");
-  require(rows == 4096 && ac.events.size() <= 40, "incomplete status rows");
+  require(rows == 4096 && status.at("events").size() == 40 &&
+          ac.journal.retained() == EventJournal::capacity, "incomplete status rows");
   for (auto &p : rpc.peers) p.deadline = 0;
   pump();
   require(rpc.peers.empty(), "stalled reader leak");
@@ -374,7 +375,8 @@ void run(const string &path) {
     for (auto *p : peers) p->send(ac, p->hello);
     for (auto &[id, a] : ac.aps)
       require(!a.session && a.attempts == expected.at(id), "expired peer reclaimed");
-    require(ac.aps.size() == 3 && ac.clients.size() == (round == 5 ? 4096u : 1u) && ac.events.size() <= 40,
+    require(ac.aps.size() == 3 && ac.clients.size() == (round == 5 ? 4096u : 1u) &&
+            ac.journal.retained() <= EventJournal::capacity,
             "churn grew inventory");
   }
   cout << "18 sessions and 6 crossed handshakes across 6 dual-stack rotations passed" << endl;

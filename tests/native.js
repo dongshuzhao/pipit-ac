@@ -43,10 +43,125 @@ async function start(source=['--config',file]){
  throw Error('Controller did not accept local status requests');
 }
 async function stop(){const ended=once(server,'exit');server.kill();assert.equal((await ended)[0],0);server=null;}
-async function call(method,value='',identity=id){
+async function request(body){
  const c=net.connect(sock);let text='';
  c.on('data',b=>text+=b);
- c.write(JSON.stringify({method,identity,value})+'\n');await once(c,'end');return JSON.parse(text);
+ c.write(JSON.stringify(body)+'\n');await once(c,'end');return JSON.parse(text);
+}
+const call=(method,value='',identity=id)=>request({method,identity,value});
+const events=(limit,cursor)=>request({method:'events',limit,cursor});
+const recent=async code=>(await events()).events.filter(e=>e.code===code);
+
+// Use only reversible, memory-only operations. No AP or client is needed.
+async function journalPages(){
+ const {journalPage}=require('../tools/lab');
+ function summarize(page){
+  const summary=journalPage(Buffer.from(JSON.stringify(page)));
+  assert.equal(summary.status,'decoded');
+  assert(!JSON.stringify(summary).includes(id));
+  return summary;
+ }
+ const empty=await events();
+ assert.deepEqual(empty.events,[]);
+ assert.equal(summarize(empty).returned,0);
+ assert.deepEqual([empty.capacity,empty.retained,empty.oldest,empty.newest,empty.evicted,
+  empty.snapshot,empty.gap,empty.stale,empty.next],[1024,0,0,0,0,0,false,false,'']);
+ const before=await call('associations');
+ const files=()=>fs.readdirSync(dir).filter(f=>f.startsWith('native.json'))
+   .map(f=>[f,fs.statSync(dir+'/'+f).mtimeMs,fs.readFileSync(dir+'/'+f,'utf8')]);
+ const disk=files();
+ for(const limit of [0,-1,65,1.2,'4',false,null,2**32+1])
+  assert((await events(limit)).error);
+ for(const cursor of [false,1,{},'bad',empty.instance+':1:2',empty.instance+':1:1',
+    empty.instance+':01:1',empty.instance+':2:0',empty.instance+':2:1x',
+    empty.instance+':18446744073709551616:1',empty.instance+':1025:1'])
+  assert((await events(1,cursor)).error);
+ assert((await request({method:'events',action:'block_client',identity:id})).error);
+ let n=0;
+ const fill=async end=>{
+  while(n<end)assert((await call('block_client',++n%2?'300':'0')).ok);
+ };
+ await fill(80);
+ const head=await events(16);
+ assert.equal(head.instance,before.instance);
+ assert.equal(head.snapshot,80);
+ await fill(83);
+ const [older,again]=await Promise.all([events(64,head.next),events(64,head.next)]);
+ assert.deepEqual(older,again);
+ assert.equal(older.newest,83);
+ assert.equal(older.snapshot,80);
+ assert.equal(older.next,'');
+ assert(!older.gap && !older.stale);
+ assert.deepEqual(older.events.map(e=>e.sequence),Array.from({length:64},(_,i)=>64-i));
+
+ // Both executable entry points must honor the same limits and cursor.
+ const helper=dir+'/pipit';
+ fs.symlinkSync(fs.realpathSync(exe[exe.length-1]),helper);
+ function invoke(rpc,args,input){
+  const command=rpc?[...exe.slice(0,-1),helper]:[...exe,'ctl'];
+  return cp.spawnSync(command[0],[...command.slice(1),...args],{
+   env:{...process.env,PIPIT_SOCKET:sock},encoding:'utf8',timeout:15000,
+   input:input===undefined?'':JSON.stringify(input)});
+ }
+ const result=(...args)=>{
+  const child=invoke(...args);
+  assert.equal(child.status,0,child.stderr);
+  assert(!child.stdout.includes(wlan.key));
+  return JSON.parse(child.stdout);
+ };
+ assert.deepEqual(result(true,['list']).events,{limit:0,cursor:''});
+ assert.deepEqual(result(false,['events','64',head.next]),older);
+ assert.deepEqual(result(true,['call','events'],{cursor:head.next,ubus_rpc_session:'private-session'}),older);
+ assert.deepEqual(result(true,['call','events'],{limit:1}),await events(1));
+ assert(result(true,['call','events'],{limit:65}).error);
+ assert(result(true,['call','events'],{action:'block_client'}).error);
+ assert(result(true,['call','action'],{action:'events'}).error);
+ assert.equal(invoke(false,['events','0']).status,1);
+ fs.unlinkSync(helper);
+
+ await fill(1024);
+ const all=[];
+ let p=await events();
+ const first=p;
+ for(let i=0;i<16;i++){
+  assert.equal(p.events.length,64);
+  assert.equal(summarize(p).categories.client,64);
+  assert(!p.gap && !p.stale && p.lost===0);
+  assert(Buffer.byteLength(JSON.stringify(p))<33280);
+  all.push(...p.events);
+  assert.equal(Boolean(p.next),i!==15);
+  if(p.next)p=await events(64,p.next);
+ }
+ assert.equal(all.length,1024);
+ for(let i=0;i<all.length;i++){
+  const row=all[i];
+  assert.equal(row.sequence,1024-i);
+  assert.equal(row.code,i%2?'client.block':'client.unblock');
+  assert.equal(row.category,'client');
+  assert.equal(row.client,id);
+  assert.equal(row.identity,id);
+  assert(row.time>0 && row.severity==='info' && !row.ap);
+ }
+ const status=await call('status');
+ assert.deepEqual(status.journal,{capacity:1024,retained:1024,newest:1024,oldest:1,evicted:0});
+ assert.deepEqual(status.events,all.slice(0,40).reverse().map(({identity,title,time})=>({identity,title,time})));
+ assert(Buffer.byteLength(JSON.stringify(status))<8192);
+ await fill(1025);
+ const wrapped=await events(1);
+ assert.deepEqual([wrapped.oldest,wrapped.newest,wrapped.retained,wrapped.evicted,
+   wrapped.gap,wrapped.events[0].sequence],[2,1025,1024,1,false,1025]);
+ const gap=await events(64,first.next);
+ assert(gap.gap && !gap.stale && gap.lost===1 && gap.snapshot===1024);
+ assert.equal(summarize(gap).lost,1);
+ assert.deepEqual(gap.events,all.slice(64,128));
+ await fill(1090);
+ const gone=await events(64,head.next);
+ assert(gone.gap && gone.lost===64 && gone.next==='' && !gone.events.length);
+ assert.equal(summarize(gone).lost,64);
+ assert.deepEqual(await call('associations'),before);
+ assert.deepEqual(files(),disk);
+ assert.equal((await call('status')).history_persistent,false);
+ return first.next;
 }
 async function watch(){
  const socket=net.connect(sock);
@@ -192,10 +307,12 @@ async function exercise(){
  const unresolved=run('--uci','--state',dir,'--socket',sock);
  assert.equal(unresolved.status,1);
  assert.match(unresolved.stderr,/OpenWrt service/);
+ let staleJournal;
  if(driver==='probe'){
   process.env.PIPIT_DEVICE='lo';
   process.env.PIPIT_IPV4='127.0.0.1';
   await start(['--uci']);
+  if(!ipv6) staleJournal=await journalPages();
   const ctl = cp.spawnSync(exe[0],[...exe.slice(1),'ctl','status'],{
    env:{...process.env,PIPIT_SOCKET:sock},encoding:'utf8',timeout:15000});
   assert.equal(ctl.status,0);
@@ -232,6 +349,13 @@ async function exercise(){
  fs.writeFileSync(dir+"/uci",JSON.stringify({values}));
  process.env.PATH=old;
  await start();
+ if(staleJournal){
+  const reset=await events(64,staleJournal);
+  assert(reset.stale && !reset.events.length && !reset.gap && !reset.next && !reset.retained);
+  assert.notEqual(reset.instance,staleJournal.split(':')[0]);
+  assert.deepEqual((await events()).events,[]);
+  assert(!fs.readFileSync(dir+'/native.json','utf8').includes('client.block'));
+ }
  const raw=net.connect(sock);
  let reply="";
  raw.on("data",b=>reply+=b);
@@ -623,6 +747,11 @@ async function exercise(){
      // A delayed trigger from A describes the old slot. B's confirmed
      // binding wins, even though the two APs use different slot numbers.
      const moved=await call('associations'), saved=readState();
+     const move=(await recent('client.move'))[0];
+     assert.deepEqual([move.previous_ap,move.previous_slot,move.ap,move.slot],
+      [id,'radio1_wlan1',other,'radio1_wlan3']);
+     assert.equal(move.client,moved.associations[0].mac);
+     const afterMove=(await events()).newest;
      const compare=async(frame,expected)=>{
       tls.stdin.write(frame);
       const generic=Buffer.from('00104300000000000000000a00000b000021000400000000','hex');
@@ -636,6 +765,7 @@ async function exercise(){
      assert.equal(readState(),saved);
      await stationEvent(3,old);
      assert.deepEqual(await bindings(),[other]);
+     assert.equal((await events()).newest,afterMove,'delayed source reports added events');
      const standalone=await stationEvent(2,old+'ffffffb000000000');
      mixedReply[12]=standalone[12];
      assert.deepEqual(mixedReply,standalone);
@@ -652,6 +782,8 @@ async function exercise(){
      client.stdin.write(eventFrame(3,next,91));
      assert.equal((await readPeer())[11],10);
      assert.deepEqual(await bindings(),[id]);
+     const returns=(await recent('client.move')).filter(e=>e.client===move.client);
+     assert.deepEqual(returns.map(e=>[e.previous_ap,e.ap]),[[other,id],[id,other]]);
     }
     assert((await call('forget',other,other)).ok);
     tls.stdin.write(echo);
@@ -976,6 +1108,9 @@ async function exercise(){
  assert.equal(snapshot.associations[0].generation,live.generation);
  resumed.socket.destroy();
  assert(station.weak && station.since && station.vlan===19);
+ const weakSignal=(await recent('signal.weak')).find(e=>e.client===station.mac);
+ assert.deepEqual([weakSignal.severity,weakSignal.rssi,weakSignal.ap,weakSignal.slot],
+  ['warning',-80,id,'radio1_wlan1']);
  await failedWrites([['client_name','Draft',station.mac]]);
  // Trigger ENOSPC at flush instead of open without consuming disk space.
  if(process.platform==='linux' && fs.existsSync('/dev/full')){
@@ -988,6 +1123,10 @@ async function exercise(){
   assert.equal((await call('associations')).associations[0].generation,live.generation);
  }
  assert((await call('client_name','Desk',station.mac)).ok);
+ const named=await events();
+ assert.equal(named.events[0].code,'client.name');
+ for(const value of ['Desk',wlan.ssid,'Guest',wlan.key])
+  assert(!JSON.stringify(named).includes(value));
  fs.mkdirSync(state+'.new');
  try {
   assert((await call('client_name','Desk',station.mac)).ok);
@@ -1166,6 +1305,9 @@ async function exercise(){
  config(restricted);server.kill('SIGHUP');await delay(350);
  const rejectedGuest=await stationEvent(2,guest+'000000022000');
  assert.equal(rejectedGuest.readUInt32BE(46),37);
+ const declinedGuest=(await recent('admission.refused'))[0];
+ assert.deepEqual([declinedGuest.ap,declinedGuest.client,declinedGuest.slot,declinedGuest.reason],
+  [id,station.mac,'radio1_wlan2','wlan_list']);
  assert.equal((await call('associations')).associations[0].generation,live.generation);
  // Refuse only new single-link associations. Reload rechecks cached decisions.
  const denied='01010200000000aa';
@@ -1175,7 +1317,10 @@ async function exercise(){
  tls.stdin.write(deniedFrame);
  const refusal=await take();
  assert.equal(refusal.subarray(38).toString('hex'),denied+'0000002500000000');
+ const firstRefusal=await events();
+ assert.equal(firstRefusal.events[0].reason,'controller_list');
  tls.stdin.write(deniedFrame);assert.deepEqual(await take(),refusal);
+ assert.deepEqual(await events(),firstRefusal);
  const refusedExt=await stationEvent(138,denied+'ffffffcc0100000006000000022000');
  assert.equal(refusedExt.subarray(38).toString('hex'),denied+'000000250100000000');
  assert.equal((await device()).declined_requests,3);
@@ -1212,6 +1357,10 @@ async function exercise(){
  assert.equal((await call('status')).allowlist_active,false);
  assert.equal(departure.reason,'departure');
  assert.equal(departure.generation,accepted.generation);
+ const targetHistory=async()=>(await events()).events.filter(e=>e.client===target);
+ const decisions=(await targetHistory()).filter(e=>e.category==='admission');
+ assert.deepEqual(decisions.map(e=>e.code),['admission.allowed','admission.refused','admission.refused']);
+ assert.deepEqual((await targetHistory()).filter(e=>e.code==='client.departure').map(e=>e.reason),['departure']);
  assert.deepEqual(require('../tools/lab').movements(trace.map(e=>JSON.stringify(e)).join('\n')),
   {apChanges:0,bandChanges:driver==='modern'?1:0,networkChanges:0,returnsWithin30s:0});
  feed.socket.destroy();
@@ -1219,6 +1368,7 @@ async function exercise(){
  // Vendor 84. The records have different strides, and WLAN data must
  // never create an association or disclose a BSSID.
  const sample=Buffer.alloc(42+2*32+28);
+ const priorStats=(await events()).newest;
  sample.set([2,1,4]); sample.writeUInt32BE(13,14); sample.writeUInt32BE(7,30);
  sample.set([1,11],42); sample.set([45,3,1],51);
  sample.writeUInt32BE(12345,54);
@@ -1255,6 +1405,7 @@ async function exercise(){
  matched.writeUInt16BE(0,114);
  await stationEvent(84,matched.toString('hex'));
  const matchedAP=await device();
+ assert.equal((await events()).newest,priorStats,'invented events from counters');
  assert.equal(matchedAP.reconciliation.find(r=>r.slot==='radio1_wlan1').reported_clients,0);
  assert.equal(matchedAP.reconciliation.find(r=>r.slot==='radio1_wlan2').reported_clients,undefined);
  assert.equal(new Set(matchedAP.rate_history.map(p=>Math.floor(p[0]/60))).size,matchedAP.rate_history.length);
@@ -1336,6 +1487,8 @@ async function exercise(){
  assert.equal(observed[0].ipv6,'2001:db8::1');
  assert.equal(observed[1].ip,'192.0.2.2');
  assert.equal(observed[1].evidence,'sample');
+ const observedOnly=async()=>(await events()).events.filter(e=>e.client===observed[1].mac);
+ assert.deepEqual((await observedOnly()).map(e=>e.code),['client.sample']);
  assert.equal((await call('associations')).associations.length,1);
  // Replay of a previous join after moving must not steal the binding.
  const replay=eventFrame(138,ext,59);
@@ -1387,6 +1540,8 @@ async function exercise(){
  await neighborReports();
  await stationEvent(3,'0101020000000004');
  assert.equal((await call('associations')).associations.length,1);
+ assert.deepEqual((await observedOnly()).filter(e=>e.code.startsWith('client.')).map(e=>e.code),
+   ['client.departure','client.join','client.sample']);
  const diag=(await call('status')).devices[0];
  assert(diag.vendor_elements[138]>=3);
  assert(diag.duplicates>=1 && diag.rejected>=5);
@@ -1641,6 +1796,10 @@ async function exercise(){
       e.title==='WLAN deletion acknowledged but not saved');
     assert.equal(events.length,1,'missing delete checkpoint diagnostic');
     assert.equal(events[0].slot,'radio1_wlan2');
+    const unsaved=await recent('wlan.delete_unsaved');
+    assert.equal(unsaved.length,1);
+    assert.deepEqual([unsaved[0].severity,unsaved[0].ap,unsaved[0].slot],
+     ['error',id,'radio1_wlan2']);
    } finally {fs.rmdirSync(state+'.new');}
    await stop();await start();
   }else if(attempt==='reject'){

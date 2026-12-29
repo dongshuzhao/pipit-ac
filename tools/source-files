@@ -76,6 +76,7 @@ pipit-ac/src/controller.hpp
 pipit-ac/src/dtls.hpp
 pipit-ac/src/events.hpp
 pipit-ac/src/history.hpp
+pipit-ac/src/journal.hpp
 pipit-ac/src/main.cpp
 pipit-ac/src/neighbors.hpp
 pipit-ac/src/protocol.hpp

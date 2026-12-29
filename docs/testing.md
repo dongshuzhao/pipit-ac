@@ -403,9 +403,38 @@ Run `make -j1 test-churn` in a disposable Linux environment with IPv4 and IPv6 l
 
 - Restore three adopted boards with stale addresses. Reject an unsolicited ClientHello, ambiguous discovery including a pending board and an expired address.
 - Rotate three boards over two IPv4 endpoints and one IPv6 endpoint for six rounds. Offer both families to one board, start a cookie challenge on the alternate route, then establish on the other family. Replay first flights on the original port, another port and the alternate route. Inject delayed encrypted data from the previous occupant of a reused endpoint.
-- Confirm each WLAN, move one station among the three APs and inject delayed departures, unmapped joins and stale samples. Require one current binding and the expected session. Advance idle ages and require zero bindings after expiry. Check three inventory entries, one client record before the pressure phase, at most 40 events and one session per board. These are structure counts, not a heap or throughput benchmark.
+- Confirm each WLAN, move one station among the three APs and inject delayed departures, unmapped joins and stale samples. Require one current binding and the expected session. Advance idle ages and require zero bindings after expiry. Check three inventory entries, one client record before the pressure phase, at most 40 recent events in status, at most 1,024 retained events and one session per board. These are structure counts.
 
 The ordinary native tests separately replay a captured synthetic ClientHello against a running daemon and verify that the session and client generation survive. Status summaries expose `address_family` (4, 6 or null), `shared_address` for duplicate displayed IPs and a numeric `session` only while connected. Session numbers are local to one controller instance. A unique displayed address cannot rule out a second discovery hint. No raw addresses are exported by these fields.
+
+### Shared event journal
+
+`make -j1 test` exercises the [read API](architecture.md#event-journal) through the controller socket, CLI and rpcd helper. The Probe test alternates temporary blocks and removals, reads 16 pages, inserts record 1,025 and checks partial and complete eviction of unread rows. It checks repeated cursors, invalid arguments, a restart, default storage, the 40-entry status view and an unchanged association snapshot. Managed simulations compare decoded events, retries and policy changes with the journal. The ACL fixture checks the read permission separately from actions.
+
+To collect a **single page** of aggregate diagnostics on a trusted host, pipe the CLI output into the lab tool. The raw input contains private addresses. Keep it local.
+
+```sh
+pipit-ctl events 64 | node tools/lab.js journal
+```
+
+The summary includes page counts, selected transitions and gap indicators. It omits identifiers, timestamps, titles, raw codes and cursors. A page with `more` covers only part of the traversal. Do not total repeated pages or sum cumulative eviction counts. The lab tool's sanitized status snapshot includes only capacity, retained and evicted counts under `journal`, or null for unavailable data.
+
+`make -j1 test-churn` alternates a client between two in-memory AP sessions until all retained rows contain both bindings. It prints the record size, ring size, fixed bookkeeping, serialized page length, string capacity and recent array length. It also checks that a stale departure, expiry and the end of display grace do not produce duplicate leaves.
+
+An ARM64 musl build with OpenWrt GCC 14.3 under user-mode emulation measured the following sizes. Allocator headers, stack space, sockets, the separate CLI or rpcd process and other controller data are excluded.
+
+| Item | Bytes |
+| --- | ---: |
+| Record | 56 |
+| 1,024 records allocated once | 57,344 |
+| Ring pointer and sequence | 16 |
+| One 64-move page at sequence 1,025, including newline | 20,448 |
+| String capacity reserved for that page | 33,280 |
+| Additional peak C++ allocation during page construction | 37,067 |
+
+For the peak estimate, an isolated build counted live requested bytes in ordinary C++ allocations above the pre-read baseline while serializing the same row shapes and metadata. This includes the reserved output string. The daemon renders one row at a time, then queues one complete reply per page reader. Eight outstanding full pages can retain about 260 KiB of string capacity together. The wire cap is 33,280 bytes per page. Actual lengths depend on fields and sequence numbers. These are fixture measurements, not router RSS bounds.
+
+On an authorized isolated host, use O04 to compare a read-only rpcd page with the CLI during new arrivals. Use E17 and E19 to compare the journal with a watch and client observations. Check that missing evidence stays unknown. Verify a stale cursor across a planned restart. Never publish the raw replies.
 
 ### Client and reader pressure
 

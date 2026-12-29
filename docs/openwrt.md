@@ -98,7 +98,8 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 
 ## Operations
 
-- `pipit-ctl status` and `ubus call pipit status` include APs, sessions, stations, counters and recent events.
+- `pipit-ctl status` and `ubus call pipit status` include APs, sessions, stations, counters, the latest 40 events and a journal summary.
+- `pipit-ctl events` and `ubus call pipit events '{"limit":64}'` read the newest page of the shared [event journal](architecture.md#event-journal). To continue, pass the returned `next` as `pipit-ctl events 64 "$cursor"` or the rpcd `cursor` field. The same read permission as status suffices. Stop on an empty `next`. Check `gap` and `stale` before treating a read as complete. Only 1,024 events fit, and a restart empties the journal.
 - `pipit-ctl watch` subscribes to [association changes](architecture.md#association-stream) locally. Keep its output private.
 - `pipit-ctl associations` returns [mapped joins](architecture.md). Status and downloaded events contain device identifiers.
 - `pipit-ctl ACTION IDENTITY [VALUE]` supports preview, adopt, driver, assign, reapply, rename, client_name, led, default_led and country. Assignment takes comma-separated additional profiles.

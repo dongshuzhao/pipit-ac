@@ -18,6 +18,12 @@ Use TL-R5010PE-EN (R5010) as the primary stock controller reference for roaming 
 
 Require [E41–E44](docs/checklist.md#first-stable-release) on two compatible Ethernet-connected APs with a suitable client, independent evidence for each feature, and a legacy fallback check. Limit claims to verified model, revision, firmware and WLAN combinations. E22 movement, switch values, advertisements and simulations alone cannot pass this milestone.
 
+## Wired AP and client history
+
+The controller keeps one RAM-only [event journal](docs/architecture.md#event-journal) for all managed APs and clients. The read API pages through the most recent 1,024 records. Ordinary status and the current LuCI view still use 40. Next, let operators browse, filter and export the retained window on demand in LuCI. Show gaps and restarts so a partial export cannot look complete.
+
+For future AP grouping, keep an implicit default group for unassigned APs and make group management discoverable. Show group context and filters in Overview and information tables only while non-default groups exist. Preserve wireless profiles and their assignments.
+
 ## Validate the controller
 
 1. Verify discovery, DTLS negotiation and session recovery on a spare AP. Record model family, firmware revision, protocol phase and result using synthetic identifiers.

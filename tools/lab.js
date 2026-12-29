@@ -199,6 +199,53 @@ function lastMove(d,c) {
   return {scope:m.ap===d.identity ? 'within_ap' : 'between_aps', age:m.age};
 }
 
+// Never forward identifiers, cursors, free text or firmware result values.
+function journalSummary(j) {
+  if (!j || j.capacity!==1024 || number(j.newest)===null || j.newest<0 ||
+      j.retained!==Math.min(j.newest,j.capacity) || j.evicted!==j.newest-j.retained ||
+      j.oldest!==(j.retained?j.evicted+1:0)) return null;
+  return {capacity:j.capacity,retained:j.retained,evicted:j.evicted};
+}
+const journalLimit=512+64*512;
+function journalPage(input) {
+  const bad={status:'unsupported'};
+  if (input.length>journalLimit) return bad;
+  let p;
+  try { p=JSON.parse(input); } catch { return bad; }
+  const summary=journalSummary(p);
+  if (!summary || !Array.isArray(p.events) || p.events.length>64 ||
+      number(p.snapshot)===null || p.snapshot<0 || p.snapshot>p.newest ||
+      number(p.lost)===null || p.lost<0 || p.lost>p.capacity || p.gap!==(p.lost>0) ||
+      typeof p.stale!=='boolean' || typeof p.next!=='string' ||
+      (p.stale ? p.snapshot!==0 : !p.snapshot && p.newest)) return bad;
+  const floor=Math.max(1,p.snapshot-p.capacity+1);
+  const overwritten=Math.max(0,p.oldest-floor);
+  if (p.events.length) {
+    if (p.lost!==overwritten) return bad;
+  } else if (p.next || p.lost>Math.min(overwritten,p.snapshot) || (p.snapshot && !p.lost)) {
+    return bad;
+  }
+  const categories={controller:0,ap:0,wlan:0,client:0,signal:0,admission:0};
+  const counts={joins:0,moves:0,departures:0,samples:0,allowed:0,refused:0};
+  const selected=new Map([['client.join','joins'],['client.move','moves'],
+    ['client.departure','departures'],['client.sample','samples'],
+    ['admission.allowed','allowed'],['admission.refused','refused']]);
+  let previous;
+  for (const e of p.events) {
+    if (number(e?.sequence)===null || e.sequence<1 || e.sequence<p.oldest ||
+        e.sequence>p.snapshot || (previous && previous!==e.sequence+1) ||
+        !pick(e.category,Object.keys(categories)) || typeof e.code!=='string' ||
+        !e.code.startsWith(e.category+'.')) return bad;
+    previous=e.sequence;
+    categories[e.category]++;
+    const name=selected.get(e.code);
+    if (name) counts[name]++;
+  }
+  if (Boolean(p.next)!==(previous>p.oldest)) return bad;
+  return {status:'decoded',...summary,returned:p.events.length,more:!!p.next,
+    stale:p.stale,gap:p.gap,lost:p.lost,categories,counts};
+}
+
 // Rebuild from an allowlist. A missing or partial report is not three clear bits.
 function joinFlags(d) {
   const r=d.roaming_join;
@@ -231,6 +278,7 @@ function observer() {
       meshInventory: meshInventory(s.devices),
       allowlist_active: s.allowlist_active === true,
       temporary_blocks: Array.isArray(s.temporary_blocks) ? s.temporary_blocks.length : 0,
+      journal: journalSummary(s.journal),
       requests: s.counters.discovery_requests, replies: s.counters.discovery_responses,
       reload: pick(s.config_reload?.result, ['accepted','failed']),
       devices: s.devices.map(d => ({
@@ -966,7 +1014,8 @@ async function main([cmd, arg, option, ...extra]) {
   const optionalBuild=name=>name===undefined || reviewedBuilds.has(name);
   const reply=cmd==='roam-reply' && require('./lab-reply');
   const btm=cmd==='roam-btm' && require('./lab-btm');
-  const reader=cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
+  const reader=cmd==='journal' && arg===undefined ? [journalPage,journalLimit] :
+    cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
     [roamingControl,40,option] :
     cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
     cmd==='roam-setup' && arg==='r5010' && setupFor(option) ? [roamingSetup,setupLimit,option] :
@@ -1033,8 +1082,8 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 XAP_BUILD < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 XAP_BUILD < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingRestore, roamingTrigger, roamingResult };
+module.exports = { observer, journalPage, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingRestore, roamingTrigger, roamingResult };

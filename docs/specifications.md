@@ -48,7 +48,7 @@ A Modern WLAN can pair a 2.4 GHz `slot` with an optional `slot_5g`. The controll
 | Station inactivity | 120 seconds before marking a departure |
 | Departure display grace | 15 seconds by default, configurable from 0 to 600 seconds |
 | In-memory station retention | 7 days by default, configurable from 1 to 365 days |
-| Recent event history | 40 events |
+| [Event journal](architecture.md#event-journal) | 1,024 events in RAM per controller, 40 in status, up to 64 per read |
 | AP rate samples | Last sample per AP per UTC minute for one hour, 1,024 entries shared. Optional disk checkpoint. |
 | Inbound fragment reassembly | One incomplete message per session, up to 16 KiB for five seconds |
 | Duplicate event cache | Eight responses per session for up to ten seconds |
