@@ -371,6 +371,141 @@ function scanHistories(run,secret,build,replay) {
   assert.deepEqual(JSON.parse(refused.stdout),bad);
 }
 
+function scanDescriptions(run,secret,build,replay) {
+  const path={hook:'normal',rrmFilter:false,frameAllocated:true,radioMode:'direct',servingBytes:6};
+  const description={country:'CN',countryThird:32,channelMHz:5180,channelMode:15,
+    phyMode:15,capabilities:0x1900,ht:true,vht:true,extendedBit70:false,he:false};
+  const current={currentChannel:36,currentClass:1,currentPhy:9,currentInfo:0x18d7};
+  const peer={origin:'other_ap',nameBytes:6,sameName:true,channel:36,countryPresent:true,
+    description,...current};
+  const plan=(row,request='omitted')=>({request,driverPath:{...path,scan:[row]}});
+  const check=(row,request)=>replay(plan(row,request),build);
+  const project=(d,row={})=>check({...peer,description:{...description,...d},...row}).entries[0];
+  const matched={channel:true,operatingClass:true,phy:true,bssidInfo:true};
+  const unknown={channel:null,operatingClass:null,phy:null,bssidInfo:null};
+  const expected={origin:'other_ap',channel:36,operatingClass:1,classTable:'CN',phy:9,
+    bssidInfo:{known:0xffffffff,set:0x18d7},matchesCurrent:matched};
+  for (const request of ['omitted','empty']) {
+    const good=check(peer,request);
+    assert.equal(good.stage,'scan_complete');
+    assert.deepEqual(good.entries,[expected]);
+    assert.equal(good.observedReply,null);
+    assert.equal(good.usablePeer,null);
+    const cli=run(['roam-reply',build],JSON.stringify(plan(peer,request)));
+    assert.equal(cli.status,0);
+    assert.deepEqual(JSON.parse(cli.stdout),good);
+    // A different primary can have the very same class and PHY.
+    const stale=check({...peer,currentChannel:40},request);
+    assert.deepEqual(stale.entries,[{...expected,matchesCurrent:{...matched,channel:false}}]);
+    assert.equal(stale.observedReply,null);
+    assert.equal(stale.usablePeer,null);
+    const partial=check({...peer,description:{},channel:null},request);
+    assert.deepEqual(partial.entries,[{origin:'other_ap',channel:null,classTable:null,
+      operatingClass:null,phy:null,bssidInfo:{known:0xffff070f,set:7},matchesCurrent:unknown}]);
+  }
+
+  // Named service and scan builders can disagree for the same channel.
+  const named=check(peer,'listed');
+  assert.equal(named.driverPath.source,'service');
+  assert.equal(named.entries[1].operatingClass,115);
+  assert.equal(project({}, {currentClass:115}).matchesCurrent.operatingClass,false);
+  assert.deepEqual(project({},{currentChannel:null,currentClass:null,currentPhy:null,currentInfo:null}),
+    {...expected,matchesCurrent:unknown});
+  const absent=project({country:null,countryThird:null},{countryPresent:false});
+  assert.deepEqual(absent,{...expected,classTable:null,operatingClass:0,
+    matchesCurrent:{...matched,operatingClass:false}});
+  for (const d of [{country:null},{countryThird:null},{channelMHz:null},{channelMode:null},
+    {channelMode:18},{channelMode:255},{channelMHz:5955}]) {
+    assert.equal(project(d).operatingClass,null);
+    assert.equal(project(d).matchesCurrent.operatingClass,null);
+  }
+  const miss=project({channelMHz:5500});
+  assert.equal(miss.classTable,'CN');
+  assert.equal(miss.operatingClass,0);
+  assert.equal(miss.channel,36);
+  assert.equal(miss.matchesCurrent.operatingClass,false);
+  assert.equal(project({channelMHz:5260}).operatingClass,2);
+  assert.equal(project({},{channel:null}).operatingClass,1);
+  assert.equal(project({},{channel:null}).matchesCurrent.channel,null);
+
+  // The third octet can override even a recognized pair. The value 25
+  // is the lookup width used for these 2.4 GHz modes on both builds.
+  for (const [third,country,table,cls] of [[1,'US','US',12],[2,'EU','EU',4],[3,'JP','JP',30],
+    [4,'other','global',81],[5,'CN','CN',7]]) {
+    for (const key of [{country},{country:country==='CN'?'other':'CN',countryThird:third},
+      {country:null,countryThird:third}]) {
+      const row=project({...key,channelMHz:2412,channelMode:23},{channel:1});
+      assert.equal(row.classTable,table);
+      assert.equal(row.operatingClass,cls);
+    }
+  }
+  for (const [freq,mode,cn,global] of [
+    [2412,8,7,81],[2412,7,0,0],[2412,11,8,83],[2432,12,9,84],[2484,2,0,82],
+    [5180,1,1,115],[5181,15,0,0],[5180,16,4,116],[5180,17,0,0],[5200,17,117,117],
+    [5260,9,5,119],[5280,10,0,120],[5500,22,0,121],[5745,24,6,126],[5765,25,0,127],
+    [5825,15,3,125],[5825,19,0,128],[5180,19,128,128],[5180,30,128,128],
+    [5180,20,129,129],[5180,31,129,129],[5180,21,130,130],[5180,32,130,130]
+  ]) {
+    const d={channelMHz:freq,channelMode:mode};
+    assert.equal(project(d).operatingClass,cn);
+    assert.equal(project({...d,countryThird:4}).operatingClass,global);
+  }
+  for (const [phyMode,phy] of [[0,0],[1,4],[2,2],[3,4],[4,1],[5,4],[6,4],[7,7],[14,7],
+    [15,9],[21,9],[22,14],[32,14],[33,0],[65535,0],[null,null]]) {
+    const entry=project({phyMode});
+    assert.equal(entry.phy,phy);
+    assert.equal(entry.matchesCurrent.phy,phy==null?null:phy===9);
+    assert.equal(entry.operatingClass,1);
+  }
+
+  // Only the four selected Capability Information bits affect the first
+  // byte. Incomplete evidence can disprove a match, never certify one.
+  const plain={capabilities:0,ht:false,vht:false};
+  const info=d=>project({...plain,...d}).bssidInfo;
+  for (const [d,bits] of [[{},0],[{capabilities:0xe4ff},0],[{capabilities:0x100},16],
+    [{capabilities:0x200},32],[{capabilities:0x800},64],[{capabilities:0x1000},128],
+    [{ht:true},0x800],[{vht:true},0x1000],[{extendedBit70:true},0x2000],
+    [{heOperationBit16:false},0],[{he:true,heOperationBit16:'absent'},0x4000],
+    [{he:true,heOperationBit16:true},0x4000],[{he:true,heOperationBit16:false},0xc000]])
+    assert.deepEqual(info(d),{known:0xffffffff,set:bits|7});
+  assert.deepEqual(info({he:true}),{known:0xffff7fff,set:0x4007});
+  assert.deepEqual(info({extendedBit70:null}),{known:0xffffdfff,set:7});
+  assert.equal(project({vht:null}).matchesCurrent.bssidInfo,null);
+  assert.equal(project({vht:null},{currentInfo:0}).matchesCurrent.bssidInfo,false);
+  assert.equal(project({},{currentInfo:0x800018d7}).matchesCurrent.bssidInfo,false);
+
+  const linked={event:'beacon_linked',name:0,channel:36,frequency:5180,countryPresent:true,description};
+  const update={...linked,channel:52,frequency:5260,channelInfo:false,rssi:-90,
+    description:{...description,channelMHz:5260,phyMode:22,channelMode:22,he:true,heOperationBit16:true}};
+  const history=last=>({origin:'other_ap',nameLengths:[6],filterName:0,ageExempt:true,
+    currentChannel:52,currentClass:2,currentPhy:14,currentInfo:0x58d7,events:['absent',linked,last]});
+  for (const form of ['omitted','empty']) {
+    const missed=check(history('rejected'),form);
+    assert.deepEqual(missed.entries[0].matchesCurrent,
+      {channel:false,operatingClass:false,phy:false,bssidInfo:false});
+    const refreshed=check(history(update),form);
+    assert.equal(refreshed.driverPath.histories[0].records[0].frequency,5180);
+    assert.deepEqual(refreshed.entries,[{...expected,channel:52,operatingClass:2,phy:14,
+      bssidInfo:{known:0xffffffff,set:0x58d7}}]);
+    const missing=check(history({...update,description:{}}),form);
+    assert.deepEqual(missing.entries[0].matchesCurrent,{...unknown,channel:true});
+    assert.equal(check(history('gap'),form).entries,null);
+  }
+  const bad={status:'unsupported'};
+  for (const d of [{country:secret},{countryThird:256},{channelMHz:0},{channelMode:-1},{phyMode:65536},
+    {capabilities:-1},{ht:1},{vht:0},{extendedBit70:secret},{he:1},{heOperationBit16:2},{bssid:secret}]) {
+    assert.deepEqual(check({...peer,description:d}),bad);
+    assert.deepEqual(check(history({...update,description:d})),bad);
+  }
+  for (const patch of [{classResult:1},{countryPresent:false},{countryPresent:null},{currentInfo:2**32},
+    {currentChannel:0},{currentClass:256},{currentPhy:0},{origin:'same_ap'},{description:null}])
+    assert.deepEqual(check({...peer,...patch}),bad);
+  const invalid=run(['roam-reply',build],JSON.stringify(plan({...peer,description:{ssid:secret}})));
+  assert.equal(invalid.status,2);
+  assert.deepEqual(JSON.parse(invalid.stdout),bad);
+  assert.ok(!invalid.stderr.includes(secret));
+}
+
 function driverRequests(run,secret,build,replay) {
   const peer={origin:'other_ap',channel:36,nameBytes:6,sameName:true};
   const different={...peer,channel:40,sameName:false};
@@ -555,6 +690,7 @@ module.exports=function tests(run,secret,builds) {
   const history=(events,currentChannel)=>({origin:'other_ap',events,currentChannel});
   for (const build of ['xap3000gi-v1-20211209','xap3000gi-v2-20230209']) {
     driverRequests(run,secret,build,replay);
+    scanDescriptions(run,secret,build,replay);
     scanHistories(run,secret,build,replay);
     scanCoverage(run,secret,build,replay);
     const trace=(events,current)=>replay({bsses:[history(events,current)]},build);

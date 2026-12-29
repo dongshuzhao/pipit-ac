@@ -9,7 +9,8 @@ function fields(obj,schema) {
     Object.keys(obj).every(k=>Object.hasOwn(schema,k) && (obj[k]===null || schema[k](obj[k])));
 }
 
-// Both the Neighbor Report and BTM builders use this byte mapping.
+// The named Neighbor Report service and BTM use this byte mapping.
+// Scan-backed reports use a separate Country and channel lookup.
 // It does not validate a channel or establish a regulatory domain.
 function operatingClass(channel) {
   if (channel==null) return null;

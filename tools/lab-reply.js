@@ -32,16 +32,144 @@ function validBss(row) {
   });
 }
 
-function validScanRow(row) {
-  return fields(row,{origin,nameBytes,sameName:flag,channel:byte,countryPresent:flag,classResult:byte}) &&
-    (row.classResult==null || row.countryPresent===true);
+const uint32=x=>Number.isInteger(x) && x>=0 && x<=0xffffffff;
+// Upper bound of the two reviewed builds' millisecond setter.
+const ageLimits={nowMs:uint32,limitMs:n=>uint32(n) && n<=200999};
+const elapsed=(now,then)=>now==null || then==null ? null : (now-then)>>>0;
+const positiveByte=x=>byte(x) && x>0;
+const word=x=>Number.isInteger(x) && x>=0 && x<=65535;
+const currentPeer={currentChannel:positiveByte,currentClass:positiveByte,
+  currentPhy:positiveByte,currentInfo:uint32};
+const scanFields={
+  countryPresent:flag,classResult:byte,
+  description:d=>fields(d,{
+    country:x=>['US','EU','JP','CN','other'].includes(x),countryThird:byte,
+    channelMHz:x=>word(x) && x>0,channelMode:byte,phyMode:word,capabilities:word,
+    ht:flag,vht:flag,extendedBit70:flag,he:flag,heOperationBit16:x=>flag(x) || x==='absent'
+  })
+};
+
+function validScanFields(row) {
+  const d=row.description;
+  if (row.classResult!=null) return row.countryPresent===true && d==null;
+  return row.countryPresent===true || (d?.country==null && d?.countryThird==null);
 }
 
-const clockMs=x=>Number.isInteger(x) && x>=0 && x<=0xffffffff;
-// Upper bound of the two reviewed builds' millisecond setter.
-const ageLimits={nowMs:clockMs,limitMs:n=>clockMs(n) && n<=200999};
-const elapsed=(now,then)=>now==null || then==null ? null : (now-then)>>>0;
-const channelNumber=x=>byte(x) && x>0;
+function validScanRow(row) {
+  return fields(row,{origin,nameBytes,sameName:flag,channel:byte,...scanFields,...currentPeer}) &&
+    validScanFields(row) && (row.description!=null ? row.origin==='other_ap' :
+      Object.keys(currentPeer).every(k=>row[k]==null));
+}
+
+// Both XAP3000GI scan builders use the third Country octet first.
+// The named service's operatingClass() never participates in this lookup.
+const classTables=['US','EU','JP','global','CN'];
+function classTable({country,countryThird}) {
+  if (countryThird==null) return null;
+  return classTables[countryThird-1] ?? (country==='other'?'global':country ?? null);
+}
+
+// Grouped first-match results for the reviewed 2.4/5 GHz lookups, in
+// classTables order. Only the 20 MHz and directional 40 MHz results are
+// listed here. Wider lookups use separate limits below.
+const groups5=[
+  {first:36,last:[48,48,48,48,48],narrow:[1,1,1,115,1],plus:[22,5,36,116,4],minus:[27,8,41,117,117]},
+  {first:52,last:[64,64,64,64,64],narrow:[2,2,32,118,2],plus:[23,6,37,119,5],minus:[28,9,42,120,0]},
+  {first:100,last:[144,140,140,144,0],narrow:[4,3,34,121,0],plus:[24,7,39,122,0],minus:[29,10,44,123,0]},
+  {first:149,last:[165,169,0,177,165],narrow:[5,17,0,125,3],plus:[26,0,0,126,6],minus:[30,0,0,127,0]}
+];
+function scanClass(table,{channelMHz:freq,channelMode:mode}) {
+  // Use the resolved channel's frequency and chan2mode result. The
+  // parsed frequency, channel byte and cached PHY mode are separate.
+  if (table==null || freq==null || !mode || mode>32 || [13,14,18,28,29].includes(mode)) return null;
+  const i=classTables.indexOf(table);
+  const width25=[2,3,8,23].includes(mode);
+  const plus=[9,11,16,24,26].includes(mode);
+  const minus=[10,12,17,25,27].includes(mode);
+  if (freq>=2400 && freq<=2500) {
+    if (freq===2484) return width25?[0,0,31,82,0][i]:0;
+    const primary=(freq-2407)/5;
+    const last=table==='US'?11:13;
+    if (!Number.isInteger(primary) || primary<1 || primary>last) return 0;
+    if (width25) return [12,4,30,81,7][i];
+    if (plus && primary<=last-4) return [32,11,0,83,8][i];
+    if (minus && primary>=5) return [33,12,0,84,9][i];
+    return 0;
+  }
+  if (freq<4900 || freq>5900) return null;
+  const primary=(freq-5000)/5;
+  const group=groups5.find(g=>primary>=g.first && primary<=g.last[i]);
+  if (!group || (primary-group.first)%4 || width25) return 0;
+  if (plus) return (primary-group.first)%8===0 && primary+4<=group.last[i]?group.plus[i]:0;
+  if (minus) return (primary-group.first)%8===4?group.minus[i]:0;
+  if (mode===20 || mode===31) {
+    if (group.first===100 && primary>128) return 0;
+    if (group.first===149 && table!=='global') return 0;
+    return 129;
+  }
+  if ([19,21,30,32].includes(mode)) {
+    if (group.first===100 && primary>[144,128,128,144,0][i]) return 0;
+    if (group.first===149 && primary>[161,0,0,177,161][i]) return 0;
+    return mode===21 || mode===32?130:128;
+  }
+  return group.narrow[i];
+}
+
+function scanPhy(mode) {
+  if (mode==null) return null;
+  if (mode===0 || mode>32) return 0;
+  if (mode<=6) return mode===2?2:mode===4?1:4;
+  return mode<=14?7:mode<=21?9:14;
+}
+
+function scanInfo(d) {
+  // The writer always asserts bits 0..2 and clears 3, 8..10 and 16..31.
+  let known=0xffff070f, set=7;
+  const bit=(n,value)=>{
+    if (value==null) return;
+    known|=1<<n;
+    if (value) set|=1<<n;
+  };
+  if (d.capabilities!=null) {
+    bit(4,d.capabilities & 0x0100);
+    bit(5,d.capabilities & 0x0200);
+    bit(6,d.capabilities & 0x0800);
+    bit(7,d.capabilities & 0x1000);
+  }
+  bit(11,d.ht);
+  bit(12,d.vht);
+  bit(13,d.extendedBit70);
+  bit(14,d.he);
+  // Bit 15 needs both HE elements and a clear Operation parameter bit.
+  if (d.he===false || d.heOperationBit16==='absent' || d.heOperationBit16===true) bit(15,false);
+  else if (d.he && d.heOperationBit16===false) bit(15,true);
+  return {known:known>>>0,set};
+}
+
+function matchesInfo({known,set},current) {
+  if (current==null) return null;
+  if ((current^set)&known) return false;
+  return known===0xffffffff?true:null;
+}
+
+function scanEntry(row) {
+  const d=row.description;
+  const entry={origin:row.origin ?? null,channel:row.channel ?? null,
+    operatingClass:row.countryPresent===false?0:row.classResult ?? null};
+  if (!d) return entry;
+  const table=classTable(d);
+  if (row.countryPresent===true) entry.operatingClass=scanClass(table,d);
+  const phy=scanPhy(d.phyMode);
+  const bssidInfo=scanInfo(d);
+  const compare=(a,b)=>a==null || b==null?null:a===b;
+  const matchesCurrent={
+    channel:compare(entry.channel,row.currentChannel),
+    operatingClass:compare(entry.operatingClass,row.currentClass),
+    phy:compare(phy,row.currentPhy),
+    bssidInfo:matchesInfo(bssidInfo,row.currentInfo)
+  };
+  return {...entry,classTable:table,phy,bssidInfo,matchesCurrent};
+}
 
 // One other AP's infrastructure BSSID on one radio. Indices denote
 // distinct visible names, even when their lengths coincide.
@@ -52,7 +180,7 @@ function validScanHistory(row) {
   const name=x=>x==='hidden' || slot(x);
   const comparison=x=>x==='other' || slot(x);
   const linked=x=>x==='beacon_linked' || x==='probe_linked';
-  if (!fields(row,{origin:x=>x==='other_ap',ageExempt:flag,currentChannel:channelNumber,
+  if (!fields(row,{origin:x=>x==='other_ap',ageExempt:flag,...currentPeer,
     currentName:comparison,filterName:comparison,
     nameLengths:x=>x.length<=16 && x.every(n=>nameBytes(n) && n>0),
     events:x=>x.length<=16})) return false;
@@ -63,10 +191,10 @@ function validScanHistory(row) {
       outcome:x=>['all','no_match','stopped'].includes(x)});
     if (e?.event==='age_pass') return fields(e,{event:x=>x==='age_pass',...ageLimits,ageExempt:flag});
     return linked(e?.event) && fields(e,{event:linked,name,
-      atMs:clockMs,channel:channelNumber,countryPresent:flag,classResult:byte,
-      frequency:x=>Number.isInteger(x) && x>0 && x<=65535,
+      atMs:uint32,channel:positiveByte,...scanFields,
+      frequency:x=>word(x) && x>0,
       channelInfo:flag,rssi:x=>Number.isInteger(x) && x>=-128 && x<=127}) &&
-      (e.classResult==null || e.countryPresent===true);
+      validScanFields(e);
   });
 }
 
@@ -146,7 +274,7 @@ function scanHistory(row,index,aging) {
       inheritedName:hidden && !!old && old.name!=='hidden',
       atMs:frame.atMs,nameAtMs:hidden?old?.nameAtMs:frame.atMs,
       frequency:storedFrequency(frame,old),channel:frame.channel ?? null,
-      countryPresent:frame.countryPresent,classResult:frame.classResult
+      countryPresent:frame.countryPresent,classResult:frame.classResult,description:frame.description
     };
     if (old) cache[slot]=record;
     else cache.push(record);
@@ -161,6 +289,8 @@ function scanHistory(row,index,aging) {
       origin:'other_ap',nameBytes:hidden?0:row.nameLengths[r.name],
       sameName:row.filterName==null?null:r.name===row.filterName,
       channel:r.channel,countryPresent:r.countryPresent,classResult:r.classResult,
+      description:r.description,currentChannel:row.currentChannel,currentClass:row.currentClass,
+      currentPhy:row.currentPhy,currentInfo:row.currentInfo,
       uncertain:status==='unknown'
     });
     return {change:r.change,name:r.name,inheritedName:r.inheritedName,
@@ -365,10 +495,7 @@ function driverReply(path,trace,result) {
     // The plain builder reserves 24 bytes but advances by 23. The first
     // eligible entry without room stops iteration and keeps the prefix.
     if (remaining<24) return result('scan_limit',entries,'entries_possible');
-    // The scan builder starts at class zero and consults the regulatory
-    // helper only with a Country element. The service's channel map differs.
-    entries.push({origin:row.origin ?? null,channel:row.channel ?? null,
-      operatingClass:row.countryPresent===false?0:row.classResult ?? null});
+    entries.push(scanEntry(row));
     remaining-=23;
   }
   return result('scan_complete',entries,entries.length?'entries_possible':'token_only_possible');
@@ -378,7 +505,7 @@ function driverReply(path,trace,result) {
 // operations or independent observations. Nothing here discovers a peer.
 function peerHistory(row,index) {
   if (!fields(row,{origin:x=>x==='other_ap',events:x=>Array.isArray(x) && x.length<=16,
-    currentChannel:channelNumber}) || !row.origin || !row.events) return null;
+    currentChannel:positiveByte}) || !row.origin || !row.events) return null;
   let state='unknown',iface=null,media=null,interfaceChannel=null;
   let enabled=null,sameSsid=null,channel=null;
   for (const event of row.events) {

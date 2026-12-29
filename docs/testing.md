@@ -256,6 +256,8 @@ Run `node tests/lab.js` for the [Neighbor Report reply rehearsal](roaming.md#reh
 
 [Compare request forms offline](roaming.md#compare-request-forms-offline) with identical scan rows. Change only the SSID element form, then vary the radio flags. Check name filtering, missing Country elements, lists above five, the space limit and the separate event branch. Confirm that a rejected named event leaves the scan unused.
 
+[Compare the predicted scan description](roaming.md#compare-a-scan-description-offline) on each XAP3000GI build. Keep the candidate selected while changing the peer's channel inside the same class. Compare Country absence, an unresolved selector and a completed lookup miss. Vary the resolved channel mode separately from the cached PHY mode. Confirm incomplete capability evidence cannot produce a full information match.
+
 [Replay channel coverage](roaming.md#replay-channel-coverage) for each XAP3000GI build. Compare home reception, startup reuse and an in-service attempt with clients. Vary the timer bits, CBS channel check, list replacement and final filter. Verify a completed scan with no visit evidence leaves reception unknown. Check a link without a cache sample and an independently retained row after a blocked scan.
 
 [Replay the scan cache](roaming.md#replay-a-scan-cache-history) on each XAP3000GI build. Compare same-name replacement with a visible rename, a hidden update and a failed allocation. Check the last millisecond before expiry, equality, an exempt group, a confirmed removal and a gap. Verify the independent comparisons never choose the reply entries.
@@ -308,8 +310,17 @@ Record these [checklist results](checklist.md#first-stable-release) as separate 
 Use a named request as the control. On the same client and serving BSS, record an explicit zero-length SSID element and an omitted element in separate trials where supported. Verify the actual element form privately. Keep requests with additional measurements separate. Mark forms the client cannot generate untested.
 
 - Use [`neighborReport.byRequest`](roaming.md#reading-the-counters) to separate matched token-only replies, serving-only lists and alternatives for each form. Keep unmatched requests and missing observations distinct. A local event, empty selection or driver submission cannot establish a matched reply.
-- For each alternative, verify physical ownership, WLAN compatibility, exact channel and operating class independently. Record stale or zero classes and incompatible entries even when the BSSID is current. An empty request can return a BSSID that belongs to another WLAN.
+- For each alternative, [check the peer description](#check-the-peer-description-in-element-52) independently. An empty request can return a BSSID that belongs to another WLAN.
 - On the [two reviewed XAP3000GI builds](roaming.md#omitted-and-empty-ssid-elements), compare any independently observed service event, driver callback, scan cache and response in order. Record cache age and Country element availability where known. A list above five, a missing reply or the SSID form alone cannot identify the dispatch path. Leave unseen steps unknown.
+
+### Check the peer description in element 52
+
+E41 remains **untested**. In an authorized wired trial, keep the frames and all identifying comparisons private. `roam-air` counts another BSSID without checking its owner or the accuracy of these fields.
+
+1. For each supported request form, match the reply to the client, serving BSS and token. Identify the second physical AP's BSS independently at that time. Separate a missing observation, a matched reply without that peer and a matched reply listing it.
+2. In each listed peer's element 52, compare the exact primary channel, operating class and PHY type against independent evidence of the peer's active channel, width, class convention and mode. Check the channel even when the class agrees. Record zero, stale, incompatible and unresolved fields separately.
+3. Compare the BSSID Information bits with the peer's current capabilities where independently observable. On the [reviewed scan paths](roaming.md#how-the-scan-cache-describes-a-peer) the low three bits are fixed. Verify reachability, WLAN and security compatibility separately. A correct description alone cannot establish client usability.
+4. If cache evidence is available, compare the resolved channel, Country selector, cached PHY and capability inputs with the matched reply. Keep any prediction separate from that reply and from the named service map. Repeat [after an authorized peer change](#neighbor-reports-after-a-peer-change). Report only per-field outcomes, gaps and relative timing.
 
 ### Neighbor Reports across channels
 

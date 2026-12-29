@@ -566,11 +566,56 @@ Two radio flags in this builder control name replacement and scan dispatch. The 
 **Scan selection.** The driver calls `ucfg_scan_db_iterate` for the receiving radio. `scm_iterate_scan_db` runs aging and walks the remaining lists. The request path does not start a fresh scan. The separate beacon and probe-response receive callback can queue work for `__scm_handle_bcn_probe`. Its unpack and insertion path can supply a BSSID, name, channel and Country element to the cache. Registration, reception, successful insertion, retention and coverage of a second wired AP are all dependencies.
 
 1. `ieee80211_fill_nrinfo` first accepts stored SSID lengths **1–31 bytes**. Zero and 32 are skipped even without a name comparison. A nonzero first filter byte requires matching length and equal bytes. A zero first byte bypasses only that comparison. An empty request alone cannot establish wildcard behavior.
-2. The callback copies the cached BSSID and channel. Class starts at zero. A stored Country element allows a call to `regdmn_get_opclass` with channel information. Without it, class remains zero. The named service's channel map does not apply. This callback has no separate check for the receiving BSSID, physical owner, security compatibility or live service on the peer.
+2. The callback builds [element 52 from the cached row](#how-the-scan-cache-describes-a-peer). It has no separate check for the receiving BSSID, physical owner, security compatibility or live service on the peer.
 3. For plain requests without measurement elements the builder starts with 2,472 bytes, requires 24 free bytes for the next eligible entry and writes 23 including the IE header. After 107 such entries the next eligible row stops the walk. This bound follows from the builder alone. Actual cache occupancy remains unknown. Extra measurement requests can change the space calculation and, under additional flags, append the serving BSS itself.
 4. The caller continues with the accumulated prefix even when iteration stops. A completed empty walk, a skipped walk and a failure to start the iterator can each leave only the token after the action header on the plain path. None proves an actual transmission, a matched reply or silence.
 
 **Inference for E41.** A scan entry could describe another wired AP without a [peer interface binding](#how-a-peer-bss-reaches-the-selector) in the named inventory. It could also be stale, local or on an incompatible WLAN. Neither this possibility nor an 88/89 steering selection proves usable peer discovery. The 1800-series drivers have a separate internal table path outside this comparison.
+
+### How the scan cache describes a peer
+
+**A selected BSSID can have an inaccurate description.** On the plain [omitted or empty scan path](#omitted-and-empty-ssid-elements), `ieee80211_fill_nrinfo` prepares a zeroed record and calls `ieee80211_add_nr_ie`. Element 52 starts with the cached BSSID, four bytes of BSSID Information, then one byte each for operating class, channel and PHY type. The named service uses a [different builder and map](#rehearse-a-neighbor-report-reply).
+
+| Wired FIT TL-XAP3000GI-PoE | Static firmware evidence | E41 under Pipit |
+| --- | --- | --- |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Traced beacon and probe unpacking, channel resolution, Country dispatch, regulatory lookup, PHY conversion and the information bits through the scan writer. | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently traced the same fields. The table selectors, 2.4 and 5 GHz lookup results, PHY conversion and information bit tests agree with V1. | Untested |
+
+**Channel and PHY have different inputs.** `util_scan_unpack_beacon_frame` records the fixed Capability Information and parsed elements. `wlan_scan_cache_update_callback` can replace the initial PHY mode with `wlan_scan_get_intersected_phymode`. That calculation uses the radio's channel context, supported and extended rates, and HT, VHT and HE capabilities and operation elements. `wlan_scan_get_intersected_channel` uses the parsed frequency and mode to resolve a channel, with fallback paths. The callback stores a successful result if the old object is absent or its flags differ. The reply copies the **number from the stored channel object**. Neither the [scalar frequency](#scan-cache-after-a-peer-change) nor an independently observed peer channel supplies that byte.
+
+The **PHY byte** uses the cached driver mode directly. Modes 1, 3, 5 and 6 yield 4. Mode 2 yields 2 and mode 4 yields 1. Modes 7–14 yield 7, 15–21 yield 9 and 22–32 yield **14**. Other 16-bit values yield zero. A missing sample of the mode leaves the prediction unknown.
+
+**Operating class** starts at zero. With no Country element it stays zero. With a parsed element (at least three payload bytes), `regdmn_get_opclass` uses the following inputs.
+
+1. The third Country octet takes precedence. Numeric values 1, 2, 3, 4 and 5 select US, EU, JP, global and CN respectively. Otherwise the first two bytes select US, EU, JP or CN on an exact match, with global as the fallback. An unknown octet is different from a confirmed fallback.
+2. The resolved channel supplies the frequency in MHz and the flags for `ieee80211_chan2mode`. `wlan_get_bw_and_behav_limit` converts **that mode** to the width and behavior mask below. These are lookup arguments. In particular 25 does not establish measured bandwidth.
+3. `reg_dmn_get_opclass_from_freq_width` returns the first class with equal width, a matching primary frequency (table base plus five times a listed channel number) and a nonzero intersection of behavior masks. A completed miss yields zero. The copied channel byte plays no part in the lookup.
+
+| Resolved channel mode on the reviewed bands | Width | Mask |
+| --- | --- | --- |
+| 1, 4–7, 15, 22 | 20 | 1 |
+| 2, 3, 8, 23 | 25 | 1 |
+| 9, 11, 16, 24, 26 | 40 | 2 |
+| 10, 12, 17, 25, 27 | 40 | 4 |
+| 19, 30 | 80 | 1 |
+| 21, 32 | 80 | 8 |
+| 20, 31 | 160 | 1 |
+
+At 5180 MHz, mode 15 gives class 1 with CN and 115 with global. Mode 19 gives 128 on both. At 5280 MHz mode 17 gives zero with CN and 120 with global. These are firmware results for synthetic inputs. They establish neither a legal channel plan nor the actual flags, Country or mode of a wired peer.
+
+**BSSID Information** uses little-endian bit numbering from zero. The following applies to the plain scan writer on both builds.
+
+| Output bits | Source |
+| --- | --- |
+| 0–2 | Always set. Reachability and security indications alone cannot verify either property. |
+| 3, 8–10, 16–31 | Always clear. |
+| 4, 5, 6, 7 | Cached Capability Information bits 8, 9, 11, 12 respectively. |
+| 11, 12 | Presence of cached HT and VHT Capabilities respectively. |
+| 13 | Extended Capabilities payload bit 70 (byte 8, mask 64) when the element exists. Leave a short or unobserved input unresolved. |
+| 14 | HE Capabilities present. |
+| 15 | HE Capabilities and HE Operation both present **and** bit 16 of the HE Operation parameters clear. |
+
+**Inference for E41.** A correct class can survive a change of primary channel. Even four matching [predicted fields](#compare-a-scan-description-offline) cannot verify the independent AP's identity, WLAN, client reception or usability. The actual cache inputs, dispatch, transmission and [peer comparison](testing.md#check-the-peer-description-in-element-52) remain open. Join flags give no field values here.
 
 ### Can a serving radio hear a peer on another channel?
 
@@ -741,9 +786,47 @@ Expect `scan_complete` with two entries and classes 0 and 115. Change only `requ
 | `servingBytes`, `requestedBytes` | Stored serving name length (0–32), or the requested length (1–32) for a named bypass. Use byte lengths, with ordinary nonzero first bytes for nonempty names. A zero-length filter skips name comparison. |
 | `coverage` | Optional [earlier opportunity to hear one peer](#replay-channel-coverage). Independent of the cache walk. |
 | `scan` | Up to 128 synthetic rows in callback order as post-aging snapshots or [cache histories](#replay-a-scan-cache-history). `[]` confirms a completed empty walk. `"unavailable"` confirms the iterator failed before visiting any row. Leave a missing or incomplete sample unknown. |
-| Each scan row | `nameBytes` is 0–32. `sameName` compares bytes with the effective filter at equal length. Optional `origin` and `channel` describe the record independently. If `countryPresent` is true, `classResult` can supply a synthetic regulatory result. Omit it when unknown. An absent Country element leaves class zero. |
+| Each scan row | `nameBytes` is 0–32. `sameName` compares bytes with the effective filter at equal length. Optional `origin` and `channel` describe the record independently. If `countryPresent` is true, `classResult` can supply a synthetic regulatory result. Omit it when unknown or when using the [field comparison](#compare-a-scan-description-offline). An absent Country element leaves class zero. |
 
 The output `driverPath` separates the original form, parsed name source and scan filter. `scan_limit` retains the prefix. `scan_skipped` and `scan_unavailable` leave `entries` null, even if a token-only submission is possible. `scan_complete` with `entries:[]` records a completed empty selection. No result supplies an observed reply or proves a usable peer.
+
+### Compare a scan description offline
+
+Use `description` for one anonymous `other_ap` candidate on either reviewed XAP3000GI build. The second AP's current values are independent comparison inputs. Neither a mismatch nor an unknown field removes the candidate.
+
+```sh
+node tools/lab.js roam-reply xap3000gi-v1-20211209 <<'JSON'
+{
+  "request":"omitted",
+  "driverPath":{
+    "hook":"normal", "rrmFilter":false, "frameAllocated":true,
+    "radioMode":"direct", "servingBytes":6,
+    "scan":[{
+      "origin":"other_ap", "nameBytes":6, "sameName":true, "channel":36,
+      "countryPresent":true,
+      "description":{
+        "country":"CN", "countryThird":32, "channelMHz":5180, "channelMode":15,
+        "phyMode":15, "capabilities":6400, "ht":true, "vht":true,
+        "extendedBit70":false, "he":false
+      },
+      "currentChannel":36, "currentClass":1, "currentPhy":9, "currentInfo":6359
+    }]
+  }
+}
+JSON
+```
+
+Expect class 1, channel 36, PHY 9 and BSSID Information 6359. All four `matchesCurrent` fields are true. Change only `currentChannel` to 40. The entry stays selected with a channel mismatch. Repeat with `empty`. Change `countryThird` to 4 for class 115, or remove it for an unknown class. To model a confirmed absence of Country, set `countryPresent` false and remove both Country inputs. Class becomes zero.
+
+| Synthetic input | Meaning |
+| --- | --- |
+| `country`, `countryThird` | With `countryPresent` true, give the two-byte comparison outcome (`CN`, `US`, `EU`, `JP` or `other`) and third octet (0–255). `classTable` reports the [selected lookup](#how-the-scan-cache-describes-a-peer). A known selector 1–5 suffices on its own. Do not mix `description` with `classResult`. |
+| `channelMHz`, `channelMode`, `phyMode` | Supply resolved frequency and mode separately from the cached 16-bit mode for PHY. Class lookup covers 2400–2500 and 4900–5900 MHz and the resolved modes above. Other frequencies or unresolved modes leave class unknown. No fallback from `channel` or a history's `frequency`. |
+| `capabilities`, `ht`, `vht`, `he` | Synthetic 16-bit Capability Information and three booleans for the respective capability elements. |
+| `extendedBit70`, `heOperationBit16` | Supply the extended bit as a boolean (false also for confirmed element absence). Give the HE Operation parameter bit as a boolean or `"absent"` when the element is known to be missing. Omit unresolved values. |
+| `currentChannel`, `currentClass`, `currentPhy`, `currentInfo` | Independently expected nonzero bytes and unsigned 32-bit information value for the current peer. Leave unavailable comparisons out. For a [cache history](#replay-a-scan-cache-history), put these on the history and `description` on each linked event. A replacement gets its own inputs. |
+
+`bssidInfo.known` is the unsigned mask of established bits. `set` contains the asserted subset. A known disagreement gives false even with gaps. Agreement requires all 32 bits, otherwise the comparison stays null. With `description:{}` only the fixed bits are known. Use synthetic values only. `observedReply` and `usablePeer` remain null for every prediction.
 
 ### Replay channel coverage
 
@@ -819,7 +902,7 @@ Expect two records in `driverPath.histories[0]`. The old name still matches the 
 | `nameLengths` | Up to 16 distinct visible names represented by byte lengths 1–32. Index from zero. Equal lengths at different indices mean different bytes. Use ordinary nonblank names. |
 | `filterName`, `currentName`, `currentChannel` | Compare a slot with the effective filter and independently with the peer's current name. Use `"other"` for a known different name. The current channel is also independent. Neither current value changes selection. |
 | `events` | Up to 16 events in database processing order through selection. `"absent"` establishes an empty baseline for this BSSID. `"gap"` loses completeness until another confirmed absence or full flush. `{"event":"removed","name":0}` confirms removal of one stored name. |
-| `"beacon_linked"`, `"probe_linked"` | A completed cache insertion from that frame, including normal replacement on a match. Supply the name index or `"hidden"`, local entry time `atMs`, resolved `channel` and optional Country and class fields as above. A frame sighting alone is insufficient. |
+| `"beacon_linked"`, `"probe_linked"` | A completed cache insertion from that frame, including normal replacement on a match. Supply the name index or `"hidden"`, local entry time `atMs`, resolved `channel` and optional Country and class fields or [description inputs](#compare-a-scan-description-offline). A frame sighting alone is insufficient. |
 | `frequency`, `channelInfo`, `rssi` | Optional parsed frequency in MHz, presence of either DS Parameter Set or HT Operation information, and signed receive level. These rehearse the later numeric correction separately from the resolved channel. |
 | `"rejected"`, `"allocation_failed"` | A confirmed stop before cache mutation, or a failed node allocation. Record any prior eviction separately. Use a gap for uncertain outcomes. |
 | `aging`, `ageExempt` | For the final walk use a common clock sample `nowMs`, an independently supplied `limitMs` (0–200999) and a known exemption result per history. Times are unsigned 32-bit milliseconds. An unknown that affects membership leaves it unresolved. |
