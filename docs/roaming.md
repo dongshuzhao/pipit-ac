@@ -352,7 +352,24 @@ Expect `domain: match` and `suite: shared`. Change the last selector type from 4
 
 The [ordered table](../tools/lab-ft.js) also covers other selector branches, including the FT-SAE bit (`0x800` → `000fac09`). A formatting branch establishes neither a reachable WLAN setting nor support for that suite. The FT helper above does not add FT-SAE. The offline check leaves zero, unreviewed bits and lists exceeding the 16-selector observation limit unresolved.
 
-**Where the trace stops.** On both images the offload module can initialize a probe template at BSS startup. Its incremental update path can pass a stored template to the send helper. The inspected update routine has no corresponding call to regenerate the RSN list. The [beacon refresh request](#compare-two-wired-bsses) alone cannot establish which probe path ran, whether a cached template was replaced or what was transmitted. Resolving a discrepancy requires the exact BSS's final mask, the source of element 48 for each frame, evidence of template replacement or direct generation after the last write, and fresh observations of both frame kinds. No corresponding independent post-change readback to R5010 was established. Join flags and element 87 cannot supply those observations.
+#### Which edits refresh the RSN element?
+
+The two wired FIT images above agree on the following paths. I checked the UMAC and offload modules separately for each build. A driver entry point does not establish that the stock AP service used it.
+
+| Last operation on the client BSS | Beacon | Probe response |
+| --- | --- | --- |
+| Security or final radio group reaches the FT update | `ft_imple_update_beacon` brackets a beacon update request with a temporary flag. The running AP and callback checks can still skip work. | No template replacement here. A direct response can build from newer inputs. |
+| Unchanged 87, slot allocation, name or enable edit | No guaranteed rebuild. Follow the [groups actually run](#cached-ft-across-wlan-changes) through interface startup. | No replacement established by the edit alone. |
+| AP startup reaches the enabled 20 TU template path | Beacon allocation has separate conditions. | A successful `ieee80211_prb_rsp_alloc_init` stored in the target slot establishes a new host template. The initializer can fail. Sending and radio use remain separate. |
+| Multi-BSSID profile removal | The stop continuation can request a beacon update. | The inspected replacement branch requires the transmitting BSS, band code 3, the feature flag and an existing template. Do not project it onto either listed radio. |
+| Incremental offload update | No independent proof of a beacon rebuild. | `ieee80211_prb_rsp_update` can edit fields such as load and vendor elements (221) in an existing buffer. It does not rebuild element 48. |
+
+**Band limit.** On both builds, after the beacon callback, `wlan_vdev_beacon_update` dispatches the incremental probe callback only for channel flags masked by `0xf0` equal to `0x30`. The band helper maps this to 3. The same test in the 6 GHz RNR path points to 6 GHz. This is an inference about the guard. Both [model profiles](compatibility.md#access-points) list only 2.4 and 5 GHz. Treat this FT path as a beacon request only on those radios. Other template allocation callbacks exist, including a 20 TU iterator. Neither active caching nor a stale transmission was established for either model.
+
+**Supplied RSN.** Both the beacon body and probe helper pass application list **1** and lookup flags **3** for element 48. They try that list before the optional buffer and stop at the first accepted match. A probe-only write to list 2 alone cannot establish an override here. The ordinary lookup checks the RSN candidate before copying it. Keep the probe bypass separate.
+
+- In both modules, cfg80211 security initialization and beacon change reach `wlan_set_beacon_ies`. It can delete prior entries for its contributor before replacement. The beacon tail walker passes element 48 through the host filter to lists 1 and 2. Extra beacon IEs target list 1, extra probe IEs target list 2. The application setter can store the element and request a beacon update for list 1. Parsing the tail for security parameters alone does not confirm storage.
+- The application buffer handler can also reach list 1. The optional buffer setter stores a separate input. A failed update leaves the eventual lookup unresolved. No stock wired name, security or FT edit was traced to a confirmed supplied RSN installation. No independent post-group readback to R5010 was found. Join flags and element 87 cannot establish the selected path.
 
 #### Compare generated and observed lists
 
@@ -387,6 +404,25 @@ Read each side's `rsn` independently. Both beacons match. V1's probe response ha
 - `match` requires all selectors in order. `order_differs` preserves multiplicity. A missing, extra, duplicate or changed selector gives `mismatch`. Conflicting complete lists for the same frame kind in one window leave that check `inconsistent`. Every setup boundary retires both frame kinds. A fresh beacon leaves an old probe response stale. Input order defines freshness here. A new capture time alone cannot date a cached template.
 
 These checks establish no applied setting, transmission, negotiation or FT success. [E43](testing.md#ft-after-a-wlan-rebuild) still requires independent hardware evidence.
+
+#### Check template age and supplied inputs
+
+For a stricter comparison, add `refresh` to a pair's `rsnInput` **after the final radio group**. Supply only independent synthetic findings for one stable configuration. A new setup event discards them. For example, use these events on one side of the pair above.
+
+```json
+[
+  {"event":"rsnInput","finalAkm":66,"refresh":{"beacon":"rebuilt","probeTemplate":"retained",
+    "application":"miss","optional":"accepted"}},
+  {"event":"beacon","rsnPath":"supplied","akms":[[0,15,172,2]]},
+  {"event":"probeResponse","delivery":"template","rsnPath":"generated","akms":[[0,15,172,2],[0,15,172,4]]}
+]
+```
+
+Here the optional input predicts a supplied beacon. The later probe sample is current but its template predates the edit. Neither frame gets a generated-list comparison.
+
+- Use `beacon` values `requested` or `rebuilt`, and `probeTemplate` values `replaced`, `incremental` or `retained` (confirmed pre-edit content). Each also accepts `failed` or `unknown`. Incremental work alone cannot date the RSN. Use `delivery` only on a probe sample in this window, with `template` for the identified buffer or `direct` for a fresh build. Omit unknown delivery.
+- For `application` and `optional`, use `accepted` for a confirmed usable input, `miss` for a verified lookup miss, `failed` for an unsuccessful edit or `unknown`. Omitted fields stay unknown. Two misses permit fallback subject to generation guards. A failed write cannot stand in for a miss.
+- `refresh.ifLookup` predicts the source if lookup runs. Only a post-edit build permits a selector comparison or a `source.consistent` check against the observed path. A matching list can still conflict with the predicted source. Pair domain and suite continue to describe the samples alone. A rebuild without samples supplies neither.
 
 ### Rehearse exact change and restore
 

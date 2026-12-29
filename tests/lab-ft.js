@@ -208,6 +208,41 @@ module.exports=(run,secret,builds)=>{
   // → PSK round trip keeps the switch on but replaces the base mask.
   for (const build of [standard,edition]) {
     const check=events=>replay(pair(events,[prb]),build).sides[0].rsn;
+    // The observation time and the age of a template are independent.
+    const after=refresh=>({...inputMask(66),refresh});
+    const cached={...prb,delivery:'template'},direct={...prb,delivery:'direct'};
+    const rebuilt={beacon:'rebuilt',probeTemplate:'replaced',application:'miss',optional:'miss'};
+    const post=[reload(psk,{...reads,r:0,driverAkm:66}),after(rebuilt)];
+    const fresh=check([...post,bcn,cached]);
+    assert.deepEqual(fresh.refresh,{...rebuilt,ifLookup:'no_override'});
+    assert.deepEqual(fresh.beacon,{...checked(),source:{delivery:'beacon',age:'post_edit',consistent:true}});
+    assert.deepEqual(fresh.probeResponse,{...checked(),source:{delivery:'template',age:'post_edit',consistent:true}});
+    assert.deepEqual(check([bcn,prb,...post]),{...report('final_mask',expectedPsk,stale,stale),
+      refresh:fresh.refresh});
+    for (const probeTemplate of ['incremental','retained','failed','unknown',undefined]) {
+      const change=after({...rebuilt,probeTemplate});
+      const result=check([change,bcn,cached]);
+      assert.deepEqual(result.beacon,fresh.beacon);
+      assert.deepEqual(result.probeResponse,{...checked(null),source:{delivery:'template',
+        age:probeTemplate==='retained'?'pre_edit':'unknown',consistent:null}});
+      assert.equal(check([change,direct]).probeResponse.comparison,'match');
+      assert.equal(check([change,prb]).probeResponse.source.age,'unknown');
+    }
+    for (const status of ['requested','failed','unknown',undefined])
+      assert.equal(check([after({beacon:status}),bcn]).beacon.comparison,null);
+    for (const [application,ifLookup] of [['accepted','application'],['miss','optional'],
+      ['failed',null],['unknown',null]]) {
+      const input=after({...rebuilt,application,optional:'accepted'});
+      const result=check([input,bcn,{...cached,rsnPath:'supplied'}]);
+      assert.equal(result.refresh.ifLookup,ifLookup);
+      assert.equal(result.beacon.source.consistent,ifLookup?false:null);
+      assert.equal(result.probeResponse.source.consistent,ifLookup?true:null);
+      assert.equal(result.probeResponse.comparison,null);
+    }
+    for (const boundary of [gap,join,create,reload(psk,{r:1,akm:'failed'}),inputMask(null)])
+      assert.deepEqual(check([...post,bcn,cached,boundary]),report(null,null,stale,stale));
+    assert.deepEqual(replay(pair([...post,reload(psk),cached],[prb]),build),bad);
+    assert.deepEqual(replay(pair([after({}),{...prb,delivery:secret}],[prb]),build),bad);
     const old=[reload(psk),bcn,prb];
     const edit=[...old,reload(sae)];
     const mixed=generated({...probe,mdie:[]},[rsn(2),rsn(8)]);
@@ -361,6 +396,9 @@ module.exports=(run,secret,builds)=>{
     {events:[inputMask(66)]},
     ...[null,{...create,enabled:true},{...join,r:1},{...beacon,ssid:secret},
       ...[-1,1.5,0x2000000,'2',secret,[]].map(inputMask),{...inputMask(66),raw:secret},
+      ...[null,[],{raw:secret},{beacon:'replaced'},{application:secret},{optional:true},
+        {probeTemplate:'direct'}].map(refresh=>({...inputMask(66),refresh})),
+      {...bcn,delivery:'direct'},{...prb,delivery:'template'},
       {...bcn,rsnPath:secret},{...prb,rsnPath:true},{...bcn,finalAkm:66},
       ...[[65,0],[65,0,0,0],[-1,0,0],[0,256,0],['65',0,0],secret].map(mdie=>({...beacon,mdie})),
       ...[secret,Array(17).fill(rsn(4)),[4],[[0,15,172]],[[0,15,172,4.5]]].map(akms=>({...probe,akms}))]

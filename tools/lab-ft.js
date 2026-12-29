@@ -111,7 +111,8 @@ function replayFt(plan,build,setup,observations) {
       case 'rsnInput':
         // A new, independent sample at the builder. Never substitute
         // a prior read for a missing final mask.
-        if (!observations || !fields(e,['event','finalAkm']) || !mask(e.finalAkm)) return bad;
+        if (!observations || !fields(e,['event','finalAkm','refresh']) || !mask(e.finalAkm) ||
+            (e.refresh!==undefined && !validRefresh(e.refresh))) return bad;
         break;
       case 'gap':
       case 'rejoin':
@@ -257,28 +258,59 @@ function compareList(expected,actual) {
   return [...expected].sort().join()===[...actual].sort().join()?'order_differs':'mismatch';
 }
 
+// Independent evidence after the final group, never derived from setter
+// success. A failed list write does not prove the old entry disappeared.
+function validRefresh(r) {
+  const lookup=x=>[undefined,'accepted','miss','failed','unknown'].includes(x);
+  return fields(r,['beacon','probeTemplate','application','optional']) &&
+    [undefined,'rebuilt','requested','failed','unknown'].includes(r.beacon) &&
+    [undefined,'replaced','incremental','retained','failed','unknown'].includes(r.probeTemplate) &&
+    lookup(r.application) && lookup(r.optional);
+}
+
+function refreshEvidence(r) {
+  const {beacon='unknown',probeTemplate='unknown',application='unknown',optional='unknown'}=r;
+  // Both builders use application list 1, then the optional buffer.
+  const ifLookup=application==='accepted'?'application':application!=='miss'?null:
+    optional==='accepted'?'optional':optional==='miss'?'no_override':null;
+  return {beacon,probeTemplate,application,optional,ifLookup};
+}
+
 // Keep the latest observation for each frame kind, separately from the
 // two-BSS comparison of the FT subset. Never echo supplied selectors.
 function frameCheck() {
-  let state='missing', path=null, comparison=null, seen=null;
+  let state='missing', path=null, comparison=null, seen=null, source=null;
   function invalidate() {
     if (state!=='missing') state='stale';
-    path=comparison=seen=null;
+    path=comparison=seen=source=null;
   }
-  function sample(e,expected) {
+  function sample(e,expected,refresh) {
     const actual=e.akms?.map(s=>Buffer.from(s).toString('hex'))??null;
     const signature=actual?.join()??null;
     if (state==='inconsistent' || (signature!=null && seen!=null && signature!==seen)) {
       state='inconsistent';
-      path=comparison=null;
+      path=comparison=source=null;
       return;
     }
     seen=signature??seen;
     state='current';
     path=e.rsnPath??null;
-    comparison=path==='generated'?compareList(expected,actual):null;
+    source=null;
+    if (refresh) {
+      const delivery=e.event==='beacon'?'beacon':e.delivery??'unknown';
+      const fresh=delivery==='direct' || (delivery==='beacon' && refresh.beacon==='rebuilt') ||
+        (delivery==='template' && refresh.probeTemplate==='replaced');
+      const age=fresh?'post_edit':delivery==='template' && refresh.probeTemplate==='retained'?
+        'pre_edit':'unknown';
+      const lookup=refresh.ifLookup;
+      const consistent=fresh && lookup && ['generated','supplied'].includes(path)?
+        (path==='generated')===(lookup==='no_override'):null;
+      source={delivery,age,consistent};
+    }
+    comparison=path==='generated' && (!source || source.age==='post_edit')?
+      compareList(expected,actual):null;
   }
-  return {sample,invalidate,latest:()=>({state,path,comparison})};
+  return {sample,invalidate,latest:()=>({state,path,comparison,...(source && {source})})};
 }
 
 // Only a synthetic MDIE body and complete RSN AKM selectors from ONE
@@ -286,7 +318,7 @@ function frameCheck() {
 // Prior samples in this window can veto conflicting data, never fill gaps.
 function observationsForBss(build) {
   let state='missing', domain=null, suites=null, seenDomain=null, seenSuites=null;
-  let basis=null, ifGenerated=null;
+  let basis=null, ifGenerated=null, refresh=null;
   const beacon=frameCheck(), probeResponse=frameCheck();
   function invalidate(e,steps) {
     if (state!=='missing') state='stale';
@@ -294,18 +326,21 @@ function observationsForBss(build) {
     beacon.invalidate();
     probeResponse.invalidate();
     const final=e.event==='rsnInput';
+    refresh=final && e.refresh?refreshEvidence(e.refresh):null;
     const akm=final?e.finalAkm:setterMask(e,steps);
     basis=akm==null?null:final?'final_mask':'if_driver_succeeds';
     ifGenerated=generatedList(build,akm);
   }
   function sample(e) {
     const {mdie,akms}=e;
-    if (!fields(e,['event','mdie','akms','rsnPath']) ||
+    if (!fields(e,['event','mdie','akms','rsnPath','delivery']) ||
+        (e.delivery!==undefined && (!refresh || e.event!=='probeResponse' ||
+          !['direct','template'].includes(e.delivery))) ||
         (e.rsnPath!=null && !['generated','supplied','bypassed'].includes(e.rsnPath)) ||
         (mdie!=null && !octets(mdie,3) && !octets(mdie,0)) ||
         (akms!=null && (!Array.isArray(akms) || akms.length>selectorLimit ||
           !akms.every(s=>octets(s,4))))) return false;
-    (e.event==='beacon'?beacon:probeResponse).sample(e,ifGenerated);
+    (e.event==='beacon'?beacon:probeResponse).sample(e,ifGenerated,refresh);
     domain=mdie==null?null:mdie.length?domainId(Buffer.from(mdie)):'absent';
     suites=akms==null?null:0;
     for (const selector of akms??[]) {
@@ -324,7 +359,7 @@ function observationsForBss(build) {
     return true;
   }
   return {sample,invalidate,latest:()=>({state,domain,suites,
-    rsn:{basis,ifGenerated,beacon:beacon.latest(),probeResponse:probeResponse.latest()}})};
+    rsn:{basis,ifGenerated,...(refresh && {refresh}),beacon:beacon.latest(),probeResponse:probeResponse.latest()}})};
 }
 
 // Only FT-802.1X and FT-PSK additions are traced on these builds.
