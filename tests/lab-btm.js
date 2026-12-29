@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 'use strict';
 const assert=require('node:assert/strict');
-const {replayBtm,limit}=require('../tools/lab-btm');
+const {btmPath,btmRefusal,replayBtm,limit}=require('../tools/lab-btm');
 
 module.exports=function tests(run,secret,builds) {
   // One selected station row, ordered by the AC. None of the AP-local
@@ -16,8 +16,10 @@ module.exports=function tests(run,secret,builds) {
   const bad={status:'unsupported'};
   const off={event:'timeout',signalRemoval:false,rateRemoval:false};
   const reset={event:'reset',post:'disabled'};
-  const [unreviewed,,standard,edition]=builds;
-  for (const build of [standard,edition]) {
+  const [gi,panel,standard,edition]=builds;
+  for (const build of [gi,panel,standard,edition]) {
+    assert.equal(btmPath(build),'ac_first_three');
+    assert.equal(btmRefusal(build),'pending_can_retry');
     const args=['roam-btm','r5010',build];
     const replay=patch=>replayBtm(encode({...fixture,...patch}),build);
     const steps=(...events)=>replay({events});
@@ -75,12 +77,28 @@ module.exports=function tests(run,secret,builds) {
     // match the AC type. An event on another BSS cannot update the marker.
     const pending=['submitted','queued',refused];
     const queued={...waiting,timer:'queued',responseMarker:'refused'};
+    assert.deepEqual(steps(...pending),queued);
     assert.deepEqual(steps(...pending,'aps_abort',{...accepted,source:'other_bss'}),queued);
     assert.deepEqual(steps(...pending,off),{...queued,timer:'consumed',stage:'retry_branch'});
     assert.deepEqual(steps(...pending,off,'submitted'),
       {...waiting,submissions:2,responseMarker:'refused'});
     assert.deepEqual(steps(...pending,'cleanup',accepted),
       {...waiting,stage:'cleaned_up',timer:'removed',responseMarker:'unset'});
+
+    // A missing sample cannot establish a failed lookup. The two MIPS
+    // callbacks can consume the timer and return before the stage switch.
+    for (const miss of ['timeout_no_state','timeout_no_work']) {
+      const stopped={...waiting,stage:miss,timer:'consumed',responseMarker:null};
+      const traced=build===gi || build===panel;
+      assert.deepEqual(steps(...pending,miss),traced?stopped:bad);
+      assert.deepEqual(steps('submitted',accepted,miss),traced?stopped:bad);
+      assert.deepEqual(steps(...pending,off,'submitted','queued',miss),
+        traced?{...stopped,submissions:2}:bad);
+      for (const e of ['submitted','timeout','finish',reset])
+        assert.deepEqual(steps(...pending,miss,e),bad);
+      assert.deepEqual(steps(miss),bad);
+    }
+    assert.deepEqual(steps(...pending,'gap'),replay({context:'overlap'}));
 
     for (const cause of ['association','disassociation']) {
       const checked={...queued,stage:'finish_check',finishCause:cause,
@@ -118,6 +136,28 @@ module.exports=function tests(run,secret,builds) {
     assert.deepEqual(steps(...third,accepted,off),
       {...exhausted,stage:'finish_check',finishCause:'timeout',responseMarker:'accepted',
         markerAtFinish:'accepted',finishWouldMarkSuccess:true});
+    // Stay on the source, with no intervening finish and both current-band
+    // removal switches off. Acceptance and refusal differ only at accounting.
+    for (let status=0;status<=8;status++) {
+      const marker=status===0?'accepted':'refused';
+      const trace=['submitted','queued',{...accepted,status}];
+      for (const submissions of [1,2]) {
+        const retry={...waiting,stage:'retry_branch',submissions,timer:'consumed',responseMarker:marker};
+        trace.push(off);
+        assert.deepEqual(steps(...trace),retry);
+        assert.deepEqual(steps(...trace,'failed'),{...retry,stage:'handoff_failed'});
+        trace.push('submitted','queued');
+      }
+      trace.push(off,{...reset,post:'eligible'});
+      const done={...waiting,stage:'finished',submissions:3,timer:'consumed',finishCause:'timeout',
+        markerAtFinish:marker,finishWouldMarkSuccess:status===0,followUp:status===0?'none':'post_check'};
+      assert.deepEqual(steps(...trace),done);
+      if (status<=1) {
+        const cli=run(args,encode({...fixture,events:trace}));
+        assert.equal(cli.status,0);
+        assert.deepEqual(JSON.parse(cli.stdout),done);
+      }
+    }
     // A newly delivered status may replace the local marker. No attempt
     // is made to assign it to an air dialog here.
     assert.equal(steps('submitted',refused,'timeout','submitted',accepted).responseMarker,'accepted');
@@ -146,7 +186,13 @@ module.exports=function tests(run,secret,builds) {
     assert.deepEqual(JSON.parse(cli.stdout),bad);
   }
   assert.deepEqual(JSON.parse(run(args,'').stdout),{status:'missing'});
-  assert.deepEqual(replayBtm(encode(fixture),unreviewed),bad);
-  for (const wrong of [['roam-btm','r5010',unreviewed],['roam-btm','r488',standard],
+  for (const unreviewed of ['xap1800gi-v1-20220704',panel+'-other',
+    'ap1200gi-v3-20200812',gi+'-other',secret]) {
+    assert.equal(btmPath(unreviewed),null);
+    assert.equal(btmRefusal(unreviewed),null);
+    assert.deepEqual(replayBtm(encode(fixture),unreviewed),bad);
+    assert.equal(run(['roam-btm','r5010',unreviewed],encode(fixture)).status,1);
+  }
+  for (const wrong of [['roam-btm','r488',gi],['roam-btm','r488',standard],
     ['roam-btm','r5010'],[...args,secret]]) assert.equal(run(wrong,encode(fixture)).status,1);
 };

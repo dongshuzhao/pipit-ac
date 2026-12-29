@@ -5,13 +5,22 @@
 const {byte,flag,fields,operatingClass}=require('./lab-xap');
 
 const limit=4096;
-const paths=new Map([
-  ['xap3000gi-v1-20211209','ac_first_three'],
-  ['xap3000gi-v2-20230209','ac_first_three']
+// Exact firmware traces only. A setup setter or a related build is not
+// evidence for selection, response handling or a timeout lookup failure.
+const ac={path:'ac_first_three',refusal:'pending_can_retry'};
+const ac1800={...ac,timeoutLookupTraced:true};
+const profiles=new Map([
+  ['xap1800gi-v1-20211202',ac1800],
+  ['xap1807gc-v1-20211202',ac1800],
+  ['xap3000gi-v1-20211209',ac],
+  ['xap3000gi-v2-20230209',ac]
 ]);
-const btmPath=build=>paths.get(build) ?? null;
+const btmPath=build=>profiles.get(build)?.path ?? null;
+const btmRefusal=build=>profiles.get(build)?.refusal ?? null;
+const timeoutMiss=e=>e==='timeout_no_state' || e==='timeout_no_work';
 
-function validEvent(e) {
+function validEvent(e,profile) {
+  if (timeoutMiss(e)) return profile.timeoutLookupTraced===true;
   if (typeof e==='string') return ['submitted','failed','queued','timeout','finish','association',
     'disassociation','aps_abort','cleanup','gap'].includes(e);
   if (e?.event==='timeout')
@@ -52,7 +61,8 @@ function reset(out,event) {
 
 function replayBtm(input,build) {
   const bad={status:'unsupported'};
-  if (!btmPath(build) || input.length>limit) return bad;
+  const profile=profiles.get(build);
+  if (!profile || input.length>limit) return bad;
   if (!input.length) return {status:'missing'};
   let p;
   try { p=JSON.parse(input); } catch { return bad; }
@@ -61,7 +71,7 @@ function replayBtm(input,build) {
     channels:x=>Array.isArray(x) && x.length<=6 && x.every(byte),
     stationFound:flag,stationMask:x=>byte(x) && x<=7,vEnabled:flag,servingBss:flag,
     context:x=>['fresh_ac','other','overlap'].includes(x),
-    events:x=>Array.isArray(x) && x.length<=16 && x.every(validEvent)
+    events:x=>Array.isArray(x) && x.length<=16 && x.every(e=>validEvent(e,profile))
   })) return bad;
 
   const result=stage=>({status:'simulated',stage,projectedRequest:null,submissions:stage==='unknown'?null:0,
@@ -118,7 +128,13 @@ function replayBtm(input,build) {
     if (out.stage!=='waiting') return bad;
     if (e==='cleanup') reset(out,e);
     else if (e==='queued' && out.timer==='requested') out.timer='queued';
-    else if (e==='timeout' || e.event==='timeout') {
+    else if (timeoutMiss(e)) {
+      // The one-shot ran but the callback returned before the stage
+      // switch. No current marker, finish or completed reset is known.
+      out.timer='consumed';
+      out.stage=e;
+      out.responseMarker=null;
+    } else if (e==='timeout' || e.event==='timeout') {
       // An explicit same-stage dispatch consumes the one-shot. Neither
       // the response marker nor the removal gates guard the two retries.
       out.timer='consumed';
@@ -140,4 +156,4 @@ function replayBtm(input,build) {
   return out;
 }
 
-module.exports={btmPath,replayBtm,limit};
+module.exports={btmPath,btmRefusal,replayBtm,limit};

@@ -47,7 +47,6 @@ module.exports = (run,secret)=>{
   const cli=(...args)=>JSON.parse(run(['roam-profiles',...args]).stdout);
   assert.deepEqual(cli(stub),index.byId.get(stub));
   assert.deepEqual(cli(stub,standard).differences,{
-    'btm.path':[null,'ac_first_three'],
     'ft.domainWriter':[null,0x0041],
     'ft.rsnWriter':[null,'xap3000gi_generated'],
     'join.ft18':[false,true],'setup.k':['rrm','neighbor_bit'],
@@ -56,7 +55,13 @@ module.exports = (run,secret)=>{
     'neighborReply.empty':['empty_suppressed','token_only_possible']});
   assert.deepEqual(describe(edition,standard).differences['neighborReply.empty'],
     ['token_only_possible','empty_suppressed']);
-  assert.deepEqual(describe(edition,other).differences['btm.path'],['ac_first_three',null]);
+  for (const build of [stub,panel,standard,edition]) {
+    const {differences}=describe(build,other);
+    assert.deepEqual(differences['btm.path'],['ac_first_three',null]);
+    assert.deepEqual(differences['btm.refusal'],['pending_can_retry',null]);
+    assert.equal(differences['hardware.v'],undefined);
+  }
+  assert.deepEqual(cli(other,stub).differences['btm.refusal'],[null,'pending_can_retry']);
   assert.deepEqual(describe(edition,other).differences['ft.domainWriter'],[0x0041,null]);
   assert.deepEqual(describe(edition,other).differences['ft.rsnWriter'],['xap3000gi_generated',null]);
   assert.equal(describe(standard,edition).sameProductAndRevision,false);

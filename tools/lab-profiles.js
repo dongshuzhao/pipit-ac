@@ -33,9 +33,11 @@ function describe(left,right) {
   const {emptyReply}=require('./lab-reply');
   const empty=[emptyReply(left),emptyReply(right)];
   if (empty[0]!==empty[1]) differences['neighborReply.empty']=empty;
-  const {btmPath}=require('./lab-btm');
+  const {btmPath,btmRefusal}=require('./lab-btm');
   const btm=[btmPath(left),btmPath(right)];
   if (btm[0]!==btm[1]) differences['btm.path']=btm;
+  const refusal=[btmRefusal(left),btmRefusal(right)];
+  if (refusal[0]!==refusal[1]) differences['btm.refusal']=refusal;
   const {domainWriter,rsnWriter}=require('./lab-ft');
   const writers=[domainWriter(left),domainWriter(right)];
   if (writers[0]!==writers[1]) differences['ft.domainWriter']=writers;
