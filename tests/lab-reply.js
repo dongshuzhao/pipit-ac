@@ -73,6 +73,87 @@ module.exports=function tests(run,secret,builds) {
   for (const [media,code] of [[0,2],[1,4],[2,4],[3,7],[4,7],[5,9],[6,0],[24,11],[255,0]])
     assert.equal(project({media}).phy,code);
 
+  const iface={event:'interface',iface:0,channel:36,media:5};
+  const refresh={event:'refresh',lookup:'match',sameSsid:true};
+  const miss={...refresh,lookup:'miss'};
+  const bound=[iface,'allocated',refresh];
+  const change={...iface,iface:1,channel:40,media:24};
+  const history=(events,currentChannel)=>({origin:'other_ap',events,currentChannel});
+  for (const build of ['xap3000gi-v1-20211209','xap3000gi-v2-20230209']) {
+    const trace=(events,current)=>replay({bsses:[history(events,current)]},build);
+    // Allocation, a matching interface sample and a completed lookup
+    // are independent. A late interface does not bind an old BSS.
+    for (const events of [['allocated'],['allocated',miss],['allocated',miss,iface]]) {
+      const unbound=trace(events);
+      assert.equal(unbound.histories[0].state,'unbound');
+      assert.deepEqual(unbound.entries,[]);
+      assert.equal(unbound.driver,replay({bsses:[]},build).driver);
+    }
+    assert.deepEqual(trace(['allocated',miss,iface,refresh]).entries,[selected[1]]);
+    assert.deepEqual(trace(bound).entries,[selected[1]]);
+    assert.equal(trace(bound).histories[0].matchesCurrentChannel,null);
+    // Recopying an unchanged interface sample does not make it current.
+    assert.equal(trace([...bound,refresh],40).histories[0].matchesCurrentChannel,false);
+    assert.deepEqual(trace([...bound,{...miss,sameSsid:false}]).entries,[]);
+    assert.deepEqual(trace([...bound,{...change,iface:2}]).entries,[]);
+    // Interface type and PHY change immediately. The copied channel can
+    // be wrong even within one operating class and after a lookup miss.
+    const stale=[...bound,change,'aged'];
+    const mixed={...request,bsses:[local,history(stale,40)]};
+    const aged=replay(mixed,build);
+    assert.deepEqual(aged.histories,[{row:1,state:'bound',iface:1,media:24,sameSsid:true,
+      enabled:false,channel:36,interfaceChannel:40,matchesCurrentChannel:false}]);
+    assert.deepEqual(aged.entries,[selected[0],{...selected[1],enabledMarker:false,phy:11}]);
+    const cli=run(['roam-reply',build],encode(mixed));
+    assert.equal(cli.status,0);
+    assert.deepEqual(JSON.parse(cli.stdout),aged);
+    const retained=trace([...stale,miss],40);
+    assert.equal(retained.entries[0].enabledMarker,true);
+    assert.equal(retained.histories[0].matchesCurrentChannel,false);
+    const updated=trace([...stale,refresh],40);
+    assert.equal(updated.histories[0].matchesCurrentChannel,true);
+    assert.equal(updated.observedReply,null);
+    assert.equal(updated.usablePeer,null);
+    assert.equal(trace([...bound,{...change,channel:52},refresh]).entries[0].operatingClass,118);
+
+    const crowded=events=>replay({bsses:[history(events),...Array(4).fill(local),peer]},build);
+    assert.deepEqual(crowded(stale).entries,[aged.entries[1],...Array(4).fill(selected[0])]);
+    for (const end of ['unbound','unlinked','device_deleted']) {
+      const removed=crowded([...stale,end]);
+      assert.equal(removed.histories[0].state,end);
+      assert.deepEqual(removed.entries,[...Array(4).fill(selected[0]),selected[1]]);
+      assert.deepEqual(trace([...bound,end,'allocated',miss]).entries,[]);
+    }
+    // Reuse after owner deletion cannot inherit an interface sample.
+    assert.equal(trace([...bound,'device_deleted','allocated',refresh]).stage,'unknown');
+    assert.deepEqual(trace([...bound,'device_deleted',...bound]).entries,[selected[1]]);
+    for (const events of [[],[iface],[miss],[refresh],[...bound,'gap',miss],
+      [...bound,{...refresh,lookup:null}],[...bound,{...refresh,sameSsid:null}]])
+      assert.equal(trace(events).stage,'unknown');
+    assert.deepEqual(trace([...bound,'gap',iface,refresh]).entries,[selected[1]]);
+    assert.deepEqual(trace([...bound,'unbound',iface,miss]).entries,[]);
+    assert.deepEqual(trace([...bound,'unbound',iface,refresh]).entries,[selected[1]]);
+    const late=trace([refresh,iface],36);
+    assert.equal(late.histories[0].matchesCurrentChannel,null);
+    assert.equal(late.entries[0].operatingClass,null);
+    assert.equal(crowded(['gap']).entries,null);
+    assert.equal(replay({bsses:[...Array(5).fill(local),history(['gap'])]},build).entries.length,5);
+    assert.equal(replay({...mixed,running:false},build).stage,'stopped');
+    assert.equal(trace(Array(16).fill('gap')).stage,'unknown');
+    for (const events of [null,{},[null],[{}],['learn'],['device_deleted',refresh],['unlinked','aged'],
+      [{...iface,iface:3}],[{...iface,channel:256}],[{...iface,media:-1}],[{...refresh,lookup:true}],
+      [{...refresh,sameSsid:1}],Array(17).fill('gap')]) assert.deepEqual(trace(events),bad);
+    for (const patch of [{origin:null},{origin:'same_ap'},{enabled:true},{iface:0},{channel:36},
+      {currentChannel:0},{currentChannel:256}])
+      assert.deepEqual(replay({bsses:[{...history(bound),...patch}]},build),bad);
+    const invalid=history([...bound,{...iface,bssid:secret}]);
+    const failed=run(['roam-reply',build],encode({...request,bsses:[...Array(5).fill(peer),invalid]}));
+    assert.equal(failed.status,2);
+    assert.deepEqual(JSON.parse(failed.stdout),bad);
+  }
+  for (const build of ['xap1800gi-v1-20211202','xap1807gc-v1-20211202'])
+    assert.deepEqual(replay({bsses:[history(bound)]},build),bad);
+
   const args=['roam-reply',builds[0]];
   const exact=JSON.stringify({...request,bsses:Array(64).fill(peer)}).padEnd(limit);
   assert.equal(run(args,exact).status,0);

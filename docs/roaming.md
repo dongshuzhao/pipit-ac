@@ -547,6 +547,27 @@ The refresh marks seen records with the current device generation. Its aging pas
 
 **Keep controller selection separate.** R5010 processes station measurements in 88 and constructs a per-station selection in 89. On the traced XAP1800GI V1 and [both XAP3000GI receiver paths](#how-a-wired-xap-initiates-btm), 89 feeds a station steering event. The Neighbor Request handler walks the AP's BSS inventory independently. No direct input from 88, 89 or the separate 93 radio measurements was found in this reply builder. Element 87 carries settings. None of these elements proves an over-the-air request, reply or client move. See [stock AC selection](#how-the-stock-controller-chooses-neighbors) for the separate six-radio limit.
 
+### How a peer BSS reaches the selector
+
+**Ordinary wired FIT mode.** The local WLAN scan can supply a second BSSID on the serving AP. The named reply service can use a peer BSS **if the serving AP already has the necessary records**. No path was verified from two independent wired adoptions, a Join flag or an R5010 WLAN assignment to creation and maintenance of that peer inventory. Pipit has no verified way to populate it. The following results are static firmware evidence, independent of the [Join and setup checks](#per-bss-setup).
+
+| TL-XAP3000GI-PoE | Binding and channel | Removal | E41 |
+| --- | --- | --- | --- |
+| Standard V1.0 · 1.0.13 Build 20211209 Rel.59759 | Same-device wireless lookup, copied BSS channel, live interface type and media | Aging retains the link. Owner deletion removes it from the walk. | Untested |
+| 易展版 V2.0 · 1.0.3 Build 20230209 Rel.37843 | Independently traced the same lookup, copy and selector reads | Same aging and owner deletion behavior | Untested |
+
+**Local service.** On both builds `wlan_netif_scan_bss` looks up local wireless interfaces by address and can bind them to local BSS records. During FIT configuration load, `wss_steer_config_load` checks the local list for any BSS marked enabled and reads a separate four-byte band setting. When its first byte is 1 and no local BSS is marked enabled, `wss_steer_start` can stop before setting the running flag checked by the reply handler. Other startup conditions still apply. Neither a k switch change nor a successful local scan confirms that the service is running or a peer was learned.
+
+The peer trace begins **inside the inventory consumer**. It describes conditional updates on the serving AP. It does not establish delivery between wired APs.
+
+1. **Find the owner.** The reviewed handler requires vendor and device information. It looks up an occupied device record by address and exits this path on a miss. It can look up or allocate an interface on that device by address and media class. Wireless class 1 carries the interface type, media and channel. The interface list is separate from the BSS list.
+2. **Visit the BSS.** With operational BSS information, `map_handle_operational_bss_info` looks up or allocates the radio, then looks up the BSSID on that radio. A successful new allocation links a zeroed slot with a name and radio but no interface binding. The allocator checks eight slots per radio. A failed allocation supplies no new candidate. A completed visit replaces the stored name, sets the enabled marker and records the generation.
+3. **Bind and copy.** `device_lookup_iface_class` searches that owner's interface list for the BSSID as the interface address **and** class 1. A match stores the pointer and copies the interface channel to the BSS. A miss skips both writes. A new record stays unbound. An older record can keep its previous pointer and channel even as its name and marker change. The same-band scan in `map_wlan_radio_scan_bind_ifaces` sets the interface's parent radio only. It cannot bind a BSS to that interface.
+4. **Read the right channel.** The selector reads the type and media through the bound interface, but uses the BSS channel for both the channel and operating class. An interface update alone can therefore change the type check or PHY while leaving an old channel in the reply. A later matching visit copies the channel again. Separately, `map_wlan_radio_update_channel` can write a positive channel across a radio's linked BSSes. The reviewed local channel-change path starts from the serving AP's own interface. No equivalent refresh of a peer was established from that local change.
+5. **Check withdrawal.** If operational BSS information is absent, this handler skips the visit and its aging pass. After a completed pass, `device_purge_aged_bss` clears the enabled marker on a generation mismatch and advances the stored generation. It leaves the name, binding, channel and link in place. A changed name that fails comparison, type 2, a missing binding or an unlinked record can exclude a candidate. Deletion of an occupied nonlocal owner clears the occupancy check used by the iterator and `device_free_instance` clears the embedded records. No per-BSS unbind, unlink deadline or guaranteed owner deletion after a wired WLAN change or rejoin was established.
+
+**Inference.** A retained record with a still-valid pointer could displace a current peer from the first five. An observed old channel could also reflect an old interface sample. Neither result identifies the cause without intermediate evidence. Check the [actual peer and reply](testing.md#neighbor-reports-after-a-peer-change) independently.
+
 ### Rehearse a Neighbor Report reply
 
 Use `node tools/lab.js roam-reply XAP_BUILD` with anonymous synthetic JSON on standard input. Use the [exact build IDs](#compare-wired-builds). The replay starts at the request hook under the normal driver preconditions above. It neither constructs frames nor contacts an AP.
@@ -570,6 +591,43 @@ JSON
 - Optional `channel` and `media` are byte codes. For the reviewed builder, channels 1–13, 14, 16, 36–48, 52/56/60/64, 100–140 in steps of four and 149–169 yield classes 81, 82, 112, 115, 118, 121 and 125 respectively. Other bytes yield 255 and still take a position. Media codes 0, 1/2, 3/4, 5 and 24 yield PHY 2, 4, 7, 9 and 11 respectively, otherwise 0. These mappings reproduce the selector's byte handling without validating regulatory availability or the client's capabilities.
 - A missing or null observation stays unknown. An uncertain eligible position before the limit makes the selection unknown. `entries:null` means no list established. `entries:[]` means a completed empty selection. Here the example yields two possible entries, one per unit. `observedReply` and `usablePeer` always remain null.
 - The [synthetic cases](../tests/lab-reply.js) cover 64 input rows and 8,192 bytes, both lab bounds. Extra fields, invalid values and excessive input are unsupported. Never supply identifiers, names, raw frames or controller reports.
+
+### Replay a peer BSS history
+
+On the two [reviewed XAP3000GI builds](#how-a-peer-bss-reaches-the-selector), a row for `other_ap` can supply up to 16 ordered events instead of a snapshot. Each history covers one anonymous peer BSSID on one owner. Rows remain in final traversal order. They share no identity, so supply an owner deletion on every affected row. Start from unknown state and supply only completed operations or independent observations. An interface sample alone provides no evidence of a BSS or binding.
+
+```sh
+node tools/lab.js roam-reply xap3000gi-v1-20211209 <<'JSON'
+{
+  "request":"listed", "ignored":false, "stationFound":true,
+  "receivingBssFound":true, "running":true,
+  "bsses":[
+    {"origin":"same_ap", "iface":1, "sameSsid":true, "channel":1, "media":3},
+    {"origin":"other_ap", "currentChannel":40, "events":[
+      {"event":"interface", "iface":0, "channel":36, "media":5},
+      "allocated",
+      {"event":"refresh", "lookup":"match", "sameSsid":true},
+      {"event":"interface", "iface":1, "channel":40, "media":24},
+      "aged"
+    ]}
+  ]
+}
+JSON
+```
+
+Expect two possible entries. In `histories`, zero-based row 1 is still bound with a clear enabled marker. The interface supplies PHY 11. Its channel is now 40, while the BSS still supplies 36. Both map to class 115. Optional `currentChannel` is an independent positive byte for comparison with the cached BSS channel. Here `matchesCurrentChannel` is false. Append another matching refresh to copy 40, or a miss to keep 36. Neither comparison establishes usability or transmission.
+
+| Event | Evidence supplied by the fixture |
+| --- | --- |
+| `interface` object | Sample of the tracked wireless interface on this owner with the BSSID as its address. Supply its current `iface`, `channel` and `media` as above. Omitted fields become unknown. |
+| `"allocated"` | A fresh, linked BSS on an occupied owner and radio. Its binding starts absent, including on reuse. |
+| `refresh` object | Completed operational BSS visit with the new `sameSsid` comparison. `lookup` is `match` for a confirmed class and address match or `miss` for a confirmed failed lookup. A missing result leaves the binding unknown. |
+| `"aged"` | Confirmed generation mismatch and marker clear. Do not infer this from a missed sample. |
+| `"unbound"`, `"unlinked"` | Independently confirmed loss of the pointer or removal from traversal. Neither event is inferred from aging. |
+| `"device_deleted"` | Confirmed owner deletion. Discard its interface sample too. After unlink or deletion supply a fresh allocation before further BSS operations. |
+| `"gap"` | Discard the history when continuity, pointer validity or the outcome of a partial update is uncertain. |
+
+The same selector handles snapshots and histories. An unknown earlier position can make the list unknown. A confirmed unbound or removed record consumes no position. Even after a lookup miss, use retained fields only while the previous binding and its target are independently known to remain valid. Never infer these events from an AC selection, shared SSID, elapsed time or a missing reply.
 
 ## How the stock controller chooses neighbors
 
