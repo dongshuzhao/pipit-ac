@@ -171,6 +171,14 @@ module.exports=(run,secret,builds)=>{
     return [domain,suite];
   };
   const shared=['match','shared'],unknownPair=['unknown','unknown'];
+  const frame=(state,path=null,comparison=null)=>({state,path,comparison});
+  const current=frame('current'),missing=frame('missing'),stale=frame('stale');
+  const generated=(sample,akms=sample.akms)=>({...sample,akms,rsnPath:'generated'});
+  const bcn=generated(beacon),prb=generated(probe);
+  const checked=(comparison='match')=>frame('current','generated',comparison);
+  const inputMask=finalAkm=>({event:'rsnInput',finalAkm});
+  const expectedPsk=['000fac02','000fac04'];
+  const report=(basis,ifGenerated,beacon,probeResponse)=>({basis,ifGenerated,beacon,probeResponse});
   for (const left of [standard,edition]) for (const right of [standard,edition]) {
     const fixture=pair([control,reload(psk),beacon],[probe],right);
     const result=replay(fixture,left);
@@ -179,13 +187,102 @@ module.exports=(run,secret,builds)=>{
         {build:left,state:'current',mdid:'matches_writer',suite:'ft_psk',events:[
           {event:'control',...on,steps:[skip('unchanged')]},
           {event:'reload',...on,steps:[...base,add('shared')]},
-          {event:'beacon',...on,steps:[]}]},
+          {event:'beacon',...on,steps:[]}],
+          rsn:report('if_driver_succeeds',expectedPsk,current,missing)},
         {build:right,state:'current',mdid:'matches_writer',suite:'ft_psk',
-          events:[{event:'probeResponse',cachedR:null,sharedR:null,acMarker:null,steps:[]}]}
+          events:[{event:'probeResponse',cachedR:null,sharedR:null,acMarker:null,steps:[]}],
+          rsn:report(null,null,missing,current)}
       ],domain:'match',suite:'shared',eligibility:null,applied:null,effective:null,advertisement:null,
       negotiated:null,action:null,outcome:null
     });
+    const bothFrames=replay(pair([reload(psk),bcn,prb],[inputMask(66),prb,bcn],right),left);
+    assert.deepEqual(bothFrames.sides.map(s=>s.rsn),[
+      report('if_driver_succeeds',expectedPsk,checked(),checked()),
+      report('final_mask',expectedPsk,checked(),checked())]);
+    assert.equal(bothFrames.suite,'shared');
+    assert.deepEqual([bothFrames.applied,bothFrames.effective,bothFrames.advertisement,
+      bothFrames.negotiated,bothFrames.outcome],Array(5).fill(null));
   }
+
+  // Full generated list versus one fresh frame at a time. A PSK → PSK/SAE
+  // → PSK round trip keeps the switch on but replaces the base mask.
+  for (const build of [standard,edition]) {
+    const check=events=>replay(pair(events,[prb]),build).sides[0].rsn;
+    const old=[reload(psk),bcn,prb];
+    const edit=[...old,reload(sae)];
+    const mixed=generated({...probe,mdie:[]},[rsn(2),rsn(8)]);
+    assert.deepEqual(check(edit),report('if_driver_succeeds',['000fac02','000fac08'],stale,stale));
+    assert.deepEqual(check([...edit,mixed]),
+      report('if_driver_succeeds',['000fac02','000fac08'],stale,checked()));
+    const changeBack=[...edit,mixed,toggle(true,true,psk),bcn];
+    assert.deepEqual(check(changeBack),report('if_driver_succeeds',expectedPsk,checked(),stale));
+    const off=generated({...probe,mdie:[]},[rsn(2)]);
+    const radioOff={...reads,r:0,driverAkm:66};
+    assert.deepEqual(check([reload(psk,radioOff),off]),
+      report('if_driver_succeeds',['000fac02'],missing,checked()));
+    assert.deepEqual(check([{...control,...radioOff},off,control,bcn]),
+      report('if_driver_succeeds',expectedPsk,checked(),stale));
+    assert.deepEqual(check([reload({...psk,mode:'rsn_8021x',akm:1,driverAkm:1}),
+      generated(beacon,[rsn(1),rsn(3)])]),
+      report('if_driver_succeeds',['000fac01','000fac03'],checked(),missing));
+    // Later driver read, even in the same reload. Do not use the first
+    // mask, the base write, the cached request or an earlier success.
+    assert.deepEqual(check([reload(psk,{...reads,r:1,driverAkm:1}),bcn]),
+      report('if_driver_succeeds',['000fac01','000fac03'],checked('mismatch'),missing));
+    assert.deepEqual(check([reload({...psk,driverAkm:66}),bcn]).ifGenerated,expectedPsk);
+    assert.deepEqual(check([reload({...psk,wpaWrite:false},{...reads,r:1}),bcn]),
+      report('if_driver_succeeds',expectedPsk,checked(),missing));
+    assert.deepEqual(check([reload({...psk,wpa:1,mode:'wpa_psk'}),bcn]).ifGenerated,null);
+    // Clear all three FT bits while retaining PSK and SAE.
+    assert.deepEqual(check([reload(undefined,{...radioOff,driverAkm:0xc62}),mixed]),
+      report('if_driver_succeeds',['000fac02','000fac08'],missing,checked()));
+    for (const change of [create,join,gap,control,inputMask(null),reload({...psk,akmWrite:false}),
+      reload({...psk,wpa:'failed'}),reload({...psk,driverAkm:null}),reload(psk,{r:0,akm:'failed'}),
+      reload(psk,{...radioOff,driverAkm:undefined})]) {
+      assert.deepEqual(check([...old,change,bcn]),report(null,null,checked(null),stale));
+    }
+    // Independent later input replaces the hypothesis even if inconsistent
+    // with a successful setter. It never borrows an earlier frame.
+    assert.deepEqual(check([...old,inputMask(2),off]),
+      report('final_mask',['000fac02'],stale,checked()));
+    assert.deepEqual(check([...old,inputMask(0x46),bcn]),
+      report('final_mask',null,checked(null),stale));
+    assert.deepEqual(check([inputMask(66),bcn,bcn,prb,prb]),
+      report('final_mask',expectedPsk,checked(),checked()));
+    for (const rsnPath of ['supplied','bypassed',null,undefined]) {
+      assert.deepEqual(check([inputMask(66),bcn,{...prb,rsnPath}]),
+        report('final_mask',expectedPsk,checked(),frame('current',rsnPath)));
+    }
+    assert.deepEqual(check([inputMask(66),generated(beacon,[rsn(4),rsn(2)]),prb]),
+      report('final_mask',expectedPsk,checked('order_differs'),checked()));
+    for (const akms of [[],[rsn(4)],[rsn(1),rsn(4)],[rsn(2),rsn(2),rsn(4)],
+      [rsn(2),[199,187,172,4]]]) {
+      const result=check([inputMask(66),bcn,generated(probe,akms)]);
+      assert.deepEqual(result,report('final_mask',expectedPsk,checked(),checked('mismatch')));
+      assert.doesNotMatch(JSON.stringify(result),/199|187|cbbb/);
+    }
+    assert.deepEqual(check([inputMask(66),bcn,{...bcn,akms:null}]).beacon,checked(null));
+    const conflict=[inputMask(66),bcn,generated(beacon,[rsn(1),rsn(4)]),bcn,prb];
+    assert.deepEqual(check(conflict),report('final_mask',expectedPsk,frame('inconsistent'),checked()));
+    assert.deepEqual(check([...conflict,join,inputMask(66),bcn]),
+      report('final_mask',expectedPsk,checked(),stale));
+    // The two-BSS FT subset can agree even when a base selector differs.
+    const baseMismatch=replay(pair([inputMask(66),bcn,generated(probe,[rsn(1),rsn(4)])],[prb]),build);
+    assert.equal(baseMismatch.suite,'shared');
+    assert.equal(baseMismatch.sides[0].rsn.probeResponse.comparison,'mismatch');
+  }
+
+  // Selector order and the single-selector override are specific to these
+  // builders. No partial prediction for untraced bits or oversized lists.
+  const predict=bits=>compare([inputMask(bits)]).sides[0].rsn.ifGenerated;
+  assert.deepEqual(predict(0x4042),['00409600']);
+  const low=0x0de3,high=0x7f0000;
+  assert.deepEqual(predict(low|high),[1,2,3,4,5,6,8,9,11,12,14,15,16,17,18]
+    .map(n=>'000fac'+n.toString(16).padStart(2,'0')));
+  assert.deepEqual(predict(0x1808000),['506f9a02','506f9a01','000fac0d']);
+  assert.equal(predict(low|high|0x8000).length,16);
+  for (const bits of [null,undefined,0,4,0x42|0x200,0x4004,low|high|0x1808000])
+    assert.equal(predict(bits),null);
   // Compare both octets, independently of policy. Equality can also
   // contradict BOTH static profiles. Never output the supplied ID.
   assert.deepEqual(summary([beacon],[other]),['different','shared']);
@@ -208,6 +305,9 @@ module.exports=(run,secret,builds)=>{
   assert.deepEqual(summary([both,{...both,akms:[rsn(4),rsn(3)]}]),shared);
   const ftSae={...beacon,akms:[rsn(9)]};
   assert.deepEqual(summary([ftSae],[ftSae]),['match','unreviewed']);
+  const formatted=compare([inputMask(0x800),generated(ftSae)],[ftSae]);
+  assert.equal(formatted.sides[0].rsn.beacon.comparison,'match');
+  assert.equal(formatted.suite,'unreviewed');
   assert.deepEqual(summary([{...beacon,akms:[rsn(4),rsn(9)]}],
     [{...probe,akms:[rsn(3),rsn(9)]}]),['match','unreviewed']);
 
@@ -227,11 +327,11 @@ module.exports=(run,secret,builds)=>{
   }
   for (const change of [create,join,gap,{event:'allocate'},start,stop,control,{event:'control',r:'failed'},
     {event:'radioChange',r:0},reload(sae),reload({...psk,akm:'failed'}),toggle(false,false)]) {
-    const stale=[beacon,change];
-    assert.deepEqual(summary(stale),unknownPair);
-    assert.deepEqual(summary([beacon],stale),unknownPair);
-    assert.deepEqual(compare(stale).sides.map(s=>s.state),['stale','current']);
-    assert.deepEqual(summary([...stale,probe]),shared);
+    const changed=[beacon,change];
+    assert.deepEqual(summary(changed),unknownPair);
+    assert.deepEqual(summary([beacon],changed),unknownPair);
+    assert.deepEqual(compare(changed).sides.map(s=>s.state),['stale','current']);
+    assert.deepEqual(summary([...changed,probe]),shared);
   }
   const rebuild=compare([beacon,create,reload(sae),reload(psk)]);
   assert.deepEqual(rebuild.sides[0].events.map(e=>e.steps),[[],[{step:'initial_ft_flag',value:false}],
@@ -244,7 +344,7 @@ module.exports=(run,secret,builds)=>{
     assert.equal(after.domain,'unknown');
   }
 
-  const good=pair([beacon],[probe],standard);
+  const good=pair([reload(psk),bcn,prb],[inputMask(66),prb],standard);
   const exact=JSON.stringify(good).padEnd(4096);
   const cli=run(args,exact);
   assert.equal(cli.status,0);
@@ -258,7 +358,10 @@ module.exports=(run,secret,builds)=>{
   }
   for (const plan of [{pair:[]}, {...good,pair:[good.pair[0]]},{...good,pair:[...good.pair,good.pair[1]]},
     {...good,events:[]},pair([beacon],Array(17).fill(probe)),{events:[beacon]},{events:[join]},
+    {events:[inputMask(66)]},
     ...[null,{...create,enabled:true},{...join,r:1},{...beacon,ssid:secret},
+      ...[-1,1.5,0x2000000,'2',secret,[]].map(inputMask),{...inputMask(66),raw:secret},
+      {...bcn,rsnPath:secret},{...prb,rsnPath:true},{...bcn,finalAkm:66},
       ...[[65,0],[65,0,0,0],[-1,0,0],[0,256,0],['65',0,0],secret].map(mdie=>({...beacon,mdie})),
       ...[secret,Array(17).fill(rsn(4)),[4],[[0,15,172]],[[0,15,172,4.5]]].map(akms=>({...probe,akms}))]
       .map(e=>pair([beacon],[e]))]) assert.deepEqual(replay(plan),bad);

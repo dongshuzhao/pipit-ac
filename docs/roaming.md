@@ -153,7 +153,7 @@ node tools/lab.js roam-profiles xap3000gi-v1-20211209 xap3000gi-v2-20230209
 
 With no argument the tool lists all registry records. One ID returns its record. Two IDs return each changed evidence field as a pair ordered left to right. For XAP1800GI the expected writer flag 18 changes from `false` to `null`, and the FT path from `ft_stub` to `null`. This means **less evidence** about the later build.
 
-The two-ID comparison also checks host-only evidence. The XAP3000GI pair agrees on Join, setup, the [BTM path](#how-a-wired-xap-initiates-btm) (`btm.path` is `ac_first_three`) and the [driver's fixed domain ID](#compare-two-wired-bsses) (`ft.domainWriter` is 65). It differs on [Neighbor Report replies](#how-a-wired-xap-answers-a-neighbor-request) (`neighborReply.empty` is `empty_suppressed` versus `token_only_possible`). Unreviewed paths remain null. The lab keeps these driver branches separate from LuCI's compatibility preview and hardware results.
+The two-ID comparison also checks host-only evidence. The XAP3000GI pair agrees on Join, setup, the [BTM path](#how-a-wired-xap-initiates-btm) (`btm.path` is `ac_first_three`), the [driver's fixed domain ID](#compare-two-wired-bsses) (`ft.domainWriter` is 65) and the [generated RSN list](#rsn-selectors-after-a-wlan-change) (`ft.rsnWriter` is `xap3000gi_generated`). It differs on [Neighbor Report replies](#how-a-wired-xap-answers-a-neighbor-request) (`neighborReply.empty` is `empty_suppressed` versus `token_only_possible`). Unreviewed paths remain null. The lab keeps these driver branches separate from LuCI's compatibility preview and hardware results.
 
 | Evidence | How the comparison works |
 | --- | --- |
@@ -329,6 +329,64 @@ Expect `domain: match` and `suite: shared`. Change the last selector type from 4
 - Use contemporaneous observations from one uninterrupted configuration on each side. Each setup event invalidates earlier samples on that side, even if a handler skipped a write. Use `vdevCreate` only for known driver object creation. Use `rejoin` or `gap` to discard earlier samples and cached setup knowledge. These are evidence boundaries with no assumed timeout or AP reset.
 - The latest frame stands alone. Conflicting IDs or recognized FT suite sets within one window make that side `inconsistent` until a new window. The summary compares each ID to its exact writer independently. Two equal unexpected IDs can both differ from the firmware trace. Supplied IDs stay private.
 - `shared` requires a common FT-PSK or FT-802.1X selector. Other recognized FT suites alone remain `unreviewed`. `missing` means a complete list contains no recognized FT selector. A predicted suite addition never supplies an observation. The rehearsal leaves effective state, actual advertisements, negotiation and client outcome unknown. Follow [E43](testing.md#ft-after-a-wlan-rebuild) for independent checks.
+
+### RSN selectors after a WLAN change
+
+**Generated beacons and probe responses read the same per-BSS AKM mask.** This holds when both builders run with the same stable driver configuration and generate RSN element 48 themselves. A supplied element can take precedence. The two frames can also come from different revisions of the BSS configuration.
+
+| Wired FIT TL-XAP3000GI-PoE | Beacon body | Probe response | Hardware |
+| --- | --- | --- | --- |
+| V1.0 1.0.13 Build 20211209 Rel.59759 | Allocation and the FT rebuild branch reach the same body builder. | Direct send and template initialization use the same RSN helper. Both fall back to the beacon path's generator. | E43 untested |
+| 易展版 V2.0 1.0.3 Build 20230209 Rel.37843 | Independently traced the same lookup, generation gates and mask read. | Same two entries, optional input handling and selector order as V1. | E43 untested |
+
+**Which input wins?** Both paths first look for a matching application or optional RSN element before generating one. A successful lookup copies the supplied element. The probe helper also has an early bypass and can accept an extra per-call IE list. Template initialization and all six direct send call sites inspected in each module pass no extra list. This leaves the shared lookup in place. On a miss, generation requires another per-BSS guard to be clear and the RSN authentication bit (`0x40` in the **authentication mode**, separate from AKM) to be set. WPA element 221 and the [Mobility Domain element](#compare-two-wired-bsses) have separate branches.
+
+**Which mask?** The base setter replaces the per-BSS mask. The FT helper reads that same field and can add `0x20` to exactly 1, add `0x40` to exactly 2, or clear `0x860` on disable. The generator reads the field again while building its count and list. A later radio group, a failed write or a skipped refresh can separate the earlier request from an observed list. These are public selector values for a stable final mask.
+
+| Final mask | Generated AKM selectors in order (four octets each) | Interpretation |
+| --- | --- | --- |
+| `0x01` → `0x21` | `000fac01` → `000fac01 000fac03` | 802.1X, then FT-802.1X added |
+| `0x02` → `0x42` | `000fac02` → `000fac02 000fac04` | PSK, then FT-PSK added |
+| `0x402` | `000fac02 000fac08` | PSK plus SAE after the base replacement and FT suppression |
+| `0x4000` present | `00409600` alone | Priority branch skips the normal list |
+
+The [ordered table](../tools/lab-ft.js) also covers other selector branches, including the FT-SAE bit (`0x800` → `000fac09`). A formatting branch establishes neither a reachable WLAN setting nor support for that suite. The FT helper above does not add FT-SAE. The offline check leaves zero, unreviewed bits and lists exceeding the 16-selector observation limit unresolved.
+
+**Where the trace stops.** On both images the offload module can initialize a probe template at BSS startup. Its incremental update path can pass a stored template to the send helper. The inspected update routine has no corresponding call to regenerate the RSN list. The [beacon refresh request](#compare-two-wired-bsses) alone cannot establish which probe path ran, whether a cached template was replaced or what was transmitted. Resolving a discrepancy requires the exact BSS's final mask, the source of element 48 for each frame, evidence of template replacement or direct generation after the last write, and fresh observations of both frame kinds. No corresponding independent post-change readback to R5010 was established. Join flags and element 87 cannot supply those observations.
+
+#### Compare generated and observed lists
+
+Extend the [two-AP rehearsal](#two-ap-rehearsal) with synthetic data only. This example compares a conditional setter result on V1 with an independent final mask on V2.
+
+```sh
+node tools/lab.js roam-setup r5010 xap3000gi-v1-20211209 <<'JSON'
+{
+  "peer":"xap3000gi-v2-20230209",
+  "pair":[
+    {"sharedR":1,"events":[
+      {"event":"reload","security":{"mode":"rsn_psk","akmWrite":true,"wpaWrite":true,
+        "akm":2,"wpa":2,"driverAkm":2}},
+      {"event":"beacon","rsnPath":"generated","mdie":[65,0,0],"akms":[[0,15,172,2],[0,15,172,4]]},
+      {"event":"probeResponse","rsnPath":"generated","mdie":[65,0,0],"akms":[[0,15,172,1],[0,15,172,4]]}
+    ]},
+    {"events":[
+      {"event":"rsnInput","finalAkm":66},
+      {"event":"beacon","rsnPath":"generated","mdie":[65,0,0],"akms":[[0,15,172,2],[0,15,172,4]]},
+      {"event":"probeResponse","rsnPath":"supplied","mdie":[65,0,0],"akms":[[0,15,172,2],[0,15,172,4]]}
+    ]}
+  ]
+}
+JSON
+```
+
+Read each side's `rsn` independently. Both beacons match. V1's probe response has a different base selector, so its comparison is `mismatch`. V2's supplied probe response has no comparison. The two frames still share FT-PSK. The pair's `suite` check concerns only the observed FT subset.
+
+- `ifGenerated` lists the predicted public selectors. With `basis: if_driver_succeeds` the last setup step must reach the FT setter with a known driver mask and RSN mode. This assumes a successful adjustment and no intervening change. A later radio group needs its own reads. A missing read leaves the prediction unknown.
+- Use `rsnInput` with an independent synthetic `finalAkm` at the builder for `basis: final_mask`. This starts a new observation window on just that AP. Missing or null input discards the earlier prediction. Neither basis supplies a frame.
+- Set `rsnPath` per frame only when its source is known. Only `generated` permits comparison. Use `supplied` for a copied element, `bypassed` for a skipped generator or omit the field for unknown. A null comparison also covers an unknown mask or incomplete list. The tool never infers the path from matching bytes.
+- `match` requires all selectors in order. `order_differs` preserves multiplicity. A missing, extra, duplicate or changed selector gives `mismatch`. Conflicting complete lists for the same frame kind in one window leave that check `inconsistent`. Every setup boundary retires both frame kinds. A fresh beacon leaves an old probe response stale. Input order defines freshness here. A new capture time alone cannot date a cached template.
+
+These checks establish no applied setting, transmission, negotiation or FT success. [E43](testing.md#ft-after-a-wlan-rebuild) still requires independent hardware evidence.
 
 ### Rehearse exact change and restore
 

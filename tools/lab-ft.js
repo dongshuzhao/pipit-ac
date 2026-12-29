@@ -10,6 +10,14 @@ const writers=new Map([
 ]);
 const domainWriter=build=>writers.get(build)??null;
 
+// Host-only evidence for the generated RSN element. A matching domain
+// writer or a related firmware build cannot select this path.
+const rsnWriters=new Map([
+  ['xap3000gi-v1-20211209','xap3000gi_generated'],
+  ['xap3000gi-v2-20230209','xap3000gi_generated']
+]);
+const rsnWriter=build=>rsnWriters.get(build)??null;
+
 // Shared with roam-air. The third MDIE octet is a separate policy byte.
 const domainId=b=>b.readUInt16LE(0);
 const ftSelector=(b,p=0)=>b.readUIntBE(p,3)===0x000fac &&
@@ -99,6 +107,11 @@ function replayFt(plan,build,setup,observations) {
       case 'beacon':
       case 'probeResponse':
         if (!observations || !observations.sample(e)) return bad;
+        break;
+      case 'rsnInput':
+        // A new, independent sample at the builder. Never substitute
+        // a prior read for a missing final mask.
+        if (!observations || !fields(e,['event','finalAkm']) || !mask(e.finalAkm)) return bad;
         break;
       case 'gap':
       case 'rejoin':
@@ -191,7 +204,7 @@ function replayFt(plan,build,setup,observations) {
       default: return bad;
     }
     if (observations && e.event!=='beacon' && e.event!=='probeResponse')
-      observations.invalidate();
+      observations.invalidate(e,steps);
     events.push({event:e.event,cachedR,sharedR,acMarker,steps});
   }
   return {status:'simulated',evidence:'synthetic_ft_setup_only',build,events,
@@ -201,21 +214,98 @@ function replayFt(plan,build,setup,observations) {
 const octets=(a,n)=>Array.isArray(a) && a.length===n &&
   a.every(x=>Number.isInteger(x) && x>=0 && x<=255);
 
+// Public four-octet selectors in emission order. The priority branch
+// bypasses this list. Leave untraced bits and oversized lists unresolved.
+const selectorLimit=16;
+const selectors=[
+  [0x01,'000fac01'],[0x02,'000fac02'],[0x20,'000fac03'],[0x40,'000fac04'],
+  [0x80,'000fac05'],[0x100,'000fac06'],[0x400,'000fac08'],[0x800,'000fac09'],
+  [0x10000,'000fac0b'],[0x20000,'000fac0c'],[0x40000,'000fac0e'],[0x80000,'000fac0f'],
+  [0x100000,'000fac10'],[0x200000,'000fac11'],[0x400000,'000fac12'],
+  [0x800000,'506f9a02'],[0x8000,'506f9a01'],[0x1000000,'000fac0d']
+];
+const knownMask=selectors.reduce((bits,[flag])=>bits|flag,0x4000);
+function generatedList(build,akm) {
+  if (rsnWriter(build)!=='xap3000gi_generated' || !akm || (akm & ~knownMask)) return null;
+  if (akm & 0x4000) return ['00409600'];
+  const list=selectors.filter(([bit])=>akm & bit).map(([,selector])=>selector);
+  return list.length<=selectorLimit?list:null;
+}
+
+// Conditional on the last reached setter succeeding, a stable mask
+// through the write and no intervening replacement. Earlier groups never
+// supply the driver's read to a later radio or security invocation.
+function setterMask(e,steps) {
+  const last=steps[steps.length-1];
+  if (last?.step!=='ft') return null;
+  const reads=last.source==='radio'?e.radio:e.security??e;
+  const before=reads?.driverAkm;
+  if (before==null || ![2,3].includes(reads.wpa)) return null;
+  switch (last.ifDriverSucceeds.ftSuites) {
+    case 'add_ft_8021x': return before | 0x20;
+    case 'add_ft_psk': return before | 0x40;
+    case 'clear_ft_bits': return before & ~0x860;
+    case 'no_addition': return before;
+    default: return null;
+  }
+}
+
+function compareList(expected,actual) {
+  if (!expected || !actual) return null;
+  if (expected.join()===actual.join()) return 'match';
+  // Preserve duplicates. A different order alone is a separate finding.
+  return [...expected].sort().join()===[...actual].sort().join()?'order_differs':'mismatch';
+}
+
+// Keep the latest observation for each frame kind, separately from the
+// two-BSS comparison of the FT subset. Never echo supplied selectors.
+function frameCheck() {
+  let state='missing', path=null, comparison=null, seen=null;
+  function invalidate() {
+    if (state!=='missing') state='stale';
+    path=comparison=seen=null;
+  }
+  function sample(e,expected) {
+    const actual=e.akms?.map(s=>Buffer.from(s).toString('hex'))??null;
+    const signature=actual?.join()??null;
+    if (state==='inconsistent' || (signature!=null && seen!=null && signature!==seen)) {
+      state='inconsistent';
+      path=comparison=null;
+      return;
+    }
+    seen=signature??seen;
+    state='current';
+    path=e.rsnPath??null;
+    comparison=path==='generated'?compareList(expected,actual):null;
+  }
+  return {sample,invalidate,latest:()=>({state,path,comparison})};
+}
+
 // Only a synthetic MDIE body and complete RSN AKM selectors from ONE
 // advertisement. Never accept an RSN payload or combine partial frames.
 // Prior samples in this window can veto conflicting data, never fill gaps.
-function observationsForBss() {
+function observationsForBss(build) {
   let state='missing', domain=null, suites=null, seenDomain=null, seenSuites=null;
-  function invalidate() {
+  let basis=null, ifGenerated=null;
+  const beacon=frameCheck(), probeResponse=frameCheck();
+  function invalidate(e,steps) {
     if (state!=='missing') state='stale';
     domain=suites=seenDomain=seenSuites=null;
+    beacon.invalidate();
+    probeResponse.invalidate();
+    const final=e.event==='rsnInput';
+    const akm=final?e.finalAkm:setterMask(e,steps);
+    basis=akm==null?null:final?'final_mask':'if_driver_succeeds';
+    ifGenerated=generatedList(build,akm);
   }
   function sample(e) {
     const {mdie,akms}=e;
-    if (!fields(e,['event','mdie','akms']) ||
+    if (!fields(e,['event','mdie','akms','rsnPath']) ||
+        (e.rsnPath!=null && !['generated','supplied','bypassed'].includes(e.rsnPath)) ||
         (mdie!=null && !octets(mdie,3) && !octets(mdie,0)) ||
-        (akms!=null && (!Array.isArray(akms) || akms.length>16 ||
+        (akms!=null && (!Array.isArray(akms) || akms.length>selectorLimit ||
           !akms.every(s=>octets(s,4))))) return false;
+    (e.event==='beacon'?beacon:probeResponse).sample(e,ifGenerated);
     domain=mdie==null?null:mdie.length?domainId(Buffer.from(mdie)):'absent';
     suites=akms==null?null:0;
     for (const selector of akms??[]) {
@@ -233,7 +323,8 @@ function observationsForBss() {
     }
     return true;
   }
-  return {sample,invalidate,latest:()=>({state,domain,suites})};
+  return {sample,invalidate,latest:()=>({state,domain,suites,
+    rsn:{basis,ifGenerated,beacon:beacon.latest(),probeResponse:probeResponse.latest()}})};
 }
 
 // Only FT-802.1X and FT-PSK additions are traced on these builds.
@@ -265,15 +356,16 @@ function compareFt(plan,build,setup,peerSetup) {
     return bad;
   const sides=[], samples=[];
   for (const [i,side] of plan.pair.entries()) {
-    const observations=observationsForBss();
-    const result=replayFt(side,i===0?build:plan.peer,i===0?setup:peerSetup,observations);
+    const target=i===0?build:plan.peer;
+    const observations=observationsForBss(target);
+    const result=replayFt(side,target,i===0?setup:peerSetup,observations);
     if (result.status!=='simulated') return bad;
     const sample=observations.latest();
     samples.push(sample);
     const mdid=sample.domain==null?'unknown':sample.domain==='absent'?'absent':
       sample.domain===domainWriter(result.build)?'matches_writer':'differs_from_writer';
     sides.push({build:result.build,events:result.events,state:sample.state,
-      mdid,suite:suiteEvidence(sample.suites)});
+      mdid,suite:suiteEvidence(sample.suites),rsn:sample.rsn});
   }
   const [a,b]=samples;
   const domain=a.domain==='absent' || b.domain==='absent'?'absent':
@@ -283,4 +375,4 @@ function compareFt(plan,build,setup,peerSetup) {
     eligibility:null,applied:null,effective:null,advertisement:null,negotiated:null,action:null,outcome:null};
 }
 
-module.exports={validReads,checkFt,replayFt,compareFt,domainWriter,domainId,ftSelector};
+module.exports={validReads,checkFt,replayFt,compareFt,domainWriter,rsnWriter,domainId,ftSelector};

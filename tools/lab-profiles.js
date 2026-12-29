@@ -36,9 +36,11 @@ function describe(left,right) {
   const {btmPath}=require('./lab-btm');
   const btm=[btmPath(left),btmPath(right)];
   if (btm[0]!==btm[1]) differences['btm.path']=btm;
-  const {domainWriter}=require('./lab-ft');
+  const {domainWriter,rsnWriter}=require('./lab-ft');
   const writers=[domainWriter(left),domainWriter(right)];
   if (writers[0]!==writers[1]) differences['ft.domainWriter']=writers;
+  const rsn=[rsnWriter(left),rsnWriter(right)];
+  if (rsn[0]!==rsn[1]) differences['ft.rsnWriter']=rsn;
   for (const key of ['source','join.ft18','join.control25','join.extra53',
     'setup.k','setup.v','setup.r','hardware.k','hardware.v','hardware.r']) {
     const value=p=>key.split('.').reduce((obj,k)=>obj?.[k]??null,p);
