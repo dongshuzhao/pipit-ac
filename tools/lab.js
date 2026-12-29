@@ -962,12 +962,14 @@ async function main([cmd, arg, option, ...extra]) {
     return console.log(JSON.stringify(require('./lab-profiles').describe(arg,option),null,2));
   const knownController=['r488','r5010'].includes(arg);
   const optionalBuild=name=>name===undefined || reviewedBuilds.has(name);
+  const reply=cmd==='roam-reply' && require('./lab-reply');
   const reader=cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
     [roamingControl,40,option] :
     cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
     cmd==='roam-setup' && arg==='r5010' && setupFor(option) ? [roamingSetup,setupLimit,option] :
     cmd==='roam-restore' && arg==='r5010' && wiredXaps.has(option) ? [roamingRestore,restoreLimit,option] :
     cmd==='roam-station' && wiredXaps.has(arg) ? [replayStations,stationLimit,arg] :
+    reply && reply.emptyReply(arg) ? [reply.replayReply,reply.limit,arg] :
     cmd==='roam-prepare' && optionalBuild(arg) ? [prepareTrigger,preparationLimit,arg] :
     cmd==='roam-trigger' && knownController ? [roamingTrigger,triggerLimit,arg] :
     cmd==='roam-result' && knownController ? [roamingResult,resultLimit,arg] : null;
@@ -1027,7 +1029,7 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 XAP_BUILD < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

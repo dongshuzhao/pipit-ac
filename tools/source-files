@@ -140,6 +140,7 @@ tests/churn.hpp
 tests/lab-air.js
 tests/lab-ft.js
 tests/lab-profiles.js
+tests/lab-reply.js
 tests/lab-restore.js
 tests/lab.js
 tests/memory-peer.hpp
@@ -161,6 +162,7 @@ tools/lab-ft.js
 tools/lab-pcap.js
 tools/lab-plans.js
 tools/lab-profiles.js
+tools/lab-reply.js
 tools/lab-sim.js
 tools/lab.js
 tools/package-static.sh

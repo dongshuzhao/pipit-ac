@@ -49,10 +49,14 @@ module.exports = (run,secret)=>{
   assert.deepEqual(cli(stub,standard).differences,{
     'join.ft18':[false,true],'setup.k':['rrm','neighbor_bit'],
     'setup.v':['interface_btm','main_bss'],'setup.r':['ft_stub','ft_checked']});
-  assert.deepEqual(describe(standard,edition).differences,{});
+  assert.deepEqual(cli(standard,edition).differences,{
+    'neighborReply.empty':['empty_suppressed','token_only_possible']});
+  assert.deepEqual(describe(edition,standard).differences['neighborReply.empty'],
+    ['token_only_possible','empty_suppressed']);
   assert.equal(describe(standard,edition).sameProductAndRevision,false);
   assert.equal(describe(stub,other).sameProductAndRevision,true);
   assert.deepEqual(describe(stub,other).differences['join.ft18'],[false,null]);
+  assert.deepEqual(describe(stub,other).differences['neighborReply.empty'],['empty_suppressed',null]);
   assert.equal(run(['roam-profiles',stub,secret]).status,1);
   assert.equal(run(['roam-setup','r5010',other],'{}').status,1);
 

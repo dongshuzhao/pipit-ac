@@ -8,7 +8,7 @@ This is a summary of static firmware inspection, the stock Smart Roaming page an
 
 | Mechanism | Stock evidence | Advertisement or action to look for | What would establish the outcome |
 | --- | --- | --- | --- |
-| 802.11k Neighbor Report | Separate k switch. XAP neighbor request handling and response routines. Beacon measurement requests also exist. | Check the specific Neighbor Report capability and a matching Neighbor Report request and response. A generic radio measurement capability or beacon report is insufficient. | Match the response to the request and check candidate entries separately. A response with no candidates does not demonstrate useful neighbor selection. A client can stay on the same AP. |
+| 802.11k Neighbor Report | Separate k switch. The [XAP reply path](#how-a-wired-xap-answers-a-neighbor-request) can select up to five entries from an AP-local inventory. | Check the specific Neighbor Report capability and a matched request and response. A beacon measurement or an AC steering result is insufficient. | Verify a usable entry for the second AP. Another BSSID can belong to the same AP. The client can stay on the first AP. |
 | 802.11v BSS Transition Management (BTM) | Separate v switch. XAP BTM request and response handling. Diagnostics distinguish clients without v from weak-client removal. | Check BSS Transition capability and distinguish query, request and matching response, including rejection. | Record acceptance separately from subsequent association at the proposed target and recovery of client traffic. A forced disconnect or later move alone cannot establish BTM. |
 | 802.11r Fast Transition (FT) | Separate r switch. The [XAP setup paths](#per-bss-setup) include a no-op and a security-dependent setter. R5010 warns about models missing a Join flag. | Check Mobility Domain and FT authentication suite advertisements across both APs. Look for FT authentication or over-the-DS FT exchange and the corresponding reassociation. | Verify successful FT reassociation on the target and measure independent service continuity. A shared SSID, short outage or ordinary reassociation is insufficient. |
 
@@ -151,7 +151,9 @@ node tools/lab.js roam-profiles xap1800gi-v1-20211202 xap1800gi-v1-20220704
 node tools/lab.js roam-profiles xap3000gi-v1-20211209 xap3000gi-v2-20230209
 ```
 
-With no argument the tool lists all records. One ID returns its record. Two IDs return each changed evidence field as a pair ordered left to right. For XAP1800GI the expected writer flag 18 changes from `false` to `null`, and the FT path from `ft_stub` to `null`. That means **less evidence**, not an FT fix. The XAP3000GI pair has different product IDs and revisions but no recorded differences in these fields. This cannot establish equal firmware behavior.
+With no argument the tool lists all registry records. One ID returns its record. Two IDs return each changed evidence field as a pair ordered left to right. For XAP1800GI the expected writer flag 18 changes from `false` to `null`, and the FT path from `ft_stub` to `null`. This means **less evidence** about the later build.
+
+The two-ID comparison also checks the host-only [Neighbor Report reply evidence](#how-a-wired-xap-answers-a-neighbor-request). The XAP3000GI pair agrees on Join and setup fields but differs on `neighborReply.empty` (`empty_suppressed` versus `token_only_possible`). Unreviewed paths remain null. The lab keeps these driver branches separate from LuCI's compatibility preview and hardware results.
 
 | Evidence | How the comparison works |
 | --- | --- |
@@ -166,7 +168,7 @@ The page flags identity conflicts and differences between the current Join bits 
 
 1. Add the full image label and the product mapping to the [compatibility matrix](compatibility.md#access-points). Record the sanitized evidence and limits by build here. Keep files, device identities, raw reports, credentials and extracts outside Git.
 2. Add a unique stable ID to the registry, for example `xap1800gi-v1-20211202`. Keep the exact product ID, revision, edition and firmware string. Use `firmware` for a reviewed image or `transport_only` for a version with only transport evidence. Never reuse another edition’s callbacks.
-3. Leave unknown sections `null`. Populate `join` only from a verified writer. For `setup`, use `rrm` or `neighbor_bit` for k, `interface_btm` or `main_bss` for v and `ft_stub` or `ft_checked` for r only when the corresponding paths below are verified. Each may be `null`. New semantics require new code and fixtures. The setup replay needs all three paths. A new setup record does not enroll a build in station or trigger simulations.
+3. Leave unknown sections `null`. Populate `join` only from a verified writer. For `setup`, use `rrm` or `neighbor_bit` for k, `interface_btm` or `main_bss` for v and `ft_stub` or `ft_checked` for r only when the corresponding paths below are verified. Each may be `null`. New semantics require new code and fixtures. The setup replay needs all three paths. A new setup record does not enroll a build in station, trigger or reply simulations. Extend [the reply fixture](../tools/lab-reply.js) only after verifying the request, selector and driver paths for that build.
 4. Leave each `hardware` result null until an authorized two-AP test. For a completed case record its `test` ID, `result` (`passed` or `failed`) and `report` as a [report filename stem and run anchor](testing.md#submit-a-run) joined by `#`. Keep blocked and incomplete observations in the report.
 5. Run `node tests/lab.js` and `node tests/view.js`. Compare the new ID with the previous build and review every difference, including loss of evidence. The host tool accepts the packaged registry only, up to 64 KiB and 128 records. Duplicate IDs or ambiguous mappings invalidate the registry. Review those bounds before a wider survey.
 
@@ -367,6 +369,63 @@ Tracks start unknown. Use a gap if an update or unlink may be missing. A list bi
 - `repeats` counts differences between temporary reads and known stored bits. `maintenanceIfRun` describes conditional branches. It never schedules work.
 
 Empty input or a run without checks returns `missing`. Invalid events, contradictory transitions and oversized inputs return `unsupported` without partial totals. Both statuses use exit 2. A valid replay returns `simulated` and exit 0.
+
+## How a wired XAP answers a Neighbor Request
+
+**The client asks the serving AP.** In the reviewed path, the AP builds the Neighbor Report from BSS records it already holds. A BSS is one wireless service instance identified by its BSSID. The critical unknown for Pipit is how a second wired AP's current BSS becomes available on the first AP, with a valid interface binding. Configuring the same network name on both APs does not establish that.
+
+This is static evidence for the [exact builds](compatibility.md#protocol-findings-by-model) below. It covers standard and 易展 editions operating as Ethernet-connected APs. The last column describes the reviewed driver branch **if it receives a completed selection with zero entries**. It says nothing about a dropped request.
+
+| AP | Firmware | Common selector | Empty selection at driver |
+| --- | --- | --- | --- |
+| XAP1800GI-PoE V1 | 1.0.9 · 20211202 | First five eligible BSSes | Stops before management transmission |
+| XAP1807GC-PoE/DC V1 | 1.0.7 · 20211202 | Same | Stops before management transmission |
+| XAP3000GI-PoE V1 | 1.0.13 · 20211209 | Same | Stops before management transmission |
+| XAP3000GI-PoE 易展版 V2 | 1.0.3 · 20230209 | Same | Can pass a token-only response to management transmission |
+
+Do not extrapolate the empty case by edition or to XAP1800GI 1.0.11. AP1200GI, AP306I, 7AP and other builds are outside this trace.
+
+### From request to response
+
+1. **Receive the request.** The driver handles a Radio Measurement action (category 5, action 4). On the normal enabled branch with valid band, peer and BSS context, a successfully parsed nonempty SSID can raise an AP-local station event carrying the interface, client, requested name and dialog token. A [k setting or capability bit](#per-bss-setup) cannot confirm this dispatch.
+2. **Check the event.** The local roaming service can ignore the event. The path needs a station record, a local receiving BSS found by interface and the service running. The requested name must be nonempty, have the declared string length and match a name in the local WLAN list. A station lookup alone does not establish a current association.
+3. **Select in inventory order.** The AP visits occupied device records and their linked radios and BSSes. A candidate needs a bound interface of a type other than 2. It must have a different BSSID from the receiving BSS and match that BSS's full 65-byte stored SSID field. The requested name gates the event independently. Even if a different locally listed name passes step 2, the comparison here still uses the receiving BSS. A second radio on the same unit can qualify.
+4. **Keep the first five.** There is no signal ranking, replacement by a stronger late entry, or independent security, load or enabled-marker check in this selector. Upstream inventory maintenance can still affect membership. The AP copies each selected BSSID and channel, derives operating class and PHY codes and hands the list and dialog token to the driver.
+5. **Build the reply.** For each entry the driver builds Neighbor Report element 52 with a 13-byte base containing the BSSID, information bits, operating class, channel and PHY. Optional subelements can follow. The management response uses category 5, action 5 and the original token. The empty case differs by build as shown above. Driver context, peer lookup, buffer allocation, transmission and client reception still need independent checks.
+
+**Omitted and zero-length SSID elements have a separate boundary.** At the reviewed request hook either can take other driver handling. The XAP3000GI path can consult a scan database or a separate callback. The two 1800-series drivers have an internal table path. These branches need their own evidence. Do not apply the common five-entry rule, assume a wildcard or infer silence. A later rejection by the roaming service does not itself retry the driver fallback.
+
+### Which neighbors can be present
+
+Local interface enumeration and an operational-BSS information handler both reach BSS allocation on all four builds. The latter is reached from a device topology response. It looks up or creates the radio and BSS, updates the stored name and can bind an existing wireless interface by address and copy its channel. A new BSS without that binding cannot pass the selector. This establishes a possible source of records. It does **not** establish that a pair of independently Ethernet-managed APs will exchange or maintain these records under R5010 or Pipit.
+
+The refresh marks seen records with the current device generation. Its aging pass can clear the enabled marker of an older record in place. Neither the iterator nor the selector tests that marker. **If the record remains linked and bound**, it can still consume one of five positions. Other cleanup or changes to the binding can prevent this. No stale lifetime or actual stale reply has been established.
+
+**Keep controller selection separate.** R5010 processes station measurements in 88 and constructs a per-station selection in 89. On the traced XAP1800GI V1 and XAP3000GI V1 receiver paths, 89 feeds a station steering event. The Neighbor Request handler walks the AP's BSS inventory independently. No direct input from 88, 89 or the separate 93 radio measurements was found in this reply builder. Element 87 carries settings. None of these elements proves an over-the-air request, reply or client move. See [stock AC selection](#how-the-stock-controller-chooses-neighbors) for the separate six-radio limit.
+
+### Rehearse a Neighbor Report reply
+
+Use `node tools/lab.js roam-reply XAP_BUILD` with anonymous synthetic JSON on standard input. Use the [exact build IDs](#compare-wired-builds). The replay starts at the request hook under the normal driver preconditions above. It neither constructs frames nor contacts an AP.
+
+```sh
+node tools/lab.js roam-reply xap1800gi-v1-20211202 <<'JSON'
+{
+  "request":"listed", "ignored":false, "stationFound":true,
+  "receivingBssFound":true, "running":true,
+  "bsses":[
+    {"iface":0, "origin":"receiver"},
+    {"iface":1, "origin":"same_ap", "sameSsid":true, "channel":1, "media":3},
+    {"iface":0, "origin":"other_ap", "sameSsid":true, "channel":36, "media":5}
+  ]
+}
+JSON
+```
+
+- `request` describes the requested name after parsing. Use `listed` or `unlisted` for an ordinary nonempty name with a known local membership result. Use `omitted` or `empty` for the two cases outside the common path. Do not guess the membership result for full-width, embedded-NUL or ambiguous names.
+- The four boolean fields describe the event checks above. Supply `bsses` in traversal order. Use `iface` 0 or 1 for the reviewed host and guest types, 2 for the excluded type or `"unbound"` for a confirmed absent binding. `origin` distinguishes the receiver BSSID, another BSSID on the same AP and an entry on a different AP. `sameSsid` is the stored-field comparison against the receiver. Optional `enabled` is the inventory marker, independent of binding.
+- Optional `channel` and `media` are byte codes. For the reviewed builder, channels 1–13, 14, 16, 36–48, 52/56/60/64, 100–140 in steps of four and 149–169 yield classes 81, 82, 112, 115, 118, 121 and 125 respectively. Other bytes yield 255 and still take a position. Media codes 0, 1/2, 3/4, 5 and 24 yield PHY 2, 4, 7, 9 and 11 respectively, otherwise 0. These mappings reproduce the selector's byte handling without validating regulatory availability or the client's capabilities.
+- A missing or null observation stays unknown. An uncertain eligible position before the limit makes the selection unknown. `entries:null` means no list established. `entries:[]` means a completed empty selection. Here the example yields two possible entries, one per unit. `observedReply` and `usablePeer` always remain null.
+- The [synthetic cases](../tests/lab-reply.js) cover 64 input rows and 8,192 bytes, both lab bounds. Extra fields, invalid values and excessive input are unsupported. Never supply identifiers, names, raw frames or controller reports.
 
 ## How the stock controller chooses neighbors
 
@@ -586,9 +645,11 @@ All values are observations in one input, never unique AP or client counts. Zero
 
 | Group | Advertisements in beacons or probe responses | Actions and supported outcomes |
 | --- | --- | --- |
-| `neighborReport` | Specific Neighbor Report bit in the RRM Enabled Capabilities element | Separate requests and responses. Only matched responses contribute to `empty` or `withCandidates`. Candidate presence says nothing about a client move. |
+| `neighborReport` | Specific Neighbor Report bit in the RRM Enabled Capabilities element | Separate requests and responses. Only matched replies contribute to `empty` (token only) or `withCandidates` (at least one structurally valid entry). |
 | `btm` | BSS Transition bit in Extended Capabilities | Queries, requests and response statuses are counted independently. `accepted` and `rejected` require matching requests. `targetReassociations` additionally requires the client to name the old AP in a reassociation request to the accepted target and a successful response from that target. This does not establish causation or traffic recovery. |
 | `ft` | Mobility Domain and an FT AKM in the same frame. Separate counts show either alone. | FT authentication and over-the-DS actions are separate. An accepted exchange needs matching single FT AKM, mobility domain and structurally present FT elements. `successful` requires these again in a matched target reassociation and success response. Over-the-DS also checks the original AP. Explicit failure statuses are counted separately at exchange and reassociation stages. |
+
+`neighborReport.byRequest` splits requests by SSID element form (`named`, `emptySsid`, `omitted`). It counts each matched reply in the original request's group. `withOtherBssid` is the subset of `withCandidates` listing at least one BSSID different from the responder. Repeated entries count once per reply here. `aboveFive` counts matched replies with more than five entries, including duplicates. Keep these for review even though they exceed the [common selector](#from-request-to-response) limit. The form alone cannot identify a driver branch. Neither a different BSSID nor an advertised channel establishes a usable second AP. Verify [E41](testing.md#wired-roaming-validation) independently.
 
 The top-level `reassociations` counts successful matched reassociations including ordinary ones. A client moving between two BSSIDs does not demonstrate FT. Outstanding requests and accepted exchanges without a subsequent observed outcome stay unresolved. An unsupported layout or missing evidence can prevent a match even when a real handoff succeeded.
 
@@ -618,5 +679,5 @@ A disagreement alone cannot explain a channel change or an error in capture meta
 1. **P9.1, offline control evidence.** Decode the reviewed layout, compare registrations and keep station movement independent. Covered by synthetic tests.
 2. **P9.2, passive radio evidence.** The host reader and synthetic fixtures cover the three mechanisms. Channel coverage and client traffic still require independent evidence.
 3. **Read-only neighbor telemetry.** The controller summarizes AP measurements. The lab replays XAP station updates and compares XAP and AP1200GI row preparation on anonymous inputs. The offline readers inspect trigger arithmetic and count stock AC selections independently. Test each direction separately before comparing them with radio evidence.
-4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. The [restore rehearsal](#rehearse-exact-change-and-restore) checks byte preservation and the [FT replay](#replay-a-wlan-rebuild) traces local setup attempts. Prioritize independent readback, recovery after WLAN changes, the neighbor response source, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
+4. **Configuration and client behavior.** The [profile comparison](#compare-wired-builds) and [setup fixture](#rehearse-a-switch-change) describe the direct switch path. LuCI can preview a selection locally. Reserve network mode status and control exclusively for Channel planner, even after its future rename. The [restore rehearsal](#rehearse-exact-change-and-restore) checks byte preservation and the [FT replay](#replay-a-wlan-rebuild) traces local setup attempts. The [Neighbor Report replay](#rehearse-a-neighbor-report-reply) starts from a supplied inventory. Prioritize verification of wired peer inventory and freshness, independent readback, recovery after WLAN changes, BTM request and refusal handling, and compatible FT operation across two APs. Leave unsupported controls off. Defer additional trigger telemetry and mesh work.
 5. **P9.3, independent validation.** With separate authorization, compare a wired two-AP baseline and one stock setting change at a time. Use that evidence to guide opt-in implementation. Test the resulting Pipit build independently against [E41–E44](testing.md#wired-roaming-validation) for the first stable release. Record standard and 易展 results separately.

@@ -90,19 +90,27 @@ function elements(b,p) {
   return info;
 }
 
-function neighbors(b,p) {
-  let count=0;
+function neighbors(b,p,request=false,ap=null) {
+  let count=0, other=false, form='omitted';
   tags(b,p,(id,d)=>{
+    if (request && id===0) {
+      check(form==='omitted' && d.length<=32);
+      form=d.length ? 'named' : 'emptySsid';
+    }
     if (id!==52) return;
-    address(d,0);
+    check(!request);
+    const bssid=address(d,0);
     tags(d,13);
+    if (ap!==null && bssid!==ap) other=true;
     count++;
   });
-  return count;
+  return {count,other,form};
 }
 
 function analyzer() {
-  const k={advertisements:0,requests:0,responses:0,matched:0,empty:0,withCandidates:0};
+  const formCounters=()=>({requests:0,empty:0,withCandidates:0,withOtherBssid:0});
+  const k={advertisements:0,requests:0,responses:0,matched:0,empty:0,withCandidates:0,
+    aboveFive:0,byRequest:{named:formCounters(),emptySsid:formCounters(),omitted:formCounters()}};
   const v={advertisements:0,queries:0,requests:0,responses:0,
     observedAccepts:0,observedRejects:0,matched:0,accepted:0,
     rejected:0,targetReassociations:0};
@@ -250,12 +258,24 @@ function analyzer() {
     if (category===5 && (action===4 || action===5)) {
       const request=action===4;
       check(request!==down && d.length>=3 && d[2]);
-      const count=neighbors(d,3);
-      if (!request && !count && d.length>3) return 'unsupported';
-      if (request) k.requests++; else k.responses++;
-      if (exchange('neighbor',sta,ap,d[2],request)) {
+      const {count,other,form}=neighbors(d,3,request,ap);
+      if (request) {
+        k.requests++;
+        k.byRequest[form].requests++;
+        exchange('neighbor',sta,ap,d[2],true,{form});
+        return;
+      }
+      if (!count && d.length>3) return 'unsupported';
+      k.responses++;
+      const row=exchange('neighbor',sta,ap,d[2],false);
+      if (row) {
         k.matched++;
-        if (count) k.withCandidates++; else k.empty++;
+        const counter=count ? 'withCandidates' : 'empty';
+        k[counter]++;
+        k.byRequest[row.form][counter]++;
+        // Count replies, never individual rows or inferred physical APs.
+        if (other) k.byRequest[row.form].withOtherBssid++;
+        if (count>5) k.aboveFive++;
       }
     } else if (category===10 && [6,7,8].includes(action)) {
       check(d.length>=4 && down===(action===7) && d[2]);

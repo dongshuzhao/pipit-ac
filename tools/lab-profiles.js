@@ -28,6 +28,11 @@ function describe(left,right) {
   const b=all.get(right);
   if (!b) throw Error();
   const differences={};
+  // Additional host evidence belongs to the exact build. Keep single
+  // records and the packaged LuCI registry unchanged.
+  const {emptyReply}=require('./lab-reply');
+  const empty=[emptyReply(left),emptyReply(right)];
+  if (empty[0]!==empty[1]) differences['neighborReply.empty']=empty;
   for (const key of ['source','join.ft18','join.control25','join.extra53',
     'setup.k','setup.v','setup.r','hardware.k','hardware.v','hardware.r']) {
     const value=p=>key.split('.').reduce((obj,k)=>obj?.[k]??null,p);

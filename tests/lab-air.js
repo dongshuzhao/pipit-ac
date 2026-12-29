@@ -71,7 +71,12 @@ module.exports=function tests(dir,run) {
     frames:11,truncated:0,malformed:0,protected:0,unsupported:0,
     retries:1,timeReversals:0,ambiguous:0,unmatchedResponses:0,trackingLimited:false,
     reassociations:1,serviceContinuity:null,
-    neighborReport:{advertisements:1,requests:1,responses:1,matched:1,empty:0,withCandidates:1,unresolved:0},
+    neighborReport:{advertisements:1,requests:1,responses:1,matched:1,empty:0,withCandidates:1,
+      aboveFive:0,byRequest:{
+        named:{requests:0,empty:0,withCandidates:0,withOtherBssid:0},
+        emptySsid:{requests:0,empty:0,withCandidates:0,withOtherBssid:0},
+        omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:1}
+      },unresolved:0},
     btm:{advertisements:1,queries:1,requests:1,responses:1,observedAccepts:1,observedRejects:0,matched:1,accepted:1,rejected:0,
       targetReassociations:1,unresolved:0,acceptedWithoutObservedMove:0},
     ft:{advertisements:1,mobilityDomains:1,ftSuites:1,authenticationRequests:1,
@@ -138,6 +143,44 @@ module.exports=function tests(dir,run) {
     assert.equal(read(trial).neighborReport.matched,0);
   assert.equal(read([ask(),answer(),ask(),answer()]).neighborReport.matched,1);
   assert.equal(read([ask(),answer(),answer()]).unmatchedResponses,1);
+
+  // Request form is retained only for the matched client, AP and token.
+  // Measurement Reports and BTM lists must never add Neighbor Report evidence.
+  const named=bytes(ask(),ie(0,Buffer.from('private-fixture')));
+  const emptyName=bytes(ask(a,other),ie(0,[]));
+  const tokenOnly=action(a,other,true,[5,5,1]);
+  const measurement=action(a,sta,false,bytes([5,1,1],ie(39,Buffer.alloc(29))));
+  const serving=ie(52,bytes(mac(a),[0,0,0,0,81,1,7]));
+  const report=(...ies)=>action(a,sta,true,bytes([5,5,1],...ies));
+  const mixed=read([named,emptyName,measurement,btm,tokenOnly,retry(tokenOnly),
+    report(serving,nr,nr),ask(b,sta,2),answer(b,sta,2),answer()]).neighborReport;
+  assert.deepEqual(mixed.byRequest,{
+    named:{requests:1,empty:0,withCandidates:1,withOtherBssid:1},
+    emptySsid:{requests:1,empty:1,withCandidates:0,withOtherBssid:0},
+    omitted:{requests:1,empty:0,withCandidates:1,withOtherBssid:0}
+  });
+  assert.equal(mixed.matched,3);
+  assert.deepEqual(JSON.parse(run(['roam-air',file]).stdout).neighborReport,mixed);
+  for (const n of [5,6]) {
+    const list=read([named,report(...Array(n).fill(nr))]).neighborReport;
+    assert.equal(list.aboveFive,n===6?1:0);
+    assert.equal(list.byRequest.named.withOtherBssid,1);
+  }
+  for (const trial of [[named,measurement,btm],[named,answer(b)],[named,answer(a,other)],
+    [named,retry(answer())],[named,answer(a,sta,3)],[named,report(nr,ie(52,mac(b)))]]) {
+    const result=read(trial).neighborReport;
+    assert.equal(result.byRequest.named.requests,1);
+    assert.equal(result.byRequest.named.withOtherBssid,0);
+    assert.equal(result.unresolved,1);
+  }
+  for (const invalid of [bytes(named,ie(0,[])),bytes(ask(),ie(0,Buffer.alloc(33))),
+    bytes(ask(),[0,7,1]),bytes(ask(),nr)]) {
+    const result=read([invalid,answer()]);
+    assert.equal(result.malformed,1);
+    assert.equal(result.neighborReport.requests,0);
+    assert.equal(result.neighborReport.matched,0);
+  }
+  assert.equal(read([low(named),high(answer())],127).neighborReport.byRequest.named.withCandidates,0);
 
   const orphan=read([accept]);
   assert.equal(orphan.btm.observedAccepts,1);
