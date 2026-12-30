@@ -2331,3 +2331,84 @@ msgstr "顯示所有建議"
 
 msgid "View pair in diagnostics"
 msgstr "在診斷中檢視這組存取點"
+
+msgid "Confirmed assignment"
+msgstr "分配已確認"
+
+msgid "Outside the pair"
+msgstr "所選組合以外的分配"
+
+msgid "Other slots on these APs"
+msgstr "這兩個存取點上的其他插槽"
+
+msgid "Other APs"
+msgstr "其他存取點"
+
+msgid "Same AP"
+msgstr "同一存取點"
+
+msgid "Other AP"
+msgstr "其他存取點"
+
+msgid "Possible recipient"
+msgstr "可能接收"
+
+msgid "Join bit 25 is clear"
+msgstr "Join 第 25 位為 0"
+
+msgid "Join flags missing"
+msgstr "缺少 Join 旗標"
+
+msgid "FT setter has no effect"
+msgstr "設定 FT 不生效"
+
+msgid "Managed APs and WLANs"
+msgstr "受管存取點與 WLAN"
+
+msgid "WLAN assignment"
+msgstr "WLAN 分配"
+
+msgid "Ordinary delivery"
+msgstr "一般下發"
+
+msgid "Possible recipients"
+msgstr "可能接收設定的存取點"
+
+msgid "Known limitations"
+msgstr "已知限制"
+
+msgid "Missing or conflicting evidence"
+msgstr "資訊缺漏或衝突"
+
+msgid "Scope is unknown. Refresh the controller inventory."
+msgstr "影響範圍未知。請重新整理控制器的存取點清單。"
+
+msgid "R5010 shares one setting across recipients. Join bit 25 is required for ordinary delivery. Bit 18 informs the FT warning. Bit 53 belongs to a separate broadcast."
+msgstr "R5010 向多個存取點下發同一份設定。一般下發要求 Join 第 25 位為 1。第 18 位用於 FT 警告，第 53 位用於另一種廣播。"
+
+msgid "Shared setting scope"
+msgstr "共用設定的影響範圍"
+
+msgid "View shared scope"
+msgstr "檢視影響範圍"
+
+msgid "Scope"
+msgstr "影響範圍"
+
+msgid "A shared setting can reach other APs and WLANs. Selecting a pair only narrows the comparison."
+msgstr "共用設定也可能影響其他存取點與 WLAN。選取兩個存取點只會縮小比較範圍。"
+
+msgid "WLAN confirmation is incomplete. Refresh status and check provisioning."
+msgstr "WLAN 確認資訊不完整。請重新整理狀態並檢查設定下發情形。"
+
+msgid "Join flags alone cannot confirm the controller record or delivery. Feature columns show firmware limits. Effective settings on each WLAN remain unknown."
+msgstr "僅憑 Join 旗標無法確認控制器的最終記錄或設定是否已送達。各功能欄顯示韌體限制。各 WLAN 實際生效的設定仍未知。"
+
+msgid "On reviewed XAPs, a changed value can reach every enabled WLAN. Check active settings and revisit offline APs and inactive slots when they return. No change is sent."
+msgstr "在已核對的 XAP 上，變更的值可能影響所有已啟用的 WLAN。請確認生效的設定，並在離線的存取點重新上線、停用的插槽重新啟用後再次檢查。此預覽不會下發變更。"
+
+msgid "No confirmed WLAN on this band."
+msgstr "此頻段沒有已確認的 WLAN。"
+
+msgid "Check the main BSS for BTM advertising."
+msgstr "請在主要 BSS 上確認 BTM 能力通告。"

@@ -264,6 +264,13 @@
 	min-inline-size: 46rem;
 }
 
+/* Keep a band, assignment and each selected feature readable side by side. */
+.pipit-scope .table :is(th,td):not(:first-child) {
+	min-inline-size: 8rem;
+	overflow-wrap: anywhere;
+	vertical-align: top;
+}
+
 .pipit-pair-review .table {
 	min-inline-size: 34rem;
 	table-layout: fixed;

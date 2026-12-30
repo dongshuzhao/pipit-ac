@@ -10,6 +10,7 @@ const paths = {k:['rrm','neighbor_bit'],v:['interface_btm','main_bss'],r:['ft_st
 const keys = (o,list)=>o && typeof o==='object' && !Array.isArray(o) &&
 	Object.keys(o).length===list.length && list.every(k=>Object.prototype.hasOwnProperty.call(o,k));
 const knownBits = o=>bits.every(b=>typeof o?.[b]==='boolean');
+const validSlot = value=>typeof value==='string' && /^radio[12]_wlan[1-7]$/.test(value);
 
 // Exact traces shared with the offline BTM rehearsal. A setter, a Join bit
 // or a related build cannot tell us what happens after a client declines.
@@ -125,7 +126,7 @@ function networks(ap) {
 			list!=null && (!Array.isArray(list) || list.length>14))) return [];
 	const seen = new Set();
 	for (const w of ap.networks) {
-		if (typeof w?.slot!=='string' || !/^radio[12]_wlan[1-7]$/.test(w.slot) || seen.has(w.slot) ||
+		if (!validSlot(w?.slot) || seen.has(w.slot) ||
 			typeof w.ssid!=='string' || !w.ssid || w.ssid.length>32) return [];
 		seen.add(w.slot);
 	}
@@ -145,6 +146,32 @@ function security(w) {
 	return w.auth===1?'wpa':w.auth===2?'wpa2':w.auth===3?'auto':null;
 }
 
+// The same conditional firmware path applies in a pair and outside it.
+// A configured security mode can identify a restriction, never active keys.
+function featurePath(key,result,mode) {
+	if (result.kind==='conflict' || result.differences?.length || (key==='r' && result.reviewFT))
+		return 'conflict';
+	const path = result.profile?.setup?.[key];
+	if (path!=='ft_checked') return path || 'unknown';
+	if (mode==='sae-mixed') return 'ft_sae';
+	if (mode==='wpa') return 'ft_wpa1';
+	return mode ? path : 'ft_security_unknown';
+}
+
+const sessionContext = data=>typeof data.instance==='string' && data.instance.length>0 &&
+	data.instance.length<=64 && Array.isArray(data.sessions);
+function sessionAges(data) {
+	if (!Array.isArray(data.sessions) || data.sessions.length>data.devices.length) return null;
+	const ages = new Map();
+	for (const s of data.sessions) {
+		if (!s || ages.has(s.identity)) return null;
+		ages.set(s.identity,s.idle_seconds);
+	}
+	return ages;
+}
+
+const confirmedSlot = row=>row.slot && (!row.reason || ['no_peer','ssid','vlan','security'].includes(row.reason));
+
 // References are positions in this one controller snapshot. Validate their
 // public fields, never reconstruct private service equality from a name.
 function preflight(data) {
@@ -157,14 +184,8 @@ function preflight(data) {
 	let left = devices.length*14 - p.issues.length;
 	if (left<2*p.groups.length) return null;
 	const owners = new Set(), indexes = new Map(), eligible = new Set();
-	const ages = new Map();
-	if (data.sessions!=null) {
-		if (!Array.isArray(data.sessions) || data.sessions.length>devices.length) return null;
-		for (const s of data.sessions) {
-			if (!s || ages.has(s.identity)) return null;
-			ages.set(s.identity,s.idle_seconds);
-		}
-	}
+	const ages = sessionAges(data);
+	if (data.sessions!=null && !ages) return null;
 	for (const [i,ap] of devices.entries()) {
 		if (!ap || !connected(ap)) continue;
 		if (typeof ap.identity!=='string' || !ap.identity || owners.has(ap.identity)) return null;
@@ -173,13 +194,13 @@ function preflight(data) {
 	}
 	const claim = ({device,slot,reason})=>{
 		const index = indexes.get(device);
-		if (!index || index.blocked || typeof slot!=='string' || !/^radio[12]_wlan[1-7]$/.test(slot) ||
+		if (!index || index.blocked || !validSlot(slot) ||
 			index.seen.has(slot)) return false;
 		index.seen.add(slot);
 		const {ap,nets} = index;
 		if (reason==='unconfirmed') return true;
 		if (reason==='scheduled_off') return Array.isArray(ap.scheduled_off) && ap.scheduled_off.includes(slot);
-		const w = nets.get(slot), age = ages.get(ap.identity);
+		const w = nets.get(slot), age = ages?.get(ap.identity);
 		if (!w || data.config_reload?.result==='failed' || !security(w) || !Number.isInteger(w.auth) ||
 			!Number.isInteger(w.vlan) || w.vlan<0 || w.vlan>4094 ||
 			(data.sessions!=null && (!Number.isInteger(age) || age<0 || age>120)) ||
@@ -219,7 +240,102 @@ function preflight(data) {
 	return p.state===state ? p : null;
 }
 
-const api = {createIndex,compare,joinProduct,networks,security,preflight};
+// Inventory only. Do not project a selected pair, switch values, controller
+// database flags, or a delivery result onto the ordinary R5010 broadcast.
+// Return only snapshot positions, validated slots and bounded observations.
+function sharedScope(data,index) {
+	if (data?.discovery_only!==false || data.error || data.stale ||
+		!Array.isArray(data.devices) || data.devices.length>512) return null;
+	const owners = new Set(), aps = [], check = preflight(data);
+	const ages = sessionContext(data) ? sessionAges(data) : null;
+	const claims = data.devices.map(()=>({slots:new Map()}));
+	function record(row) {
+		const claim = claims[row.device];
+		if (row.slot) claim.slots.set(row.slot,confirmedSlot(row) ? 'confirmed' : row.reason);
+		else claim.block = row.reason;
+	}
+	if (check) {
+		for (const group of check.groups) group.forEach(record);
+		check.issues.forEach(record);
+	}
+	for (const [device,ap] of data.devices.entries()) {
+		if (ap?.status==='pending') continue; // Discovered, not managed.
+		if (ap?.status!=='adopted' || typeof ap.identity!=='string' || !ap.identity || owners.has(ap.identity))
+			return null;
+		owners.add(ap.identity);
+		const age = ages?.get(ap.identity), claim = claims[device];
+		const current = connected(ap) && Number.isSafeInteger(ap.session) && ap.session>0 &&
+			Number.isInteger(age) && age>=0;
+		const session = ap.connected===false ? 'offline' : !current ? 'unknown' :
+			age>120 || claim.block==='stale' ? 'stale' : 'current';
+		const result = session==='current' ? compare(index,ap) : {kind:'unknown'};
+		const join = result.flags ? Object.fromEntries(bits.map(bit=>[bit,result.flags[bit]])) : null;
+		// Only bit 25 is necessary here. Even a positive raw flag can be
+		// intersected with a stored record or rejected by another filter.
+		const recipient = !join ? 'unknown' : join.control25 ? 'possible' : 'bit_clear';
+		const slots = scopeSlots(ap,claim,session,result);
+		aps.push({device,session,join,recipient,firmware:result.kind,reviewedSetup:!!result.profile?.setup,
+			disagreements:result.differences || [],slots});
+	}
+	return {preflight:!!check,aps,controllerRecord:null,delivery:null,effective:null};
+}
+
+function scopeSlots(ap,claim,session,result) {
+	// Include assignments even when they have no partner, are outside
+	// their schedule or have only a previous managed slot to reconcile.
+	const inventory = new Map(), off = new Set();
+	let invalid = false;
+	function collect(rows,kind) {
+		if (!Array.isArray(rows) || rows.length>14) { invalid = true; return; }
+		const seen = new Set();
+		for (const row of rows) {
+			const slot = kind==='off' ? row : row?.slot;
+			if (!validSlot(slot) || seen.has(slot)) { invalid = true; continue; }
+			seen.add(slot);
+			if (kind==='off') off.add(slot);
+			if (!inventory.has(slot)) inventory.set(slot,kind==='network' ? row : null);
+		}
+	}
+	collect(ap.networks,'network');
+	collect(ap.scheduled_off ?? [],'off');
+	collect(ap.reconciliation ?? [],'managed');
+	for (const slot of claim.slots.keys()) if (!inventory.has(slot)) inventory.set(slot,null);
+	function blocked() {
+		if (session!=='current') return session;
+		if (invalid) return 'unknown';
+		if (claim.block) return claim.block;
+		if (ap.driver==='probe') return 'probe';
+		if (ap.provision_failure || ['failed','timed_out'].includes(ap.provision_status)) return 'failed';
+		if (ap.provision_status==='pending') return 'pending';
+		if (ap.schedule_deferred) return 'deferred';
+	}
+	const reason = blocked();
+	const slots = [];
+	function add(slot,radio,assignment,w) {
+		const row = {slot,radio,assignment};
+		const mode = assignment==='confirmed' ? security(w) : null;
+		for (const key of features) row[key] = mode ? featurePath(key,result,mode) : 'unknown';
+		slots.push(row);
+	}
+	const bands = new Set();
+	for (const [slot,w] of inventory) {
+		const radio = Number(slot[5]);
+		bands.add(radio);
+		const assignment = reason || (off.has(slot) ? 'scheduled_off' : claim.slots.get(slot) || 'unconfirmed');
+		add(slot,radio,assignment,w);
+	}
+	// A configured band without a slot still has unresolved scope.
+	if (Array.isArray(ap.radios) && ap.radios.length<=2) {
+		for (const r of ap.radios) if ([1,2].includes(r?.radio) && !bands.has(r.radio)) {
+			bands.add(r.radio);
+			add(null,r.radio,reason || 'no_slot');
+		}
+	}
+	if (!slots.length) add(null,null,reason || 'unknown');
+	return slots;
+}
+
+const api = {createIndex,compare,joinProduct,networks,security,featurePath,preflight,confirmedSlot,sessionContext,sharedScope};
 if (typeof baseclass==='undefined') {
 	module.exports = {...api,btmProfile};
 } else {

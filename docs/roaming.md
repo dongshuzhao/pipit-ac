@@ -140,6 +140,26 @@ The capabilities used here come from **outer Join element 50**. Its body has fou
 
 For a **previously isolated** outer Join TLV in this context, `node tools/lab.js roam-join r5010 < outer.tlv` reads at most 21 bytes. It requires type 50, length 16 and exactly 16 body bytes. Only these three flags are returned. Missing input is distinct from a valid record with all three clear. It does not process a full packet, infer a model or validate a sender. Element 81, station capability masks and mesh indicators are separate.
 
+### Preview shared setting scope
+
+Use [Shared setting scope](openwrt.md#shared-setting-scope) in LuCI or run the same inventory check on a saved Pipit status sample. Keep the input private.
+
+```sh
+node tools/lab.js roam-scope r5010 < status.json
+```
+
+The reader accepts one sample up to 4 MiB. It reports `inventory_only` evidence using the [ordinary R5010 path](#join-flags-and-control-delivery). It reads no proposed values. It lists adopted APs by zero-based `device` position in that sample, without names, addresses, SSIDs, session IDs or credentials. Never carry those positions across polls. Discovery-only, stale and unavailable snapshots cannot supply a review.
+
+| Observation | Interpretation |
+| --- | --- |
+| `preflight` | Whether the controller comparison was valid. A missing or inconsistent comparison leaves assignments unresolved. A confirmed slot without a peer still belongs to the shared scope. |
+| `session`, `join`, `recipient` | A current session and Join bit 25 set give `possible`. A clear bit gives `bit_clear`. A missing flag record, stale session or offline AP gives `unknown`. Bits 18 and 53 have separate roles. The final controller record and delivery stay unknown. |
+| `firmware`, `reviewedSetup`, `disagreements` | Compare the [specific build](#compare-wired-builds) independently of the recipient condition. An exact inventory match can lack setup evidence. A same-revision hint never supplies a setter. Conflicts prevent use of the disputed path. |
+| `slots` | Each row identifies a radio and slot where known. Reconciliation and scheduled-off entries remain visible. `no_slot` means a configured band has no listed assignment. A missing slot or radio is null. These are inventory gaps, never evidence that a change is safe. |
+| `k`, `v`, `r` | Conditional [per-BSS paths](#per-bss-setup) for a confirmed assignment. For example, `ft_stub` ignores both switch values, while `ft_sae` and `ft_wpa1` flag configured security restrictions. Check actual security independently. `main_bss` requires a separate role check for BTM advertising. |
+
+The check visits at most 512 devices and 14 slots per AP without enumerating AP pairs. It combines confirmed groups and standalone assignments with the rest of the inventory. A selected pair only changes the LuCI labels and filters. The controller record, delivery and effective BSS settings remain null in the tool. A raw Join, a configuration match or a listed path cannot replace a fresh baseline, independent readback or [hardware evidence](testing.md#wired-roaming-validation).
+
 ### Compare wired builds
 
 Start with the [two-AP WLAN check](openwrt.md#two-ap-wlan-check) for a common configured service on two managed APs. The controller indexes each eligible assignment once and returns group members in inventory order. AP targeting and slot placement can differ. Capacity, isolation, admission rules and the actual RF and forwarding paths need separate checks. LuCI checks the selected source and peer against each fresh group without generating all possible pairs. It scopes firmware and security guidance to those two slots. The status references are valid only in their own snapshot. A renewed session or lost confirmation requires a new choice. A related build on the same revision supplies an inference only.

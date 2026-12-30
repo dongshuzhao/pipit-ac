@@ -6,7 +6,7 @@ const { isIP } = require('node:net');
 const { spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { summarize } = require('./lab-pcap');
-const { preflight } = require('../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming');
+const { preflight, sharedScope } = require('../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming');
 
 const pick = (v, choices) => choices.includes(v) ? v : null;
 const number = n => Number.isSafeInteger(n) ? n : null;
@@ -476,6 +476,19 @@ function roamingJoin(input) {
   return {status:'decoded',evidence:'r5010_join_flags_only',
     ft18:flag(18),control25:flag(25),extra53:flag(53),
     eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
+}
+
+// One local status sample, independent of the example or selected pair.
+// Never copy AP names, inventory strings, SSIDs or session IDs to output.
+const scopeLimit=4194304;
+function roamingScope(input) {
+  const bad={status:'unsupported'};
+  if (input.length>scopeLimit) return bad;
+  if (!input.length) return {status:'missing'};
+  let data;
+  try { data=JSON.parse(input); } catch { return bad; }
+  const scope=sharedScope(data,require('./lab-profiles').registry());
+  return scope ? {status:'decoded',evidence:'inventory_only',...scope} : bad;
 }
 
 // Changed-switch subscriber, single BSS FT replay and two-BSS comparison.
@@ -1037,6 +1050,7 @@ async function main([cmd, arg, option, ...extra]) {
     cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
     [roamingControl,40,option] :
     cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
+    cmd==='roam-scope' && arg==='r5010' ? [roamingScope,scopeLimit] :
     cmd==='roam-setup' && arg==='r5010' && setupFor(option) ? [roamingSetup,setupLimit,option] :
     cmd==='roam-restore' && arg==='r5010' && wiredXaps.has(option) ? [roamingRestore,restoreLimit,option] :
     cmd==='roam-station' && wiredXaps.has(arg) ? [replayStations,stationLimit,arg] :
@@ -1101,8 +1115,8 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 XAP_BUILD < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 XAP_BUILD < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, journalPage, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingRestore, roamingTrigger, roamingResult };
+module.exports = { observer, journalPage, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingScope, roamingSetup, roamingRestore, roamingTrigger, roamingResult };

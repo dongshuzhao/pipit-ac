@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { observer, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingSetup, roamingTrigger, roamingResult } = require('../tools/lab');
+const { observer, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingScope, roamingSetup, roamingTrigger, roamingResult } = require('../tools/lab');
 const { summarize } = require('../tools/lab-pcap');
 
 const dir = fs.mkdtempSync('/tmp/pipit-lab-');
@@ -767,6 +767,116 @@ function testPreflight() {
     {state:'unknown',groups:[],issues:[{ap:1,slot:a.slot,reason:'no_peer'},{ap:2,slot:null,reason:'failed'}]});
 }
 
+function testSharedScope() {
+  const {profiles}=require('../tools/lab-profiles');
+  const wlan=(slot,extra={})=>({slot,ssid:secret,key:secret,vlan:9,security:1,auth:2,...extra});
+  const left=wlan('radio1_wlan1'), right=wlan('radio2_wlan7');
+  const mixed=wlan('radio2_wlan3',{ssid:secret+'Guest',security:4,auth:3});
+  const old=wlan('radio1_wlan5',{ssid:secret+'Older',auth:1});
+  const make=(n,build,networks)=>{
+    const p=profiles().get(build);
+    return {identity:secret+n,name:secret,session:n+12,connected:true,status:'adopted',
+      driver:'modern',configured:true,provision_status:'confirmed',networks,
+      model:p.model,hardware:p.revision,firmware:p.firmware,roaming_join:p.join,
+      capabilities:{source:'join',model_id:p.product,hardware:p.revision}};
+  };
+  const devices=[make(0,xapBuilds[2],[left,mixed]),make(1,xapBuilds[3],[right,old]),
+    make(2,xapBuilds[0],[old]),make(3,'xap1800gi-v1-20220704',[old]),
+    {...make(4,xapBuilds[1],[left]),provision_status:'pending'},
+    {...make(5,xapBuilds[2],[left]),connected:false,radios:[{radio:1},{radio:2}]},
+    {...make(6,xapBuilds[3],[]),status:'pending',connected:false}];
+  devices[2].scheduled_off=[mixed.slot];
+  devices[2].reconciliation=[{slot:old.slot,desired:true},{slot:right.slot,desired:false}];
+  devices[3].roaming_join={ft18:true,control25:true,extra53:false,other:secret};
+  const groups=[[{device:0,slot:left.slot},{device:1,slot:right.slot}]];
+  const issues=[{device:0,slot:mixed.slot,reason:'ssid'},{device:1,slot:old.slot,reason:'security'},
+    {device:2,slot:old.slot,reason:'vlan'},{device:2,slot:mixed.slot,reason:'scheduled_off'},
+    {device:3,slot:old.slot,reason:'security'},{device:4,reason:'pending'}];
+  const sample={...state,devices,roaming_preflight:{state:'candidate',groups,issues},
+    sessions:devices.slice(0,5).map(ap=>({identity:ap.identity,idle_seconds:120}))};
+  const read=s=>roamingScope(Buffer.from(JSON.stringify(s)));
+  const base=read(sample), {aps}=base;
+  assert.equal(base.status,'decoded');
+  assert.equal(base.preflight,true);
+  assert.deepEqual(aps.map(a=>a.device),[0,1,2,3,4,5]);
+  assert(aps.slice(0,5).every(a=>a.recipient==='possible'));
+  assert.deepEqual([base.controllerRecord,base.delivery,base.effective],[null,null,null]);
+  assert.deepEqual(aps[0].slots[0],{slot:left.slot,radio:1,assignment:'confirmed',k:'neighbor_bit',v:'main_bss',r:'ft_checked'});
+  assert.equal(aps[0].slots[1].r,'ft_sae');
+  assert.equal(aps[1].slots[1].r,'ft_wpa1');
+  assert.deepEqual(aps[2].slots[0],{slot:old.slot,radio:1,assignment:'confirmed',k:'rrm',v:'interface_btm',r:'ft_stub'});
+  assert.deepEqual(aps[2].slots.slice(1).map(s=>[s.assignment,s.r]),[['scheduled_off','unknown'],['unconfirmed','unknown']]);
+  assert.equal(aps[3].firmware,'related');
+  assert.equal(aps[3].slots[0].r,'unknown');
+  assert.equal(aps[4].slots[0].assignment,'pending');
+  assert.equal(aps[4].slots[0].r,'unknown');
+  assert.equal(aps[5].join,null);
+  assert.equal(aps[5].recipient,'unknown');
+  assert.deepEqual(aps[5].slots.map(s=>[s.radio,s.assignment,s.k]),[[1,'offline','unknown'],[2,'offline','unknown']]);
+  const change=edit=>{
+    const next=structuredClone(sample);
+    edit(next,next.devices[2]);
+    return read(next);
+  };
+  for (const ft18 of [false,true]) for(const extra53 of [false,true]) for(const control25 of [false,true]) {
+    const row=change((s,d)=>d.roaming_join={ft18,control25,extra53}).aps[2];
+    assert.equal(row.recipient,control25?'possible':'bit_clear');
+    assert.equal(row.slots[0].r,control25 && extra53 && !ft18?'ft_stub':'conflict');
+  }
+  const missing=change((s,d)=>delete d.roaming_join).aps[2];
+  assert.equal(missing.recipient,'unknown');
+  assert.equal(missing.slots[0].r,'ft_stub'); // Static setter evidence only.
+  assert.equal(change((s,d)=>d.roaming_join.control25=1).aps[2].join,null);
+  assert.equal(change((s,d)=>d.capabilities.source='discovery').aps[2].slots[0].r,'unknown');
+  assert.equal(change((s,d)=>d.hardware='3.0').aps[2].slots[0].k,'conflict');
+  const single=make(7,xapBuilds[3],[left]);
+  const alone={...state,devices:[{...single,radios:[{radio:1},{radio:2}]}],
+    sessions:[{identity:single.identity,idle_seconds:0}],
+    roaming_preflight:{state:'need_peer',groups:[],issues:[{device:0,slot:left.slot,reason:'no_peer'}]}};
+  assert.deepEqual(read(alone).aps[0].slots.map(s=>[s.radio,s.slot,s.assignment,s.r]),
+    [[1,left.slot,'confirmed','ft_checked'],[2,null,'no_slot','unknown']]);
+  const partial=read({...alone,devices:[{...single,networks:[]}],roaming_preflight:{
+    state:'unknown',groups:[],issues:[{device:0,slot:right.slot,reason:'unconfirmed'}]}});
+  assert.deepEqual(partial.aps[0].slots,[{slot:right.slot,radio:2,assignment:'unconfirmed',k:'unknown',v:'unknown',r:'unknown'}]);
+  for(const reason of ['probe','no_wlans','failed','deferred','reload_failed','unconfirmed','stale']){
+    const ap=read({...alone,devices:[{...single,networks:[]}],roaming_preflight:{
+      state:['probe','no_wlans'].includes(reason)?'need_peer':'unknown',groups:[],issues:[{device:0,reason}]}}).aps[0];
+    assert.deepEqual(ap.slots.map(s=>[s.slot,s.assignment,s.r]),[[null,reason,'unknown']]);
+    if (reason==='stale') assert.equal(ap.join,null);
+  }
+  for(const networks of [[left,left],[{...left,slot:secret}],Array(15).fill(left)]) {
+    const rows=read({...alone,devices:[{...single,networks}]}).aps[0].slots;
+    assert(rows.length<=14 && rows.every(s=>s.r==='unknown' && s.slot!==secret));
+  }
+  for (const edit of [s=>s.sessions[2].idle_seconds=121,s=>delete s.sessions,s=>delete s.instance,
+    (s,d)=>d.connected=false,(s,d)=>d.session=0]) {
+    const ap=change(edit).aps[2];
+    assert.equal(ap.recipient,'unknown');
+    assert.equal(ap.join,null);
+    assert(ap.slots.every(r=>r.r==='unknown'));
+  }
+  for (const edit of [s=>delete s.roaming_preflight,s=>s.roaming_preflight.issues.pop(),
+    s=>s.roaming_preflight.issues[0].reason=secret,s=>s.config_reload={result:'failed'}]) {
+    const value=change(edit);
+    assert(!value.preflight && value.aps.every(a=>a.slots.every(r=>r.assignment!=='confirmed')));
+    assert(!JSON.stringify(value).includes(secret));
+  }
+  const command=['roam-scope','r5010'];
+  const result=run(command,JSON.stringify(sample));
+  assert.equal(result.status,0);
+  assert.deepEqual(JSON.parse(result.stdout),base);
+  assert(!result.stdout.includes(devices[2].firmware));
+  for(const input of ['',secret,JSON.stringify({...sample,stale:true}),Buffer.alloc(4194305,32)]) {
+    const failure=run(command,input);
+    assert.equal(failure.status,2);
+    assert.deepEqual(JSON.parse(failure.stdout),{status:input.length?'unsupported':'missing'});
+  }
+  assert.notEqual(run(['roam-scope','r488'],JSON.stringify(sample)).status,0);
+  for (const edit of [s=>s.discovery_only=true,s=>s.error=secret,
+    (s,d)=>d.identity=s.devices[0].identity,s=>s.devices=Array(513).fill(null)])
+    assert.deepEqual(change(edit),{status:'unsupported'});
+}
+
 function capture(le, frames) {
   const header = Buffer.alloc(24);
   const write = le ? 'writeUInt32LE' : 'writeUInt32BE';
@@ -784,6 +894,7 @@ function capture(le, frames) {
 }
 try {
   testPreflight();
+  testSharedScope();
   require("./lab-air")(dir,run);
   require("./lab-profiles")(run,secret);
   require("./lab-reply")(run,secret,xapBuilds);

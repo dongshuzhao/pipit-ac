@@ -171,7 +171,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 
 ### First stable release
 
-Before E41–E43, [check the pair](testing.md#check-a-candidate-pair). Select the intended source and peer slots in LuCI or resolve both from one confirmed status group. Record two distinct AP aliases, their bands and slots, any blocker and the evidence still missing for each selected feature. Independently confirm the physical pair and effective service on each AP. A configured match alone earns no hardware result.
+Before E41–E43, [check the pair](testing.md#check-a-candidate-pair). Select the intended source and peer slots in LuCI or resolve both from one confirmed status group. Record two distinct AP aliases, their bands and slots, any blocker and the evidence still missing for each selected feature. Review [shared setting scope](openwrt.md#shared-setting-scope) separately. Account for other slots, other APs and missing observations before considering any change. Independently confirm the physical pair and effective service on each AP. A configured match alone earns no hardware result.
 
 [E41–E44](testing.md#wired-roaming-validation) are required for [stable release sign-off](releases.md#first-stable-release). Keep the five baseline stages and E22/M04 results separate. Use two compatible Ethernet-connected APs managed by the same Pipit build. Record both AP revisions and firmware builds, band, security mode, client capabilities, coverage gaps and independent radio or endpoint evidence. Keep identifying details private.
 

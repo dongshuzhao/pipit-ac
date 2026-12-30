@@ -798,6 +798,17 @@ async function exercise(){
       const printed=JSON.stringify(snapshot);
       assert(!printed.includes(wlan.key) && !printed.includes(altKey));
       assert.deepEqual(snapshot.roaming_preflight,expected);
+      // An unmatched or failed assignment still belongs in the inventory.
+      const scope=require('../tools/lab').roamingScope(Buffer.from(printed));
+      assert.equal(scope.preflight,true);
+      assert.equal(scope.aps.length,2);
+      for(const {device,slot} of ends){
+       const entry=scope.aps.find(row=>row.device===device);
+       const blocked=expected.issues.find(row=>row.device===device && !row.slot);
+       assert.equal(entry.slots.find(row=>row.slot===slot).assignment,blocked?.reason || 'confirmed');
+      }
+      assert.equal(scope.delivery,null);
+      assert(!JSON.stringify(scope).includes(wlan.key));
       if(expected.state==='candidate'){
        // The read-only LuCI pair review also needs live session continuity.
        assert(typeof snapshot.instance==='string' && snapshot.instance.length>0);

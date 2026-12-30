@@ -585,6 +585,20 @@ async function testSelectedPair(tab,pane,live,canEdit) {
 	const review=()=>region('Selected pair');
 	const targets=()=>region('Matching peers');
 	const sources=()=>region('Two-AP WLAN check');
+	const scope=pane.querySelectorAll('details').find(n=>n.querySelector('summary').textContent==='Shared setting scope');
+	const showScope=open=>{
+		if (open) {
+			pane.button('View shared scope').click();
+			assert(scope.open && scope.querySelector('summary').focused);
+		} else scope.open=false;
+		scope.toggle();
+	};
+	const filterScope=value=>{
+		const filter=scope.querySelector('select');
+		filter.value=value;
+		filter.onchange();
+	};
+	const inventory=()=>scope.querySelector('tbody').children.map(tr=>tr.children.map(n=>n.textContent));
 	const row=label=>review().querySelector('tbody').children.find(tr=>tr.firstChild.textContent===label);
 	const cells=label=>row(label)?.children.slice(1).map(n=>n.textContent);
 	const action=(list,label,name,slot)=>{
@@ -644,6 +658,123 @@ async function testSelectedPair(tab,pane,live,canEdit) {
 		flip(1);flip(2);
 	}
 	const expected=review().textContent;
+	assert(!scope.querySelector('table'));
+	assert.match(pane.textContent,/A shared setting can reach other APs and WLANs/);
+	await checkSharedScope();
+	async function checkSharedScope() {
+		// Remove the example peer from the candidate group. The selected
+		// pair and its advice must stay separate from every scope filter.
+		const wide=structuredClone(data);
+		const [a,b,c,d]=wide.devices;
+		b.networks=[{...low,ssid:'Archive'}];
+		b.scheduled_off=['radio2_wlan6'];
+		d.connected=false;
+		d.networks=[{...low,ssid:'Former'}];
+		const pending=ap('Studio',model,[{...high,ssid:'Setup'}]);
+		pending.provision_status='pending';
+		wide.devices.push(pending,{...pending,identity:'detected',name:'Unadopted',status:'pending',connected:false});
+		wide.sessions=[a,b,c,pending].map(({identity})=>({identity,idle_seconds:2}));
+		wide.roaming_preflight={state:'candidate',groups:[
+			groups[0].filter(r=>r.device!==1),groups[2]],issues:[
+			{device:1,slot:low.slot,reason:'ssid'},{device:1,slot:b.scheduled_off[0],reason:'scheduled_off'},
+			{device:4,reason:'pending'}]};
+		assert(profiles.preflight(wide));
+		await poll(wide);
+		assert.equal(review().textContent,expected);
+		showScope(true);
+		const locate=(ap,part)=>inventory().find(r=>r[1].startsWith(ap) && r[2].includes(part));
+		const storage=()=>locate(other,'Archive');
+		const headers=()=>scope.querySelectorAll('th').map(n=>n.textContent);
+		assert.equal(scope.querySelector('h4').textContent,'Managed APs and WLANs');
+		assert.equal(inventory().length,10);
+		assert.match(scope.textContent,/Join bit 25 is required.*Bit 18.*Bit 53/);
+		assert.match(scope.textContent,/cannot confirm the controller record or delivery.*remain unknown/);
+		assert(!/Unadopted|test-controller|network mode/i.test(scope.textContent));
+		assert(!scope.querySelector('strong'));
+		assert.deepEqual(headers().slice(-3),['802.11k','802.11v','802.11r']);
+		assert.match(locate(hall,'Slot 1')[1],/Source/);
+		assert.match(locate(room,'Slot 3')[1],/Peer/);
+		assert.match(locate(hall,'Guest')[1],/Same AP/);
+		assert.match(locate(hall,'Guest')[6],/main BSS for BTM advertising/);
+		assert.match(locate(room,'Guest')[2],/5 GHz.*Confirmed assignment/);
+		assert.equal(locate(room,'Guest').at(-1),'Forced off if SAE is active');
+		assert.match(storage()[1],/Other AP/);
+		assert.match(storage()[2],/2.4 GHz.*Confirmed assignment/);
+		assert.match(storage()[3],/Possible recipient.*Flag 18 is clear/);
+		assert.deepEqual(storage().slice(5),['RRM setting only','Per-WLAN scope unknown','FT setter has no effect']);
+		assert.equal(locate(other,'Off by schedule').at(-1),'Unknown');
+		assert.match(locate('Studio','Setup')[2],/Waiting for provisioning/);
+		assert.match(locate('Office','Former')[2],/Offline/);
+		assert(locate('Office','Former').slice(3).every(v=>v==='Unknown'));
+		for (const [value,count] of [['outside',8],['same',4],['other',4],['possible',9],['2',6]]) {
+			filterScope(value);
+			assert.equal(inventory().length,count,value);
+		}
+		filterScope('other');
+		assert(!inventory().some(r=>r[1].includes(hall) || r[1].includes(room)));
+		const search=scope.querySelector('input');
+		search.value='Archive';search.oninput();
+		assert.equal(inventory().length,1);
+		if (canEdit) {
+			flip(1);flip(2);
+			assert.deepEqual(headers().slice(5),['802.11k']);
+			assert(!/FT setter|Flag 18|Main BSS/.test(storage().join(' ')));
+			flip(1);flip(0);
+			assert.deepEqual(headers().slice(5),['802.11v']);
+			flip(2);flip(1);
+			assert.deepEqual(headers().slice(5),['802.11r']);
+			flip(0);flip(1);
+		}
+		const saved=b.roaming_join;
+		b.roaming_join={...saved,control25:false};
+		await poll(wide);
+		assert.equal(inventory().length,1);
+		assert.equal(scope.querySelector('input'),search);
+		assert.match(storage()[3],/Join bit 25 is clear/);
+		assert.match(storage()[4],/Differs from this build.*25/);
+		assert(storage().slice(5).every(s=>s==='Conflicting evidence'));
+		b.roaming_join=null;
+		await poll(wide);
+		assert.equal(storage()[3],'Join flags missing');
+		assert.equal(storage().at(-1),'FT setter has no effect');
+		b.roaming_join={...saved,ft18:true,extra53:false};
+		b.firmware=profileAP(other,'xap1800gi-v1-20220704').firmware;
+		await poll(wide);
+		assert.equal(storage()[3],'Possible recipient');
+		assert.match(storage()[4],/Related build only.*Inference only/);
+		assert(storage().slice(5).every(s=>s==='Unknown'));
+		assert.equal(review().textContent,expected);
+		assert(!/Archive|Storage|Guest|Former|Studio/.test(advice()));
+		// All managed APs offline still need review. Remove the obsolete
+		// pair filters and invalidate even an open disclosure on expiry.
+		await poll({...wide,devices:wide.devices.map(p=>({...p,connected:false})),sessions:[],
+			roaming_preflight:{state:'need_peer',groups:[],issues:[]}});
+		assert(!review() && !scope.hidden && inventory().length===10);
+		assert(inventory().every(r=>r[3]==='Unknown' && r.at(-1)==='Unknown'));
+		assert(!scope.textContent.includes('Outside the pair'));
+		[...timers].at(-1).fn();
+		assert(scope.hidden && !scope.querySelector('table') && !pane.textContent.includes('Archive'));
+		await poll({...data,roaming_preflight:null});
+		assert(!scope.hidden && !scope.querySelector('p').hidden);
+		assert(inventory().every(r=>r.at(-1)==='Unknown'));
+		await poll({error:'Controller unavailable'});
+		assert(scope.hidden && !scope.querySelector('table'));
+		await poll({...data,discovery_only:true});
+		assert(scope.hidden && !scope.querySelector('table'));
+		await poll(data);
+		assert(!review() && sources() && !scope.textContent.includes('Archive'));
+		assert.equal(scope.querySelector('p').hidden,true);
+		if (canEdit) {
+			flip(0);flip(1);flip(2);
+			assert(scope.hidden && !scope.querySelector('table'));
+			flip(0);flip(1);flip(2);
+			assert(!scope.hidden && inventory().length===9);
+		}
+		showScope(false);
+		assert(!scope.querySelector('table'));
+		select();
+		assert.equal(review().textContent,expected);
+	}
 	const next=structuredClone(data);
 	next.devices.reverse();
 	for (const ap of next.devices) ap.networks.reverse();
@@ -814,6 +945,13 @@ async function testSelectedPair(tab,pane,live,canEdit) {
 		action(targets(),'Compare',query.value+' (5 GHz, Slot 7)','Lab').click();
 		assert(cells('Access point')[1].startsWith(query.value+' (5 GHz, Slot 7)'));
 		assert.equal(review().querySelectorAll('th').length,3);
+		showScope(true);
+		filterScope('outside');
+		assert.equal(scope.querySelector('.pipit-results').textContent,'Results '+(many.length*14-2)+' / '+many.length*14);
+		assert.equal(inventory().length,10);
+		scope.button('Next').click();
+		assert.equal(inventory()[0][0],'11');
+		showScope(false);
 		details.button('All assignments').click();
 	}
 	assert.equal(JSON.stringify(data),original);
@@ -893,7 +1031,7 @@ async function testRoaming(monitor) {
 	assert(pane.button('Movement history').hidden);
 	assert(pane.button('Show all advice').hidden);
 	assert(pane.querySelectorAll('button').every(n=>n===pane.button('Movement history') || n===pane.button('Show all advice') ||
-		['Details','Next','Previous','View all in diagnostics'].includes(n.textContent)));
+		['Details','Next','Previous','View all in diagnostics','View shared scope'].includes(n.textContent)));
 	details.button('Details').click();
 	const active = dialogPanes().find(n=>!n.hidden);
 	assert.equal(active['data-tab'],'observations');

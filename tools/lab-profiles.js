@@ -8,7 +8,7 @@ const resources='../luci-app-pipit/htdocs/luci-static/resources/pipit/';
 const { createIndex } = require(resources+'roaming.js');
 
 let index;
-function profiles() {
+function registry() {
   if (!index) {
     const file=path.join(__dirname,resources,'roaming-profiles.json');
     const info=fs.lstatSync(file);
@@ -16,8 +16,10 @@ function profiles() {
     index=createIndex(JSON.parse(fs.readFileSync(file,'utf8')));
     if (!index) throw Error();
   }
-  return index.byId;
+  return index;
 }
+
+const profiles=()=>registry().byId;
 
 function describe(left,right) {
   const all=profiles();
@@ -53,4 +55,4 @@ function describe(left,right) {
     differences};
 }
 
-module.exports = { profiles, describe };
+module.exports = { profiles, registry, describe };

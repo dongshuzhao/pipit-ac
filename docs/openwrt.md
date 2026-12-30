@@ -194,7 +194,7 @@ Wireless networks, Radio overrides and Controller share a draft. **Save** in the
 
 ## Roaming
 
-Open **Network → AP Controller → Roaming**. Select any combination to check the connected access points and their confirmed Wi-Fi networks.
+Open **Network → AP Controller → Roaming**. Select any combination to check the connected access points and their confirmed Wi-Fi networks. Use [View shared scope](#shared-setting-scope) to include other managed assignments and offline APs.
 
 | Option | What a compatible device can do |
 | --- | --- |
@@ -240,6 +240,17 @@ For a headless check, read `roaming_preflight` in `pipit-ctl status`. Each array
 `issues` gives a reason per device or slot. `ssid`, `vlan` and `security` identify where comparison stopped against other confirmed APs. Security includes authentication, cipher and passphrase equality. The check returns no credentials or fingerprints. `no_peer` means there is no other eligible AP. Probe, inactive or scheduled-off networks, a failed configuration reload, an unconfirmed slot, pending or failed provisioning, a stale session or a deferred schedule can prevent comparison. Disconnected APs drop out. Missing preflight data leaves the comparison unknown.
 
 Verify the actual radio state, coverage, client admission, VLAN forwarding and security separately. Compare the exact build, Join flags and hardware evidence on **both** APs. A candidate cannot establish support, activate settings or pass [E41–E44](testing.md#wired-roaming-validation).
+
+### Shared setting scope
+
+Choose **View shared scope** below the feature choices. A selected pair limits the comparison to two slots. An ordinary R5010 settings change uses one shared record across recipients. Other networks on those APs and APs with unrelated WLANs can also be affected.
+
+1. In **Managed APs and WLANs**, choose **Outside the pair** to see everything beyond the two slots. Use **Other slots on these APs** and **Other APs** to review each group separately. The scope list also works without a pair. Search by AP or SSID, filter by band and page through longer lists.
+2. Check **Ordinary delivery**. **Possible recipient** means that the current Join reported bit 25. Other controller checks can still exclude that AP. A clear or missing bit cannot establish that every BSS is unaffected. Review [how R5010 uses each flag](roaming.md#join-flags-and-control-delivery).
+3. Check **Known limitations** and **Missing or conflicting evidence** for the selected features. For example, a guest network on the source AP may use mixed WPA2/WPA3. On the reviewed XAP3000GI builds, active SAE forces FT off. A different AP may have a direct FT setter that ignores changes. Neither limitation prevents the shared record from reaching the AP.
+4. Recheck offline APs, schedules and unconfirmed slots when current evidence is available. A band without a listed WLAN still needs review. The controller inventory cannot establish which BSSes are enabled or whether the settings took effect.
+
+The list uses the same status refresh as the pair review. A new snapshot replaces earlier evidence. Paused or unavailable status clears the results. Feature choices only select checks. Both roles can open the list without saving settings or contacting an AP. For offline review, use the [sanitized scope reader](roaming.md#preview-shared-setting-scope).
 
 ## Client movement
 
