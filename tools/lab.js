@@ -555,23 +555,25 @@ function inspectSetup(plan,build,setup) {
     bsses:plan.bsses.map(inspect),eligibility:null,applied:null,advertisement:null,action:null,outcome:null};
 }
 
-// Both formats have one request. The shared format drives the same target
-// checks phase by phase across an explicit, complete synthetic inventory.
+// One request per run. Reconciliation replays the same shared checks up
+// to the first stop, then compares fresh reads without running more setup.
 const restore=require('./lab-restore');
 const restoreLimit=4096;
 function roamingRestore(input,build) {
   const unsupported={status:'unsupported'};
-  const shared=build==='shared';
+  const recovering=build==='reconcile', shared=recovering || build==='shared';
   if (!shared && !wiredXaps.has(build)) return unsupported;
   if (input.length>(shared?restore.limit:restoreLimit)) return unsupported;
   if (!input.length) return {status:'missing'};
-  let rows;
-  try { rows=JSON.parse(input); } catch { return unsupported; }
+  let fixture;
+  try { fixture=JSON.parse(input); } catch { return unsupported; }
+  const rows=recovering?fixture?.[0]:fixture;
   if (!Array.isArray(rows) || rows.length>(shared?9:8) || !Array.isArray(rows[0]) || rows[0].length!==2)
     return unsupported;
   const [feature,value]=rows[0], index=['k','v','r'].indexOf(feature);
   if (index<0 || ![0,1].includes(value)) return unsupported;
   const makeTarget=id=>restoreTarget(id,feature,index,value,shared);
+  if (recovering) return restore.reconcile(fixture,makeTarget);
   if (shared) return restore.shared(rows,makeTarget);
   const target=makeTarget(build);
   if (!target) return unsupported;
@@ -597,7 +599,26 @@ function restoreTarget(build,feature,index,value,shared) {
     advertisement:null,action:null,outcome:null};
   const block=(stage,reason)=>({...result,status:'blocked',stage,reason});
   const {ordinal}=restore;
-  let scope, sequence, count, original, observed, expected;
+  let scope, sequence, count, original, observed, intended, expected;
+
+  function readRecord(bytes) {
+    if (bytes==null || bytes==='ack' || bytes==='model' || (shared && bytes==='retry'))
+      return {reason:'missing_readback'};
+    if (!Array.isArray(bytes) || bytes.length!==40 || !bytes.every(x=>ordinal(x) && x<=255))
+      return {reason:'invalid_evidence'};
+    const record=Buffer.from(bytes);
+    const decoded=roamingControl(record,build);
+    return decoded.status==='decoded'?{record,decoded}:{reason:'invalid_evidence'};
+  }
+
+  function bssIssue(state,record) {
+    if (state==='failed') return 'bss_failed';
+    if (state==null) return 'incomplete_bss';
+    if (!Array.isArray(state) || state.length!==3 || !state.every(x=>[0,1,null].includes(x)))
+      return 'invalid_evidence';
+    if (state.includes(null)) return 'incomplete_bss';
+    if (state.some((x,i)=>x!==record[4+i])) return 'bss_mismatch';
+  }
 
   // Ordered rows reject duplicate baselines. Scope and consecutive sample
   // numbers are fixture guards, never packet fields or a real freshness test.
@@ -609,13 +630,9 @@ function restoreTarget(build,feature,index,value,shared) {
         (scope!==undefined && (epoch!==scope || sample!==sequence+1))) return block(stage,'stale_readback');
     scope=epoch;
     sequence=sample;
-    if (bytes==null || bytes==='ack' || bytes==='model' || (shared && bytes==='retry'))
-      return block(stage,'missing_readback');
-    if (!Array.isArray(bytes) || bytes.length!==40 || !bytes.every(x=>ordinal(x) && x<=255))
-      return unsupported;
-    observed=Buffer.from(bytes);
-    const decoded=roamingControl(observed,build);
-    if (decoded.status!=='decoded') return unsupported;
+    const {record,decoded,reason}=readRecord(bytes);
+    if (reason) return reason==='invalid_evidence'?unsupported:block(stage,reason);
+    observed=record;
     if (expected && !observed.equals(expected)) return block(stage,'record_mismatch');
     if (!expected) {
       // The decoder intentionally omits selector masks and opaque bytes.
@@ -640,12 +657,8 @@ function restoreTarget(build,feature,index,value,shared) {
     if (!states.length || (count!==undefined && states.length!==count)) return block(stage,'incomplete_bss');
     count=states.length;
     for (const state of states) {
-      if (state==='failed') return block(stage,'bss_failed');
-      if (state==null) return block(stage,'incomplete_bss');
-      if (!Array.isArray(state) || state.length!==3 || !state.every(x=>[0,1,null].includes(x)))
-        return unsupported;
-      if (state.includes(null)) return block(stage,'incomplete_bss');
-      if (state.some((x,i)=>x!==observed[4+i])) return block(stage,'bss_mismatch');
+      const issue=bssIssue(state,observed);
+      if (issue) return issue==='invalid_evidence'?unsupported:block(stage,issue);
     }
     if (stage==='baseline') original=observed;
     expected=observed;
@@ -678,10 +691,27 @@ function restoreTarget(build,feature,index,value,shared) {
     if (delta!==1 || (stage==='restore' && !candidate.equals(original)))
       return block(stage,'unexpected_delta');
     result[stage+'Bytes']=delta;
+    if (stage==='change') intended=candidate;
     expected=candidate;
   }
 
+  // Only compare against the two records retained by the original run.
+  // A mismatch needs complete evidence, including every other BSS.
+  function assess(bytes,states) {
+    const {record,reason}=readRecord(bytes);
+    if (reason) return {state:'unknown',reason};
+    if (!states || states.length!==count) return {state:'unknown',reason:'incomplete_bss'};
+    const issues=states.map(state=>bssIssue(state,record));
+    const missing=issues.find(issue=>issue && issue!=='bss_mismatch');
+    if (missing) return {state:'unknown',reason:missing};
+    if (issues.includes('bss_mismatch')) return {state:'conflicting',reason:'bss_mismatch'};
+    if (record.equals(original)) return {state:'restored'};
+    if (record.equals(intended)) return {state:'still_changed'};
+    return {state:'conflicting',reason:'record_mismatch'};
+  }
+
   return {result,get record(){return expected;},get unchanged(){return original[4+index]===value;},
+    assess,
     step(stage,row,common) {
       return restore.isSetup(stage) ? rehearse(stage,row,common) : check(stage,row);
     }};
@@ -1072,7 +1102,8 @@ async function main([cmd, arg, option, ...extra]) {
     cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
     cmd==='roam-scope' && arg==='r5010' ? [roamingScope,scopeLimit] :
     cmd==='roam-setup' && arg==='r5010' && setupFor(option) ? [roamingSetup,setupLimit,option] :
-    cmd==='roam-restore' && arg==='r5010' && option==='shared' ? [roamingRestore,restore.limit,option] :
+    cmd==='roam-restore' && arg==='r5010' && ['shared','reconcile'].includes(option) ?
+    [roamingRestore,restore.limit,option] :
     cmd==='roam-restore' && arg==='r5010' && wiredXaps.has(option) ? [roamingRestore,restoreLimit,option] :
     cmd==='roam-station' && wiredXaps.has(arg) ? [replayStations,stationLimit,arg] :
     reply && reply.emptyReply(arg) ? [reply.replayReply,reply.limit,arg] :
@@ -1136,7 +1167,7 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD or shared) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD, shared or reconcile) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

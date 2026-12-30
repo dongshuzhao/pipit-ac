@@ -151,6 +151,13 @@ module.exports=(run,secret,builds)=>{
   testShared(run,secret);
 };
 
+// Build separate invented records for every observation, including
+// fresh reads in the reconciliation example.
+function inventedRecord(bits) {
+  return [0,87,0,36,...bits,1,181,0,171,29,0,4,2,185,0,175,21,0,9,4,8,3,2,
+    ...Array.from({length:15},(_,j)=>j+31)];
+}
+
 // The first two APs provide the example pair. The third is a possible
 // recipient on an unrelated WLAN. All three use invented, independent
 // samples. Neither this builder nor the CLI prints a control.
@@ -163,9 +170,7 @@ function sharedFixture(feature='k',prior=0,value=1,roster=[
   const observe=(name,n,bit)=>phase(name,([,session,,slots],i)=>{
     const bits=[1,0,0];
     bits['kvr'.indexOf(feature)]=bit;
-    const record=[0,87,0,36,...bits,1,181,0,171,29,0,4,2,185,0,175,21,0,9,4,8,3,2,
-      ...Array.from({length:15},(_,j)=>j+31)];
-    return [i+1,session,50*i+n,record,slots.map(slot=>[slot,bits.slice()])];
+    return [i+1,session,50*i+n,inventedRecord(bits),slots.map(slot=>[slot,bits.slice()])];
   });
   const setup=name=>phase(name,([,session,,slots],i)=>[i+1,session,slots.map(slot=>
     [slot,{enabled:true,akm:2,wpa:2,driverAkm:2,mainBss:true,openAuth:false}])]);
@@ -378,6 +383,9 @@ function testShared(run,secret) {
   max.push(max[0]);
   blocked(large,'scope','incomplete_scope',null,true);
 }
+
+module.exports.sharedFixture=sharedFixture;
+module.exports.inventedRecord=inventedRecord;
 
 // Runnable example. Keep even invented controls in memory.
 if (require.main===module) {

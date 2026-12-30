@@ -516,6 +516,38 @@ The tool checks one shared scratch record against each target's setup, then chec
 
 All results are synthetic. Delivery, effective changes, rollback and client behavior remain unknown. No hardware case can pass from this rehearsal.
 
+### Reconcile a stopped shared change
+
+Run the [synthetic examples](../tests/lab-reconcile.js) on the host. The first starts from the [three-AP stop](#rehearse-a-shared-change-and-restore) above. AP 2 rejoins. The fresh inventory and reads arrive in different orders. All three complete reads match the original, including new reads for APs 1 and 3. The second example finds AP 2 still changed and a different opaque byte on AP 3. The third replaces AP 3 with another AP on the same build. Only the first example clears the group.
+
+```sh
+node tests/lab-reconcile.js
+```
+
+For a custom **invented** run, use the following command. The tool works entirely in memory. It replays the original fixture up to the first failure to recover the baseline and the intended one-switch change. It ignores any subsequent steps in that run. It cannot continue the transaction, send a retry or repair an AP.
+
+```sh
+node tools/lab.js roam-restore r5010 reconcile < recovery.json
+```
+
+Supply one JSON array `[history,origin,inventory,observations]` up to 65,536 bytes. Keep the original identity bindings with the fixture from the start. Never use real identifiers, controls, status or captures.
+
+| Part | Format |
+| --- | --- |
+| `history` | The entire original `shared` input array. A summary is insufficient. The forward change must have passed setup and then stopped before all final reads matched. |
+| `origin` | `["origin",epoch,bindings]` with the original epoch. Each binding is `[ap,key,session,assignments]` for one original AP number and original session. |
+| `inventory` | `["inventory",checkpoint,"complete",members]`. Each member is `[key,build,session,[ft18,control25,extra53],assignments]` using fresh inventory and Join evidence. Use `null` instead of `"complete"` for uncertain coverage. |
+| `observations` | `["observed",checkpoint,reads]`. Each read is `[key,session,sample,record,states]` with a separately supplied complete 40-byte synthetic record. Each state is `[slot,tag,[k,v,r]]`. |
+
+- Give each AP a unique synthetic key from `a1` to `a9999`. Retain it across a rejoin and change it on replacement. The original AP number only locates the binding inside `history`. Never match two inventories by row order, session, model or slot alone.
+- List all `assignments` as `[slot,tag]` pairs. Give each BSS on the AP a distinct tag (0–65535). Change it when another WLAN takes the same slot. For instance, binding `[2,"a17",13,[["radio2_wlan1",30]]]` keeps its key and assignment after a rejoin. Both the new member and its read must supply the new session.
+- Use a checkpoint later than the original epoch and the same checkpoint on the independent reads. Each AP's sample must exceed all its samples through the stop, including a failed read. Continue this synthetic count across a rejoin. The maximum for these two fresh counters is 65536. Do not wrap. The fixture cannot detect falsely relabeled or omitted evidence.
+- Keep the original 2–8 AP and 1–8 BSS limits. The new lists accept at most 16 rows each and 14 slots per AP to expose extra and duplicate entries. Never trim an inventory. A missing read, `null`, `"ack"`, `"retry"` or `"model"` cannot confirm a target.
+
+Read `failure` for the previous stop and `assessments` for the new findings by original AP number. A complete record with every BSS in agreement gives `restored` for the original or `still_changed` for the intended change. Other complete records and inconsistent BSS switches give `conflicting`. Missing, stale or ambiguous evidence gives `unknown`. A build change or related-build inference cannot establish continuity.
+
+Exit 0 requires fresh baseline matches on **all** original APs and no scope issues. On exit 2, check both `reconcile` (unresolved originals) and `reviewScope` with `scopeIssues`. Even an empty list of unresolved originals cannot clear an extra recipient, an uncertain inventory or unresolved earlier scope drift. Keep delivery, actual apply, rollback and E41–E44 outcomes unverified.
+
 ## XAP station capability lifetime
 
 **There is no proven lifetime in seconds for RRM or BTM.** The [station check](#control-and-report-readiness) reads the station record linked to the serving BSS. A new radio read can disagree with that record. The age used by maintenance measures general station activity.
