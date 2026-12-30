@@ -47,7 +47,7 @@ The table groups all direct ELF dependencies by library basename, omitting ABI s
 | Linux host | Bind UDP 5246 on the selected device using IPv4 and optionally IPv6 unicast, run the poll loop, handle signals and expose a restricted Unix socket at `/var/run/pipit/control`. The current implementation still contains Linux-specific code. |
 | OpenWrt configuration | LuCI edits `/etc/config/pipit`. The [init script](../pipit-ac/files/init) reads service settings. The daemon's [adapter](../pipit-ac/src/main.cpp) reads sections with `ubus call uci get` on start and reload. Standalone JSON feeds the same validator. |
 | OpenWrt supervision | rc.common and procd start the enabled instance, supervise it, collect stdout and stderr and trigger reload on package changes. A validated reload signals the daemon. No systemd unit or second supervisor. |
-| Management | LuCI → ubus → rpcd executable → Unix socket → controller. The CLI uses the same socket. Monitoring permits status, associations and events. The private batch review requires settings write permission. Device actions and UCI access have separate [ACLs](../luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json). |
+| Management | LuCI → ubus → rpcd executable → Unix socket → controller. The CLI uses the same socket. Monitoring permits status, associations, events and AP activity. The private batch review requires settings write permission. Device actions and UCI access have separate [ACLs](../luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json). |
 | Router | netifd owns addresses, bridges and VLAN devices. The host controls firewall, forwarding, DNS and DHCP. An AP VLAN field does not create a router interface. Local radio management remains with OpenWrt. |
 
 The current package ships the adapter and daemon together. LuCI is optional. Headless OpenWrt mode still uses ubus and rpcd for UCI. The [package recipe](../pipit-ac/Makefile) has no direct dependency on curl or ca-bundle. [Manual AP updates](openwrt.md#manual-ap-firmware-updates) are external. The [bundled variant](build.md#openwrt-runtime-variants) embeds the C++ runtime and liblzma. Its controller ELF still loads libc, libgcc_s and libcrypto. ELF checks do not cover service or package dependencies.
@@ -58,7 +58,7 @@ The current package ships the adapter and daemon together. LuCI is optional. Hea
 | --- | --- | --- |
 | Service, WLAN definitions, radio overrides, thresholds, schedule | Administrator through UCI or standalone JSON | Persistent desired configuration |
 | Controller identity and keys, adoption, driver choice, extra profile assignments, country, default LED, aliases and last scheduled reboot | Controller under `/etc/pipit` | Persistent local state, included in upgrade backup |
-| Sessions, AP capability reports, station observations, command results and recent events | Running controller | Volatile. No per-packet flash writes |
+| Sessions, AP activity, capability reports, station observations, command results and recent events | Running controller | Volatile. No per-packet flash writes |
 | DHCP leases, routes, bridge state and firewall rules | Host services | Managed independently |
 
 A profile definition and its assignment have different owners. Saving UCI changes does not back up adoptions or keys. Preserve both stores together. Keep reported values separate from desired configuration. An AP acknowledgement alone cannot confirm the running configuration.

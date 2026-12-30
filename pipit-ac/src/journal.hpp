@@ -139,6 +139,9 @@ private:
   // Allocate once off the daemon stack. Sequence zero denotes an empty ring.
   unique_ptr<Ring> rows = make_unique<Ring>();
   uint64_t newest = 0;
+  // A sequence is ordered even when wall time steps backwards. Keep the
+  // maximum overwritten time so a retained page cannot imply full coverage.
+  int64_t evictedThrough = 0;
   static uint64_t first(uint64_t end) {
     if (!end) return 0;
     return end > capacity ? end - capacity + 1 : 1;
@@ -203,6 +206,7 @@ public:
   Record &add(Kind kind, string_view ap = {}, string_view client = {},
               string_view service = {}, Detail detail = None) {
     Record &r = (*rows)[newest % capacity];
+    if (r.sequence) evictedThrough = max(evictedThrough, r.at);
     r = {};
     r.sequence = ++newest;
     r.at = time(nullptr);
@@ -268,6 +272,7 @@ public:
     if (count && high-count >= oldest)
       next = instance + ":" + to_string(snapshot) + ":" + to_string(high-count);
     J out = summary();
+    out["evicted_through"] = evictedThrough;
     out["instance"] = instance;
     out["snapshot"] = snapshot;
     out["stale"] = stale;

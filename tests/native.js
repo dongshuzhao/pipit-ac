@@ -110,6 +110,11 @@ async function journalPages(){
   return JSON.parse(child.stdout);
  };
  assert.deepEqual(result(true,['list']).events,{limit:0,cursor:''});
+ assert.deepEqual(result(true,['list']).activity,{identity:''});
+ assert(result(true,['call','activity'],{identity:id}).error);
+ assert(result(true,['call','action'],{action:'activity',identity:id}).error);
+ assert.equal(invoke(false,['activity']).status,1);
+ assert.equal(invoke(false,['activity',id,'extra']).status,1);
  assert.deepEqual(result(false,['events','64',head.next]),older);
  assert.deepEqual(result(true,['call','events'],{cursor:head.next,ubus_rpc_session:'private-session'}),older);
  assert.deepEqual(result(true,['call','events'],{limit:1}),await events(1));
@@ -148,6 +153,8 @@ async function journalPages(){
  assert(Buffer.byteLength(JSON.stringify(status))<8192);
  await fill(1025);
  const wrapped=await events(1);
+ assert.equal(first.evicted_through,0);
+ assert.equal(wrapped.evicted_through,all.at(-1).time);
  assert.deepEqual([wrapped.oldest,wrapped.newest,wrapped.retained,wrapped.evicted,
    wrapped.gap,wrapped.events[0].sequence],[2,1025,1024,1,false,1025]);
  const gap=await events(64,first.next);
@@ -587,6 +594,11 @@ async function exercise(){
  await failedWrites([['adopt',driver]]);
  assert.deepEqual(JSON.parse(readState() || '{"devices":{}}').devices,{});
  assert((await call('adopt')).ok);
+ const offline=await request({method:'activity',identity:id});
+ assert.equal(offline.now,'offline');
+ assert.equal(offline.hours.length,336);
+ assert(offline.hours.every(s=>s==='unknown'));
+ assert((await request({method:'activity',identity:id,value:'extra'})).error);
  assert.equal((await device()).ap_group,'default');
  await failedWrites([['group_move',localGroup]]);
  assert((await call('group_move',localGroup)).ok);
@@ -1065,6 +1077,7 @@ async function exercise(){
  if(driver==='probe'){
    assert.equal((await take())[11],10);
    assert.equal((await call('status')).devices[0].apply_status,'observing');
+   assert.equal((await request({method:'activity',identity:id})).now,'connected');
    // Echo measurements are read-only even in Probe. The AP writer puts
    // zero in the reserved word preceding the nested type.
    const statsEcho=eventFrame(84,'010001'+'00'.repeat(39)+'0106'+'00'.repeat(30),7);
@@ -1200,6 +1213,21 @@ async function exercise(){
    return r.stdout && JSON.parse(r.stdout);
   }
   const cmd=[...exe,'ctl','batch_review'], rpc=[...exe.slice(0,-1),helper,'call'];
+  const observation=check([...exe,'ctl','activity',id]);
+  const viaRpc=check([...rpc,'activity'],JSON.stringify({identity:id,ubus_rpc_session:'excluded'}));
+  for (const p of [observation,viaRpc]) {
+   assert.equal(p.instance,state.instance);
+   assert.equal(p.identity,id);
+   assert.equal(p.now,'connected');
+   assert.equal(p.hours.length,336);
+   assert(!JSON.stringify(p).includes('excluded'));
+   assert.equal(require('../tools/lab').activityPage(Buffer.from(JSON.stringify(p))).status,'decoded');
+  }
+  if(observation.start===viaRpc.start)assert.deepEqual(observation.hours,viaRpc.hours);
+  assert(!state.devices.some(d=>'activity' in d || 'hours' in d));
+  assert(check([...rpc,'activity'],JSON.stringify({identity:id,action:'forget'})).error);
+  assert(check([...rpc,'action'],JSON.stringify({identity:id,action:'activity'})).error);
+  assert.equal(received.length,previous);
   const result=check(cmd,value);
   assert.deepEqual(check([...rpc,'batch_review'],JSON.stringify({value})),result);
   assert(check([...rpc,'action'],JSON.stringify({action:'batch_review',value})).error);

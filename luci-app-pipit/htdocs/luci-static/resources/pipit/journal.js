@@ -73,7 +73,7 @@ function record(e) {
 async function read(fetch, instance, newest, current) {
 	const incomplete = {error:'incomplete'};
 	const events = [], seen = new Set();
-	let cursor = '', snapshot, expected;
+	let cursor = '', snapshot, expected, evictedThrough;
 	// Normally 16 pages at most. Allow two additional overlapping replies,
 	// but never follow an endless chain of cursors or retry automatically.
 	for (let i=0; i<capacity/limit+2; i++) {
@@ -90,6 +90,10 @@ async function read(fetch, instance, newest, current) {
 			if (p.snapshot!==p.newest) return incomplete;
 			snapshot=p.snapshot;
 			expected=p.retained;
+			// The first page pins this snapshot. Older controllers do not
+			// report a cutoff. In that case an eviction has unknown scope.
+			evictedThrough=!p.evicted ? 0 : integer(p.evicted_through) && p.evicted_through>0 ?
+				p.evicted_through : null;
 		}
 		if (p.snapshot!==snapshot) return incomplete;
 		// A busy controller can overwrite the oldest unread rows on every
@@ -110,7 +114,7 @@ async function read(fetch, instance, newest, current) {
 			else return incomplete;
 		}
 		const remaining=expected-events.length-p.lost;
-		if (!p.next) return remaining===0 ? {instance,snapshot,newest,events,lost:p.lost} : incomplete;
+		if (!p.next) return remaining===0 ? {instance,snapshot,newest,events,lost:p.lost,evictedThrough} : incomplete;
 		if (!p.events.length || remaining<=0 || seen.has(p.next)) return incomplete;
 		seen.add(p.next);
 		cursor=p.next;

@@ -9,6 +9,7 @@
 'require pipit.catalog as catalog';
 'require pipit.roaming as profiles';
 'require pipit.journal as journal';
+'require pipit.activity as activity';
 'require pipit.batch as batch';
 
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
@@ -238,7 +239,7 @@ function groupFilter(change) {
 		get active() { return labels?.size>1; },
 		get value() { return input.value; },
 		matches(ap) { return !input.value || (ap && groupId(ap)===input.value); },
-		label(ap) { return !node.hidden && ap ? labels.get(groupId(ap)) : ''; },
+		label(ap) { return labels?.size>1 && ap ? labels.get(groupId(ap)) : ''; },
 		reset() { input.value = ''; },
 		update(data) {
 			labels = apGroups(data);
@@ -551,9 +552,9 @@ function tabGroup(specs, onChange, scope='pipit', label=_('Pipit sections'), ini
 	return root;
 }
 
-function dialogTabs(scope, title, specs, initial=specs[0][0]) {
+function dialogTabs(scope, title, specs, initial=specs[0][0], onChange) {
 	if (specs.length===1) return specs[0][2];
-	return tabGroup(specs,null,'pipit-'+scope,title,initial);
+	return tabGroup(specs,onChange,'pipit-'+scope,title,initial);
 }
 
 const widthHelp = _('160 MHz requires one AP with confirmed 5 GHz support and a channel from 36 to 64.');
@@ -856,7 +857,8 @@ function multiLinkSection(requests) {
 
 const templateWarning = _('The firmware reviewed for this build lists no handler for the Modern wireless template (element 118). Start with Probe.');
 
-function showDetails(ap, initial, events) {
+function showDetails(ap, initial, log) {
+	const events = log.link;
 	const details = E('div',{class:'pipit-dialog'},[deviceHeader(ap)]);
 	const general = E('div');
 	const versions = [
@@ -892,7 +894,11 @@ function showDetails(ap, initial, events) {
 	if (observations) panes.push(['observations',_('Radio observations'),observations]);
 	if (ap.connected && ap.multi_link_requests?.length)
 		panes.push(['mlo',_('Multi-link requests'),multiLinkSection(ap.multi_link_requests)]);
-	details.append(dialogTabs('details',_('Details'),panes,initial), E('div', {class:'right pipit-toolbar'}, [
+	const history = ap.status==='adopted' ? log.activityPanel(ap) : null;
+	if (history) panes.push(['activity',_('Activity'),history.node]);
+	details.append(dialogTabs('details',_('Details'),panes,initial,key=>{
+		if (key==='activity') history.open();
+	}), E('div', {class:'right pipit-toolbar'}, [
 		...(events ? [button(_('AP events'),()=>{ ui.hideModal(); events({ap:ap.identity}); })] : []),
 		cancelButton(_('Close'))
 	]));
@@ -1511,15 +1517,26 @@ function eventHistory(go, refreshStatus) {
 	position.setAttribute('aria-label',_('Event page'));
 	position.onchange = ()=>{ page=Number(position.value); draw(); };
 	const pager = E('div',{class:'pipit-toolbar'},[previous,widgets.get(position).node,next]);
-	const node = E('div',{class:'cbi-section pipit-events'},[title,notice,actions,tools,body,pager]);
-	let data, snapshot, mode='idle', page=0, revision=0;
+	const interval = E('span');
+	const back = button(_('Return to event list'),()=>{
+		if (!range) return;
+		page=range.page;
+		range=null;
+		draw();
+		if (!search.hidden) search.focus();
+		else if (!reload.hidden) reload.focus();
+	});
+	const contextBar = E('div',{class:'pipit-toolbar'},[interval,back]);
+	contextBar.hidden=true;
+	const node = E('div',{class:'cbi-section pipit-events'},[title,contextBar,notice,actions,tools,body,pager]);
+	let data, snapshot, mode='idle', page=0, revision=0, range, activePanel;
 	const names = new Map(), aliases = new Map();
 	const name = id=>names.get(id) || id;
 	const alias = mac=>aliases.get(mac) || mac;
-	const recent = ()=>mode==='legacy' || mode==='unavailable';
+	const recent = ()=>!range && (mode==='legacy' || mode==='unavailable');
 	const context = (label,value)=>value ? E('span',{'data-event-label':label},[value]) :
 		E('span',{class:'pipit-event-absent'},[text(null)]);
-	const when = e=>new Date(e.time*1000).toLocaleString();
+	const when = e=>range ? activity.stamp(e.time)+' UTC' : new Date(e.time*1000).toLocaleString();
 	const endpoint = slot=>policy.slotBand(slot) ? band(slot)+' '+_('WLAN %d').replace('%d',slot.split('_wlan')[1]) : slot;
 	const scope = e=>e.code==='client.move' ? [e.previous_ap,e.ap] : [e.ap];
 	// Resolve both ends against current membership. The journal never
@@ -1577,9 +1594,38 @@ function eventHistory(go, refreshStatus) {
 		category.value=preset.category || '';
 	}
 	function show(preset) {
+		range=null;
 		filters(preset);
 		go('events');
 		draw();
+	}
+	function activityPanel(ap) {
+		const current=()=>data.devices.find(a=>a.identity===ap.identity && a.status==='adopted');
+		const owner=()=>!data.error && !data.stale && typeof data.instance==='string' &&
+			data.instance.length<=256 && current() ? data.instance : null;
+		activePanel=activity.create(ap.identity,owner,hour=>{
+			ui.hideModal();
+			activePanel=null;
+			// Use a fresh pinned read. Keep the ordinary filters intact and
+			// bypass them during this exact AP and UTC hour comparison.
+			range={...hour,page:range?.page ?? page};
+			dom.content(interval,withDetail(apNames(data.devices)(current()),activity.interval(hour.start)+
+				(hour.partial ? '  '+_('Current hour (partial)') : '')));
+			clear(journal.supported(data) ? 'idle' : data.journal==null ? 'legacy' : 'incomplete');
+			go('events');
+			if (mode==='idle') load();
+			else if (mode!=='loading') draw();
+			back.focus();
+		});
+		return activePanel;
+	}
+	function missingCoverage() {
+		if (!range || !snapshot) return '';
+		if (snapshot.lost || snapshot.evictedThrough>=range.start)
+			return _('Older events have expired. Events for this hour may be missing.');
+		if (range.state==='unknown' || snapshot.evictedThrough==null)
+			return _('Coverage is unknown. Only retained events can be shown.');
+		return '';
 	}
 	function updateNotice() {
 		const newer = snapshot && Math.max(snapshot.newest,data.journal.newest)>snapshot.snapshot;
@@ -1589,14 +1635,17 @@ function eventHistory(go, refreshStatus) {
 			unavailable:_('Full history is unavailable. Check the rpcd package and read permission. Only recent events are shown.'),
 			incomplete:_('History is incomplete. Refresh history before downloading.'),
 			evicted:_('%d events were overwritten during this read. Refresh history before downloading.').replace('%d',snapshot?.lost),
-			restart:_('The controller restarted. Refresh history for the new session.'),
+			restart:range ? _('The controller restarted. Reopen Activity to select an hour from the new session.') :
+				_('The controller restarted. Refresh history for the new session.'),
 			stale:_('Resume LuCI polling to refresh event history.'),
 			offline:_('Live data will appear here when the controller is running.'),
 			loading:_('Loading event history…'),
 			ready:newer ? _('New events are available. Refresh history to include them.') :
 				_('Newest first. Restarting the controller clears this history.')
 		};
-		const message=messages[mode] || '';
+		const message=range && (mode==='unavailable' || mode==='legacy') ?
+			_('Hourly events are unavailable. Check the controller and read permission.') :
+			[messages[mode],missingCoverage()].filter(Boolean).join(' ');
 		if (message!==notice.textContent) dom.content(notice,text(message));
 	}
 	function draw() {
@@ -1608,6 +1657,7 @@ function eventHistory(go, refreshStatus) {
 		const deviceMatch=(id,label,q)=>id && (id.toLowerCase()===q ||
 			(!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(q) && contains([id,label],q)));
 		const items=rows.filter(e=>{
+			if (range) return scope(e).includes(range.ap) && e.time>=range.start && e.time<range.start+3600;
 			if (legacy) return !query || contains([e.title,e.identity,e.slot],query);
 			if (groups.value && !scope(e).some(id=>groups.matches(inventory.get(id)))) return false;
 			if (!journal.matches(e,category.value) || (severity.value && severity.value!==e.severity)) return false;
@@ -1617,17 +1667,19 @@ function eventHistory(go, refreshStatus) {
 				eventLabel(e),journal.categories[e.category],journal.severities[e.severity],endpoint(e.slot),endpoint(e.previous_slot)],query);
 		});
 		const size=legacy ? 10 : 20, pages=Math.max(1,Math.ceil(items.length/size));
-		page=Math.max(0,Math.min(page,pages-1));
+		if (mode!=='loading') page=Math.max(0,Math.min(page,pages-1));
 		const heading=legacy ? _('Recent events') : _('Events');
 		if (title.textContent!==heading) dom.content(title,text(heading));
 		results.update(items.length,rows.length);
-		tools.hidden=legacy || !rows.length;
-		search.hidden=!rows.length;
+		contextBar.hidden=!range;
+		tools.hidden=!!range || legacy || !rows.length;
+		search.hidden=!!range || !rows.length;
 		for (const el of advanced) el.hidden=legacy;
 		reset.disabled=!(query || (!legacy && (groups.value || category.value || severity.value || accessPoint || station)));
-		reload.hidden=['legacy','offline','stale'].includes(mode);
+		reload.hidden=['legacy','offline','stale'].includes(mode) || !!(range && range.instance!==data.instance);
 		reload.disabled=mode==='loading';
-		download.disabled=!rows.length || (mode!=='ready' && mode!=='legacy');
+		download.hidden=!!range;
+		download.disabled=!!range || !rows.length || (mode!=='ready' && mode!=='legacy');
 		actions.hidden=reload.hidden && download.disabled && !rows.length;
 		previous.disabled=!page;
 		next.disabled=page===pages-1;
@@ -1636,9 +1688,12 @@ function eventHistory(go, refreshStatus) {
 			E('option',{value:String(i)},[text((i+1)+' / '+pages)])));
 		position.value=String(page);
 		const visible=items.slice(page*size,page*size+size);
-		groups.node.hidden=legacy || !groups.active;
+		groups.node.hidden=!!range || legacy || !groups.active;
 		const extra=groups.active ? [_('Current AP group')] : [];
 		const headers=legacy ? [_('Time'),_('Device'),_('Event')] : [_('Time'),_('Event'),_('Access point'),...extra,_('Client'),''];
+		const empty = !range ? (rows.length ? _('No matching entries') : _('No events recorded yet')) :
+			missingCoverage() ? _('No matching events in the retained history.') :
+			range.partial ? _('No events for this AP so far this hour.') : _('No events for this AP during this hour.');
 		preserve(body,()=>dom.content(body,visible.length ? table(['#',...headers],visible.map((e,i)=>{
 			const n=page*size+i+1;
 			if (legacy) return [n,when(e),e.identity,e.slot && e.title==='WLAN deletion acknowledged but not saved' ?
@@ -1649,7 +1704,7 @@ function eventHistory(go, refreshStatus) {
 				context(_('Client'),e.client && text(alias(e.client))),
 				button(_('Details'),()=>details(e))];
 		}),_('Events'),visible.map(e=>e.sequence)) : rows.length || snapshot || legacy ?
-			E('p',{class:'pipit-empty'},[text(rows.length ? _('No matching entries') : _('No events recorded yet'))]) : []));
+			E('p',{class:'pipit-empty'},[text(empty)]) : []));
 	}
 	function confirmDownload() {
 		if (download.disabled) return;
@@ -1693,7 +1748,7 @@ function eventHistory(go, refreshStatus) {
 		clients.update([...aliases.values(),...macs]);
 	}
 	async function load() {
-		if (mode==='loading' || !journal.supported(data)) return;
+		if (mode==='loading' || !journal.supported(data) || (range && range.instance!==data.instance)) return;
 		clear('loading');
 		draw();
 		const version=revision;
@@ -1711,6 +1766,8 @@ function eventHistory(go, refreshStatus) {
 	function update(latest) {
 		const previous=data;
 		data=latest;
+		if (activePanel?.node.isConnected) activePanel.sync();
+		else activePanel=null;
 		const changed=previous?.instance && previous.instance!==data.instance;
 		const groupsChanged = groups.update(data);
 		const members = groups.active ? new Map(data.devices.map(a=>[a.identity,a])) : new Map();
@@ -1725,9 +1782,9 @@ function eventHistory(go, refreshStatus) {
 			clear('legacy');
 		} else if (!journal.supported(data)) {
 			clear('incomplete');
-		} else if (changed) {
+		} else if (changed || (range && range.instance!==data.instance)) {
 			clear('restart');
-			filters();
+			if (!range) filters();
 		} else if (['legacy','offline','stale'].includes(mode)) {
 			clear('idle');
 		} else if (mode==='ready') {
@@ -1739,7 +1796,7 @@ function eventHistory(go, refreshStatus) {
 	}
 	for (const field of [search,ap,client]) field.oninput=()=>{ page=0; draw(); };
 	category.onchange=severity.onchange=()=>{ page=0; draw(); };
-	return {node,update,
+	return {node,update,activityPanel,
 		get link() { return journal.supported(data) ? show : null; },
 		activate() { if (mode==='idle') load(); }
 	};
@@ -2215,7 +2272,7 @@ function roamingDiagnostics(loading,log,selectedCount,choose) {
 			[_('Access point'),...observationHeaders(trigger),''],[],_('AP or model'),_('No matching entries'),
 			items=>items.map(({ap,name,key,r})=>({
 				key:ap.identity+'/'+key,ap,search:[name,ap.model,ap.identity],
-				cells:()=>[name,...observationCells(r),button(_('Details'),()=>showDetails(ap,'observations',log.link))]
+				cells:()=>[name,...observationCells(r),button(_('Details'),()=>showDetails(ap,'observations',log))]
 			})),{groupColumn:1},'',true);
 	}
 	const triggers = reportList(88), neighbors = reportList(93);
@@ -2882,7 +2939,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 				return E('div', {}, [withDetail((r.radio === 1 ? '2.4' : '5')+' GHz '+_('CH')+' '+r.channel,
 					_('Clients')+' '+count+' / '+r.limit)]);
 			});
-			const actions = [button(_('Details'), () => showDetails(a,undefined,log.link))];
+			const actions = [button(_('Details'), () => showDetails(a,undefined,log))];
 			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments, ports)));
 			return {key:a.identity,ap:a,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
 				search:[a.name,a.identity,a.model,catalog.displayModel(a.model),a.source_ip], cells:[

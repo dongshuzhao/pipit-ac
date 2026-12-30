@@ -8,6 +8,7 @@ Use one repository named **pipit-ac** and release the controller and web app tog
 | [pipit-ac/src/session.hpp](../pipit-ac/src/session.hpp) | DTLS, control fragments, response cache and command queue |
 | [pipit-ac/src/events.hpp](../pipit-ac/src/events.hpp) | Decode vendor messages into station observations |
 | [pipit-ac/src/journal.hpp](../pipit-ac/src/journal.hpp) | Retain typed controller, AP and client events in RAM and render the requested rows |
+| [pipit-ac/src/activity.hpp](../pipit-ac/src/activity.hpp) | Summarize management connectivity by UTC hour for each adopted AP |
 | [pipit-ac/src/controller.hpp](../pipit-ac/src/controller.hpp) | Device state, station ownership, configuration and actions |
 | [pipit-ac/src/batch.hpp](../pipit-ac/src/batch.hpp) | Compare a projected draft with the adopted inventory without constructing AP commands |
 | [pipit-ac/src/control.hpp](../pipit-ac/src/control.hpp) | Bounded local requests, replies and watch queues |
@@ -72,6 +73,7 @@ Use `pipit-ctl events [LIMIT [CURSOR]]`, the [OpenWrt read method](openwrt.md#op
 | `events` | Read **newest first**. Deduplicate retries by instance and journal `sequence`. Use sequence for ordering even when several rows have the same time or the clock changes. |
 | `next` | Pass this opaque string back as `cursor` for the next page. Stop when empty. Readers hold their own cursors. The server keeps no per-reader snapshot. |
 | `gap`, `lost` | Older records in this snapshot have been overwritten. Mark the read incomplete. The count covers the missing tail of the requested range. Do not add it across pages. Surviving rows are still returned. |
+| `evicted_through` | Maximum Unix second among overwritten records, initially zero. Use the first page for the snapshot cutoff. It covers the whole journal, so it cannot identify which AP lost events. |
 | `stale` | A cursor belongs to another controller instance. There are no rows or continuation. Discard the partial result and start again. Malformed parameters return an error. |
 
 Paged rows add a stable `code`, `category`, `severity` and journal `sequence` to the recent fields. Use structured fields for filtering. Where available they include `ap`, `client`, `slot`, `previous_ap`, `previous_slot`, `reason`, `driver`, `operation`, `result_code` or `rssi`. Identifiers are private. Names, SSIDs, raw packets, error strings and credentials are excluded.
@@ -81,9 +83,19 @@ Paged rows add a stable `code`, `category`, `severity` and journal `sequence` to
 - `client.departure`, `client.expired`, `client.invalidated` and `client.unmapped` distinguish a reported leave from three local reasons for ending a binding. Display grace adds no second departure. `signal.weak` records entry into a warning condition.
 - `admission.allowed` and `admission.refused` describe controller decisions for decoded single-link requests on managed drivers. A refusal can reflect a temporary block, controller list, WLAN list or schedule. An approval does not prove connection, and a refusal does not establish an authentication failure. A cached retry adds a decision only if it changes. Aggregate statistics create no individual records.
 
-[LuCI Events](openwrt.md#event-history) follows one cursor chain on demand. It checks sequence continuity, ignores identical overlaps and rejects conflicting duplicates. All event links share this snapshot. A complete download includes `complete: true`, `instance`, `snapshot` and the newest-first `events` array. A gap leaves the validated prefix visible with downloading disabled. A restart invalidates any pending read or confirmation. The browser keeps no additional history across page loads.
+[LuCI Events](openwrt.md#event-history) follows one cursor chain on demand. It checks sequence continuity, ignores identical overlaps and rejects conflicting duplicates. Ordinary event links share this snapshot. Selecting an hour in Activity starts a fresh traversal. A complete download includes `complete: true`, `instance`, `snapshot` and the newest-first `events` array. A gap leaves the validated prefix visible with downloading disabled. A restart invalidates any pending read or confirmation. The browser keeps no additional history across page loads.
 
 The [association stream](#association-stream) has its own sequence and eligibility rules. Reading history never advances that sequence. Use the stream and current snapshot for ownership, since the journal can omit refreshes, expire or wrap.
+
+## AP activity
+
+Read one adopted AP through `pipit-ctl activity AP`, [rpcd](openwrt.md#ap-activity) or the local socket with `{"method":"activity","identity":"AP"}`. Use the exact identity from status. The response identifies `instance` and `identity` and supplies Unix seconds `start` and `as_of`. The 336 `hours` are oldest first. Entry `i` covers `[start + 3600*i, start + 3600*(i+1))`. The next hour is partial. `current` summarizes its observed prefix and `now` reports the instantaneous state. An initial partial hour can therefore be unknown while the AP is connected. Reads project a pending boundary on a copy. They never advance tracking or cause AP traffic.
+
+The one-second controller tick samples each adopted AP. Session transitions also update the summary, including a close and a new Run between ticks. A current session that has reached Run counts as `connected`, including Probe. No such session counts as `offline` while tracking is active. Both states in one covered hour give `interrupted`. The existing 120-second session freshness limit applies. This measures controller state. A physical link failure may precede detection.
+
+`unknown` takes precedence after a missing steady tick, a clock discontinuity or Discovery only. Wall and steady times have one-second resolution. A backwards step resets the window. A clock before 2024 is unavailable. Tracking can resume at the next fully observed UTC boundary. A restart loses all history and forgetting an AP discards its window. No journal rows, traffic samples or browser requests are needed to retain an idle hour.
+
+The fixed ring uses two bits per completed hour (84 bytes). With two clock readings, current and last states and alignment, the native ARM64 fixture measures 104 bytes per AP, at most 53,248 bytes (52 KiB) across 512 AP entries including pending entries. The journal adds one shared 8-byte eviction cutoff. Together the activity summaries, 57,344 bytes of journal rows and 24 bytes of journal bookkeeping use 110,616 bytes at this limit. These figures exclude allocator overhead and temporary response buffers. Neither the routine status reply nor any state file carries the series. Enabling rate history persistence has no effect on it.
 
 ## Association stream
 

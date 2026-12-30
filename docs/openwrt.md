@@ -109,6 +109,7 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 ## Operations
 
 - `pipit-ctl status` and `ubus call pipit status` include APs, sessions, stations, counters, the latest 40 events and a journal summary.
+- `pipit-ctl activity AP` and `ubus call pipit activity '{"identity":"AP"}'` read one [adopted AP’s hourly connectivity](#ap-activity). Replace `AP` with its exact identity from status.
 - `pipit-ctl events` and `ubus call pipit events '{"limit":64}'` read the newest page of the shared [event journal](architecture.md#event-journal). To continue, pass the returned `next` as `pipit-ctl events 64 "$cursor"` or the rpcd `cursor` field. The same read permission as status suffices. Stop on an empty `next`. Check `gap` and `stale` before treating a read as complete. Only 1,024 events fit, and a restart empties the journal.
 - `pipit-ctl watch` subscribes to [association changes](architecture.md#association-stream) locally. Keep its output private.
 - `pipit-ctl associations` returns [mapped joins](architecture.md). Status and downloaded events contain device identifiers.
@@ -169,6 +170,23 @@ Use this fictional example only in a loopback fixture. Omitted sections in a com
 
 Each entry in `targets` indexes a comparison in `plans` using its zero-based `plan` value. Unselected adopted APs without changes are listed in `unaffected`. Review all targets and check `blocked`. The result is private and has no apply token. Run [E48](testing.md#batch-configuration-review) for a self-contained demonstration.
 
+## AP activity
+
+Open **Access points → Details → Activity** on an adopted AP. Monitoring users and administrators can read the same history. Use **Refresh activity** to update the snapshot. The controller tracks management sessions even when LuCI is closed. The first line shows the observation time and current connection state. The current hour is still partial and appears separately.
+
+Each cell shows the starting hour in UTC and a symbol. The 14-day window contains 336 completed hours and can begin or end partway through a calendar day. Focus or point to a cell for the exact interval. The start is included and the end is excluded.
+
+| Symbol | Meaning |
+| --- | --- |
+| ✓ | Connected throughout. A fresh management session had reached Run, including in Probe. |
+| ! | Interrupted. The controller observed both connected and offline states. |
+| × | Offline throughout. No active management session reached Run during this covered hour. |
+| ? | Unknown. Part or all of the hour lacks coverage, including time before adoption, a restart, a clock gap or Discovery only. |
+
+Tab to the grid. Left and Right move one hour, Up and Down move a day, and Home and End select the oldest and newest completed hours. Enter or Space opens **Events** for that AP and hour. A quiet WLAN has no bearing on these states. The view cannot establish physical link uptime, forwarding or client service.
+
+An hour opens a fresh journal snapshot filtered by the exact AP, including both ends of moves. Times in this view use UTC. If events may have expired or coverage is unknown, review any retained rows and the warning. A covered hour with no matching events has its own message. **Return to event list** restores your usual filters and page within the new snapshot. Full downloads are available only from the ordinary list. [Hourly summaries](architecture.md#ap-activity) can outlast the shared journal. Both are lost on controller restart.
+
 ## Event history
 
 Open **Events** to read up to 1,024 records from the [RAM journal](architecture.md#event-journal), newest first across all categories. The read-only monitoring role can use this page. Each request reads at most 64 records. A normal status poll only checks for changes using the existing status response. Choose **Refresh history** to bring in newer events. Until then, pages and filters stay on the same snapshot.
@@ -191,7 +209,7 @@ Pipit uses a new service, configuration namespace and state directory. Stop and 
 
 The read-only `port_preview` method is reserved for administrators alongside **Manage**. It grants no UCI permissions. LuCI sends pending choices directly to the comparison and never loads the optional CLI draft package.
 
-For monitoring, grant only read access to the rpcd group `luci-app-pipit`. It includes station addresses, SSIDs, aliases, events and wireless traffic reports. It grants no UCI access. Administrators need read and write access to both `luci-app-pipit` and `pipit-settings`. Even read access to `pipit-settings` exposes wireless keys. Check other grants including wildcard and generic UCI access before delegating monitoring.
+For monitoring, grant only read access to the rpcd group `luci-app-pipit`. It includes station addresses, SSIDs, aliases, AP activity, events and wireless traffic reports. It grants no UCI access. Administrators need read and write access to both `luci-app-pipit` and `pipit-settings`. Even read access to `pipit-settings` exposes wireless keys. Check other grants including wildcard and generic UCI access before delegating monitoring.
 
 The packaged service restricts the configuration file to mode 0600 and its state directory to 0700. System upgrade backups can contain Wi-Fi keys, the controller private key, AP identities and client aliases. Store backups encrypted with restricted access. Keep diagnostic databases, status snapshots and event exports out of public reports.
 

@@ -14,6 +14,7 @@ Pipit is a small, self-hosted Wi-Fi access point controller for Linux and OpenWr
 - Discover APs, inspect reported firmware and preview per-device configuration.
 - Organize adopted APs in [local groups](docs/openwrt.md#ap-groups) and filter inventory and client views without changing Wi-Fi settings.
 - [Review shared changes](docs/openwrt.md#batch-configuration-review) for a group or individual APs, see other affected APs and check partial reload results.
+- Check [14 days of hourly AP connectivity](docs/openwrt.md#ap-activity) and open the retained events for a particular AP and hour.
 - Assign reusable WLAN profiles by AP and band. Configure SSIDs, client limits, VLAN IDs and PSK settings. Modern mode also encodes experimental WPA2/WPA3 mixed mode.
 - Inspect station associations, signal, link rates, traffic reports and IPv4/IPv6 addresses.
 - Use [Roaming](docs/openwrt.md#roaming) to check 802.11k/v/r compatibility locally and see recent client moves. Expand diagnostics for per-network limits and radio reports.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "activity.hpp"
 #include "ap-groups.hpp"
 #include "capabilities.hpp"
 #include "ethernet.hpp"
@@ -61,11 +62,12 @@ struct AP : APSettings {
   string led;
   long last = nowSec();
   unique_ptr<Session> session;
+  APActivity activity;
   shared_ptr<ReloadProgress> lastReload;
   J lastFailure;
   unsigned attempts = 0, failures = 0, timeouts = 0;
 
-  void closeSession(const char *reason) {
+  void closeSession(const char *reason, time_t wall = time(nullptr), long now = nowSec()) {
     if (session && !session->handshake.complete) {
       auto &h = session->handshake;
       h.finish(reason);
@@ -75,11 +77,17 @@ struct AP : APSettings {
       if (string(h.failure) == "timeout") ++timeouts;
     }
     if (session && (session->handshake.complete || online())) clearAddresses();
+    if (adopted && session && session->started)
+      activity.observe(wall, now, APActivity::Offline);
     session.reset();
   }
   bool online() const { return session && session->ready(); }
   bool currentSession(long sampled) const {
     return online() && session->last && sampled >= session->last && sampled - session->last <= 120;
+  }
+  APActivity::State management(long now, bool passive) const {
+    if (passive) return APActivity::Unknown;
+    return currentSession(now) && session->started ? APActivity::Connected : APActivity::Offline;
   }
   J portInventory(long sampled, bool passive) const {
     const bool fresh = hints[latest].fresh(sampled);
@@ -817,7 +825,7 @@ struct Controller {
 
   J batchReview(const J &draft, time_t wall) const;
 
-  void reload(Config next, time_t wall = time(nullptr)) {
+  void reload(Config next, time_t wall = time(nullptr), long sampled = nowSec()) {
     const int current = Window::current(wall);
     require(cfg.ipv6 == next.ipv6, "Restart to change IPv6 transport");
     require(cfg.device == next.device, "Restart to change device");
@@ -889,6 +897,7 @@ struct Controller {
       history.dirty = true;
       history.error = !history.persistent && unlink(history.path.c_str()) && errno != ENOENT;
     }
+    const bool trackingChanged = cfg.discoveryOnly != next.discoveryOnly;
     cfg = move(next);
     for (auto &[id, a] : aps)
       if (a.adopted && (!a.session || a.session->q.empty())) {
@@ -901,6 +910,9 @@ struct Controller {
         a.clearAddresses();
         invalidate(id);
       }
+    if (trackingChanged)
+      for (auto &[id, a] : aps)
+        if (a.adopted) a.activity.observe(wall, sampled, a.management(sampled, cfg.discoveryOnly));
     ++reloadRevision;
     for (auto &[id, row] : progress) {
       auto &last = aps.at(id).lastReload;
@@ -994,10 +1006,22 @@ struct Controller {
                  ? Source::Match : Source::Elsewhere;
     }
   };
-  J call(const J &r, time_t wall = time(nullptr)) {
+  J call(const J &r, time_t wall = time(nullptr), long sampled = nowSec()) {
     string op = val(r, "method");
     if (op == "events")
       return journal.page(r, instance);
+    if (op == "activity") {
+      require(r.size() == 2 && r.contains("identity") && r.at("identity").is_string(),
+              "Expected one AP identity");
+      const auto &id = r.at("identity").get_ref<const string &>();
+      const auto it = aps.find(id);
+      require(it != aps.end() && it->second.adopted, "Expected an adopted AP");
+      const auto &a = it->second;
+      auto result = a.activity.report(wall, sampled, a.management(sampled, cfg.discoveryOnly));
+      result["instance"] = instance;
+      result["identity"] = id;
+      return result;
+    }
     string id = val(r, "identity"), v = val(r, "value");
     if (op == "status")
       return status(nullptr, 0, wall);
@@ -1135,6 +1159,7 @@ struct Controller {
       commit<APSettings>(a, move(next));
       if (a.session) a.clearAddresses();
       a.session.reset();
+      a.activity.observe(wall, sampled, cfg.discoveryOnly ? APActivity::Unknown : APActivity::Offline);
       invalidate(id);
     } else {
       require(a.adopted, "AP not adopted");
@@ -1148,6 +1173,7 @@ struct Controller {
       else if (op == "forget" && v == id) {
         commit<APSettings>(a, APSettings{});
         apGroups.members.erase(id);
+        a.activity = {};
         a.lastReload.reset();
         invalidate(id);
         a.session.reset();
@@ -1353,7 +1379,8 @@ struct Controller {
       changed(move(data));
     }
   }
-  void control(const string &id, const string &packet, time_t wall = time(nullptr)) {
+  void control(const string &id, const string &packet, time_t wall = time(nullptr),
+               long sampled = nowSec()) {
     auto &a = aps.at(id);
     auto &s = *a.session;
     auto m = s.assemble(packet);
@@ -1392,6 +1419,7 @@ struct Controller {
     if (t == 18) {
       s.q.clear();
       s.last = 0;
+      a.activity.observe(wall, sampled, APActivity::Offline);
       invalidate(id);
       return;
     }
@@ -1527,6 +1555,7 @@ struct Controller {
       a.scheduleRetry = 0;
       s.phase = "run";
       s.started = true;
+      a.activity.observe(wall, sampled, APActivity::Connected);
       journal.add(Log::Joined, id, {}, {}, a.driver == "modern" ? Log::Modern :
                   a.driver == "legacy" ? Log::Legacy : Log::Probe);
       if (a.driver == "probe") {
@@ -1690,7 +1719,7 @@ struct Controller {
     // Retire idle owners before scheduled actions or retries can transmit.
     for (auto &[id, a] : aps)
       if (a.session && (!a.session->last || now - a.session->last > 120)) {
-        a.closeSession("timeout");
+        a.closeSession("timeout", wall, now);
         invalidate(id);
         journal.add(Log::Closed, id);
       }
@@ -1710,13 +1739,14 @@ struct Controller {
           if (previous != "timed_out" && a.session->result == "timed_out")
             commandFailure(it->first, *a.session);
         } catch (...) {
-          a.closeSession("handshake");
+          a.closeSession("handshake", wall, now);
         }
         if (!a.session) {
           invalidate(it->first);
           journal.add(Log::Closed, it->first);
         }
       }
+      if (a.adopted) a.activity.observe(wall, now, a.management(now, cfg.discoveryOnly));
       ++it;
     }
     for (auto it = clients.begin(); it != clients.end();) {

@@ -228,7 +228,7 @@ const nativeUI = {
 const data = {discovery_only:false, devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
-let actionError,notification,previewOverride,eventRequest;
+let actionError,notification,previewOverride,eventRequest,activityRequest;
 let portRequest,groupRequest;
 let batchRequest, pendingEdits=[], savedHook;
 const batchCalls=[];
@@ -241,6 +241,7 @@ function batchResponse(data,selection,plans) {
 }
 const portCalls=[];
 const eventCalls=[];
+const activityCalls=[];
 const rpc = {declare(spec) {
 	return async (...args) => {
 		if (spec.object === 'uci' && args[0]==='network') {
@@ -263,6 +264,13 @@ const rpc = {declare(spec) {
 			statusReads++;
 			if (statusOverride instanceof Error) throw statusOverride;
 			return statusOverride ?? data;
+		}
+		if (spec.method==='activity') {
+			assert.equal(spec.object,'pipit');
+			assert.deepEqual(spec.params,['identity']);
+			assert(spec.reject);
+			activityCalls.push(args);
+			return activityRequest(...args);
 		}
 		if (spec.method==='events') {
 			eventCalls.push(args);
@@ -304,11 +312,14 @@ const schedule = (fn, delay) => {
 };
 let dialogLanguage = new Map();
 const mockDocument={createTextNode: s => s, createDocumentFragment: () => E('fragment')};
-const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','journal','batch','view','rpc','ui','form','E','document','Node','_','poll','dom','L','URL',
-	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,journal,batch,{extend: v => v}, rpc,
+const dom={content(el,content){ el.children=Array.isArray(content) ? content : [content]; }};
+const activity = new Function('baseclass','rpc','dom','E','document','_',
+	fs.readFileSync(resourceRoot+'pipit/activity.js','utf8'))({extend:v=>v},rpc,dom,E,mockDocument,s=>dialogLanguage.get(s) ?? s);
+const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','journal','activity','batch','view','rpc','ui','form','E','document','Node','_','poll','dom','L','URL',
+	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,journal,activity,batch,{extend: v => v}, rpc,
 	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modalTitle=title; modal = children[0]; }, hideModal(){closes++;}, addNotification(_,msg){notification=msg.textContent;}},
 	form, E, mockDocument, Element, s => dialogLanguage.get(s) ?? s, poll,
-	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }},
+	dom,
 	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path},urls);
 const trigger={element:88,radio:1,age:119,station_rows:7,with_neighbors:1,observations:3,
 	source_match:4,source_elsewhere:1,source_unknown:2,
@@ -1325,7 +1336,7 @@ async function testRoaming(monitor) {
 	const acl=JSON.parse(fs.readFileSync('luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json'));
 	assert(!acl['luci-app-pipit'].read.uci);
 	assert(!acl['luci-app-pipit'].read.ubus.pipit.includes('action'));
-	assert.deepEqual(acl['luci-app-pipit'].read.ubus.pipit,['status','associations','events']);
+	assert.deepEqual(acl['luci-app-pipit'].read.ubus.pipit,['status','associations','events','activity']);
 	assert.deepEqual(acl['luci-app-pipit'].write.ubus.pipit,['action','port_preview']);
 	assert.deepEqual(acl['pipit-settings'].read.uci,['pipit']);
 	assert.deepEqual(acl['pipit-settings'].write.ubus.pipit,['batch_review']);
@@ -2687,6 +2698,7 @@ async function testRoaming(monitor) {
 		}
 	}
 	await testJournal();
+	await testActivity();
 	await testAPSetup();
 	await testAPGroups();
 	await testBatchReview();
@@ -3330,6 +3342,215 @@ async function testAPSetup() {
 	assert(!/\b(?:href|on\w+)=|url\(|<(?:script|image|foreignObject|use)\b/i.test(svg));
 }
 
+async function testActivity() {
+	const flush=()=>new Promise(resolve=>setImmediate(resolve));
+	const a='02:00:00:00:00:0a', b='02:00:00:00:00:0b';
+	const ap=(identity,name,ap_group)=>({identity,name,ap_group,status:'adopted',connected:false,
+		driver:'probe',profiles:['default'],stations:[]});
+	const devices=[ap(a,'Hall','default'),ap(b,'Studio','g1')];
+	const start=Date.UTC(2026,0,1)/1000, current=start+336*3600, last=current-3600;
+	const hours=[...Array(333).fill('unknown'),'offline','connected','interrupted'];
+	const page={instance:'first',identity:a,start,as_of:current+120,hours,
+		now:'offline',current:'offline',extra:'discard-this'};
+	function row(sequence) {
+		const item={sequence,ap:a,identity:a,title:'Event',category:'ap',code:'ap.joined',severity:'info',
+			time:sequence===1 ? last : current-1};
+		if (sequence===22) Object.assign(item,{category:'client',code:'client.move',ap:b,previous_ap:a,
+			slot:'radio1_wlan1',previous_slot:'radio2_wlan1',client:'station'});
+		if (sequence===23) item.time=current;
+		if (sequence===24) item.time=last-1;
+		if (sequence>24) item.ap=item.identity=b;
+		return item;
+	}
+	function journalData(newest=47,evicted_through=0) {
+		const retained=Math.min(1024,newest);
+		const journal={newest,capacity:1024,retained,oldest:newest-retained+1,evicted:newest-retained};
+		statusOverride={devices,discovery_only:false,instance:page.instance,ap_groups:[{id:'g1',name:'Upstairs'}],
+			journal,events:[{title:'unfiltered fallback',time:last,identity:b}]};
+		eventRequest=(limit,token)=>{
+			const offset=Number(token);
+			assert.equal(limit,64);
+			return {...journal,evicted_through,instance:page.instance,snapshot:newest,gap:false,lost:0,stale:false,
+				next:retained>offset+64 ? String(offset+64) : '',
+				events:Array.from({length:Math.min(64,retained-offset)},(_,i)=>row(newest-offset-i))};
+		};
+	}
+	for (const lang of ['en','zh_Hans','zh_Hant']) {
+		admin=lang==='zh_Hans';
+		if (lang!=='en') {
+			const po=fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
+			dialogLanguage=new Map([...po.matchAll(/^msgid "(.+)"\nmsgstr "(.+)"$/gm)].map(m=>[m[1],m[2]]));
+		}
+		const t=s=>dialogLanguage.get(s) ?? s;
+		journalData();
+		activityRequest=()=>page;
+		const tree=await view.render(), live=polls.at(-1);
+		const find=id=>[...tree.walk()].find(n=>n.id==='pipit-'+id);
+		const tab=id=>find('tab-'+id).click(), events=find('panel-events'), list=find('panel-aps');
+		const effects=()=>[actionCalls,saves,applies,downloads.length,configReads,portCalls.length,batchCalls.length];
+		const before=effects();
+		const sequences=()=>events.querySelectorAll('tr').slice(1).map(n=>Number(n['data-row-key']));
+		const field=label=>[...events.walk()].find(n=>n['aria-label']===t(label));
+		const search=field('Search events'), group=field('AP group'), category=field('Event category');
+		const next=events.button(t('Next')), back=events.button(t('Return to event list'));
+		const open=async()=>{
+			tab('aps');
+			const reads=activityCalls.length;
+			list.button(t('Details')).click();
+			const lastTab=dialogTabs().at(-1);
+			assert.equal(lastTab.textContent,t('Activity'));
+			assert.equal(activityCalls.length,reads);
+			lastTab.click();
+			await flush();
+			assert.deepEqual(activityCalls.slice(reads),[[a]]);
+			return dialogPanes().at(-1);
+		};
+		const cells=pane=>pane.querySelectorAll('button').filter(n=>n['data-state']);
+		const select=async i=>{ cells(await open()).at(i).click(); await flush(); };
+		tab('events');
+		await flush();
+		search.value='Studio';
+		search.oninput();
+		for (const [field,value] of [[group,'g1'],[category,'ap']]) {
+			field.value=value;
+			field.onchange();
+		}
+		next.click();
+		assert.deepEqual(sequences(),[27,26,25]);
+		const requestCount=eventCalls.length;
+		const pane=await open(), buttons=cells(pane);
+		assert.equal(buttons.length,336);
+		assert(pane.textContent.includes(t('As of %s').replace('%s','2026-01-15 00:02:00 UTC')));
+		assert.equal(buttons.filter(b=>b.tabIndex===0).length,1);
+		assert.equal(buttons[0].tabIndex,-1);
+		const latest=buttons.find(el=>el['data-state']==='interrupted');
+		assert.equal(latest.tabIndex,0);
+		assert.equal(latest.textContent,'23!');
+		assert(latest['aria-label'].includes('2026-01-14 23:00 – 2026-01-15 00:00 UTC'));
+		assert(buttons.some(el=>el.title.includes('2026-01-01 00:00 – 01:00 UTC')));
+		for (const label of ['Connected throughout','Interrupted','Offline throughout','Unknown',
+			'Current hour (partial)','Offline so far','Refresh activity']) assert(pane.textContent.includes(t(label)));
+		assert(!pane.textContent.includes(page.extra));
+		assert.equal(new Set(buttons.map(n=>n.textContent.slice(-1))).size,4);
+		const activityCount=activityCalls.length;
+		await live.fn();
+		dialogTabs()[0].click();
+		dialogTabs().at(-1).click();
+		assert.equal(activityCalls.length,activityCount);
+		assert.equal(eventCalls.length,requestCount);
+		const key=(button,key)=>{
+			let prevented=false;
+			button.keydown({key,preventDefault(){prevented=true;}});
+			assert(prevented);
+			const active=buttons.filter(n=>n.tabIndex===0);
+			assert.equal(active.length,1);
+			assert(active[0].focused && pane.textContent.includes(active[0].title));
+			return active[0];
+		};
+		assert.equal(key(key(latest,'ArrowLeft'),'ArrowRight'),latest);
+		assert.equal(key(key(latest,'ArrowDown'),'ArrowUp'),latest);
+		assert.equal(key(key(latest,'Home'),'End'),latest);
+		latest.click();
+		await flush();
+		assert.equal(eventCalls.length,requestCount+1);
+		assert(!events.hidden && search.hidden && back.focused);
+		assert(events.textContent.includes('2026-01-14 23:00 – 2026-01-15 00:00 UTC'));
+		assert(events.textContent.includes('Hall') && events.textContent.includes('Upstairs'));
+		assert.deepEqual(sequences(),Array.from({length:20},(_,i)=>22-i));
+		assert(events.button(t('Download events')).disabled);
+		next.click();
+		assert.deepEqual(sequences(),[2,1]);
+		back.click();
+		assert.deepEqual(sequences(),[27,26,25]);
+		assert(!search.hidden && search.focused && group.value==='g1' && category.value==='ap' && search.value==='Studio');
+		// Newest date first, 00 through 23 in each UTC day.
+		await select(21);
+		assert(events.textContent.includes(t('No events for this AP during this hour.')));
+		await select(20);
+		assert(events.textContent.includes(t('Coverage is unknown. Only retained events can be shown.')));
+		assert(!events.textContent.includes(t('No events for this AP during this hour.')));
+		(await open()).querySelectorAll('button').find(n=>n.class.includes('pipit-current-hour')).click();
+		await flush();
+		assert.deepEqual(sequences(),[23]);
+		assert(events.textContent.includes(t('Current hour (partial)')));
+		journalData(1025,last-7200);
+		await live.fn();
+		const reads=eventCalls.length;
+		await select(21);
+		assert.equal(eventCalls.length,reads+16);
+		assert(events.textContent.includes(t('Older events have expired. Events for this hour may be missing.')));
+		assert(events.textContent.includes(t('No matching events in the retained history.')));
+		await select(22);
+		assert.deepEqual(sequences(),[24]);
+		assert(!events.textContent.includes(t('Older events have expired. Events for this hour may be missing.')));
+		journalData(1025,null);
+		await select(21);
+		assert(events.textContent.includes(t('Coverage is unknown. Only retained events can be shown.')));
+		assert(!events.textContent.includes(t('No events for this AP during this hour.')));
+		const lateStart={...page,start:start+13*3600,as_of:page.as_of+13*3600};
+		activityRequest=()=>lateStart;
+		const offset=await open();
+		assert.equal(cells(offset).length,336);
+		assert.equal(offset.querySelectorAll('.pipit-hours').length,15);
+		assert.equal(offset.querySelectorAll('.pipit-hours').at(-1).children[13].textContent,'13?');
+		activityRequest=()=>page;
+		statusOverride={...statusOverride,journal:undefined};
+		await live.fn();
+		const noJournal=eventCalls.length;
+		await select(23);
+		assert.equal(eventCalls.length,noJournal);
+		assert(events.textContent.includes(t('Hourly events are unavailable. Check the controller and read permission.')));
+		assert(!events.textContent.includes('unfiltered fallback') && !events.querySelector('table'));
+		journalData();
+		await live.fn();
+		eventRequest=()=>{throw Error('denied');};
+		await select(23);
+		assert(events.textContent.includes(t('Hourly events are unavailable. Check the controller and read permission.')));
+		assert(!events.textContent.includes('unfiltered fallback') && !events.querySelector('table'));
+		for (const bad of [{identity:b},{instance:'second'},{hours:hours.slice(1)},{as_of:current-1},
+			{now:'interrupted'},{current:'connected'},{hours:[...hours.slice(1),'constructor']}]) {
+			activityRequest=()=>({...page,...bad});
+			const failed=await open();
+			assert(!cells(failed).length && failed.textContent.includes(t('Activity is unavailable. Check the adopted AP, controller clock and read permission, then refresh.')));
+		}
+		activityRequest=()=>{throw Error('denied');};
+		const empty=await open();
+		assert(!cells(empty).length);
+		activityRequest=()=>page;
+		await empty.button(t('Refresh activity')).click();
+		assert.equal(cells(empty).length,336);
+		const old=cells(empty)[0];
+		let resolve;
+		activityRequest=()=>new Promise(done=>{resolve=done;});
+		const late=empty.button(t('Refresh activity')).click();
+		statusOverride={...statusOverride,instance:'second'};
+		await live.fn();
+		resolve(page);
+		await late;
+		assert(!cells(empty).length && !events.querySelector('table'));
+		assert(events.textContent.includes(t('The controller restarted. Reopen Activity to select an hour from the new session.')));
+		const previous=eventCalls.length;
+		old.click();
+		assert.equal(eventCalls.length,previous);
+		journalData();
+		await live.fn();
+		activityRequest=()=>({...page,current:'unknown',now:'unknown'});
+		const pending=await open();
+		assert.equal(cells(pending).length,336);
+		statusOverride={...statusOverride,devices:[{...devices[0],status:'pending'}]};
+		await live.fn();
+		assert(!cells(pending).length);
+		list.button(t('Details')).click();
+		assert(!dialogTabs().some(n=>n.textContent===t('Activity')));
+		assert.deepEqual(effects(),before);
+		dialogLanguage.clear();
+	}
+	const css=fs.readFileSync(resourceRoot+'pipit/dashboard.css','utf8');
+	for (const n of [6,12,24]) assert(css.includes('repeat('+n+',minmax(0,1fr))'));
+	assert(css.includes('.pipit-hours button.pipit-hour:focus-visible'));
+	admin=true;
+}
+
 // The oldest page holds all the interesting records. Sequence, not wall time,
 // selects their order. The recent view deliberately has no codes.
 async function testJournal() {
@@ -3692,7 +3913,7 @@ for (const lang of ['zh_Hans','zh_Hant']) {
 	assert(translations.has('AP Controller'));
 	assert(catalog.includes('msgid "Roaming"\nmsgstr "'+(lang==='zh_Hans'?'漫游':'漫遊')+'"'));
 	assert(catalog.includes('msgid "Channel planner"\nmsgstr "'+(lang==='zh_Hans'?'信道规划':'頻道規劃')+'"'));
-	for (const path of [file,resourceRoot+'pipit/policy.js',resourceRoot+'pipit/journal.js']) {
+	for (const path of [file,resourceRoot+'pipit/policy.js',resourceRoot+'pipit/journal.js',resourceRoot+'pipit/activity.js']) {
 		for (const [,key] of fs.readFileSync(path,'utf8').matchAll(/_\('([^']+)'\)/g))
 			assert(translations.has(key),'Missing translation for '+key);
 	}

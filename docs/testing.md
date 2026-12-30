@@ -625,6 +625,22 @@ Run `make -j1 test-churn` in a disposable Linux environment with IPv4 and IPv6 l
 
 The ordinary native tests separately replay a captured synthetic ClientHello against a running daemon and verify that the session and client generation survive. Status summaries expose `address_family` (4, 6 or null), `shared_address` for duplicate displayed IPs and a numeric `session` only while connected. Session numbers are local to one controller instance. A unique displayed address cannot rule out a second discovery hint. No raw addresses are exported by these fields.
 
+### AP activity
+
+Run E49 from a full checkout with `make -j1 test-activity`. Expect `AP activity passed` and the [retained memory cost](architecture.md#ap-activity). The in-memory controller uses synthetic UTC and steady seconds. The first AP reaches Run, stays online through one hour and disconnects and rejoins within the next. The other stays offline. Check timeout, missing ticks, Discovery only, restart, forgetting an AP, expiry of the oldest hour and journal rollover. No host clock changes or physical APs are needed.
+
+`make -j1 test` also checks the socket, CLI, rpcd and lab reader. The LuCI fixture exercises **Access points → Details → Activity** in English and both Chinese translations with both roles. It checks the partial hour, all four labels, date boundaries, keyboard movement, matching either end of an AP move, pagination, returning to the previous filters, eviction and missing or late replies. Ordinary polling should make no activity requests.
+
+Keep raw replies private. For an authorized local observation, pass the exact adopted AP identity in `AP`. Run the following where the CLI and host tools are available, or pipe the controller CLI output privately to a host with the lab kit.
+
+```sh
+pipit-ctl activity "$AP" | node tools/lab.js activity
+```
+
+The lab reader accepts one reply up to 8 KiB. Expect `completed` totals adding to 336 plus `partial` and `now`. It omits identifiers, timestamps and the series. Unsupported data yields `unsupported` and exit code 2.
+
+For a separately authorized manual check, compare the controller session with [Activity](openwrt.md#ap-activity) across a UTC boundary. Pause browser polling and leave the WLAN idle. Resume and refresh. Compare any naturally observed session transition with the selected hour and its retained events. Check a narrow phone and desktop in light and dark themes, with keyboard focus visible and every state readable without color. Record unknown coverage separately. Do not disrupt the AP to generate an event.
+
 ### Shared event journal
 
 `make -j1 test` exercises the [read API](architecture.md#event-journal) through the controller socket, CLI and rpcd helper. The Probe test alternates temporary blocks and removals, reads 16 pages, inserts record 1,025 and checks partial and complete eviction of unread rows. It checks repeated cursors, invalid arguments, a restart, default storage, the 40-entry status view and an unchanged association snapshot. Managed simulations compare decoded events, retries and policy changes with the journal. The ACL fixture checks the read permission separately from actions.
@@ -641,7 +657,7 @@ The summary includes page counts, selected transitions and gap indicators. It om
 
 `make -j1 test-churn` alternates a client between two in-memory AP sessions until all retained rows contain both bindings. It prints the record size, ring size, fixed bookkeeping, serialized page length, string capacity and recent array length. It also checks that a stale departure, expiry and the end of display grace do not produce duplicate leaves.
 
-An ARM64 musl build with OpenWrt GCC 14.3 under user-mode emulation measured the following sizes. Allocator headers, stack space, sockets, the separate CLI or rpcd process and other controller data are excluded.
+An ARM64 musl build with OpenWrt GCC 14.3 under user-mode emulation measured the following sizes before the [AP activity](#ap-activity) change. Current builds add one 8-byte eviction timestamp per journal and include its value in each page. The record count, row layout and page limit stay the same. Allocator headers, stack space, sockets, the separate CLI or rpcd process and other controller data are excluded.
 
 | Item | Bytes |
 | --- | ---: |

@@ -207,6 +207,26 @@ function journalSummary(j) {
       j.oldest!==(j.retained?j.evicted+1:0)) return null;
   return {capacity:j.capacity,retained:j.retained,evicted:j.evicted};
 }
+// Only report state totals. Exclude identity, instance, absolute times
+// and the time series itself from the shareable result.
+const activityLimit=8192;
+function activityPage(input) {
+  const bad={status:'unsupported'};
+  if (input.length>activityLimit) return bad;
+  let p;
+  try { p=JSON.parse(input); } catch { return bad; }
+  const completed={connected:0,interrupted:0,offline:0,unknown:0};
+  const state=s=>pick(s,Object.keys(completed));
+  if (typeof p?.identity!=='string' || !p.identity || typeof p.instance!=='string' || !p.instance || p.error ||
+      number(p.as_of)===null || p.as_of<1704067200 || p.as_of>=253402214400 ||
+      p.start!==(Math.floor(p.as_of/3600)-336)*3600 ||
+      !Array.isArray(p.hours) || p.hours.length!==336 || !p.hours.every(state) ||
+      !state(p.current) || !state(p.now) || p.now==='interrupted' ||
+      !(p.current==='unknown' || p.current===p.now || (p.current==='interrupted' && p.now!=='unknown'))) return bad;
+  for (const key of p.hours) completed[key]++;
+  return {status:'decoded',completed,partial:p.current,now:p.now};
+}
+
 const journalLimit=512+64*512;
 function journalPage(input) {
   const bad={status:'unsupported'};
@@ -1197,6 +1217,7 @@ async function main([cmd, arg, option, ...extra]) {
   const reply=cmd==='roam-reply' && require('./lab-reply');
   const btm=cmd==='roam-btm' && require('./lab-btm');
   const reader=cmd==='journal' && arg===undefined ? [journalPage,journalLimit] :
+    cmd==='activity' && arg===undefined ? [activityPage,activityLimit] :
     cmd==='roam-control' && arg==='r5010' && optionalBuild(option) ?
     [roamingControl,40,option] :
     cmd==='roam-join' && arg==='r5010' ? [roamingJoin,20] :
@@ -1267,8 +1288,8 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD, shared or reconcile) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | port-example (json or uci) | port-rehearsal (json or uci) (one, panel, blocked, rejoin or conflict) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js activity < activity.json | journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD, shared or reconcile) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | port-example (json or uci) | port-rehearsal (json or uci) (one, panel, blocked, rejoin or conflict) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });
-module.exports = { observer, journalPage, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingScope, roamingSetup, roamingRestore, roamingTrigger, roamingResult };
+module.exports = { observer, activityPage, journalPage, movements, prepareTrigger, replayStations, roamingControl, roamingJoin, roamingScope, roamingSetup, roamingRestore, roamingTrigger, roamingResult };

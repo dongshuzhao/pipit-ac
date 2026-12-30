@@ -952,6 +952,23 @@ try {
   assert.equal(snapshot.allowlist_active,true);
   assert.equal(snapshot.temporary_blocks,1);
   assert.equal(snapshot.journal,null);
+  const activity={identity:secret,instance:secret,start:1735689600,as_of:1735689600+336*3600+120,
+    hours:[...Array(330).fill('unknown'),'connected','connected','interrupted','offline','offline','offline'],
+    current:'interrupted',now:'connected',extra:secret};
+  const summarizeActivity=(input,ok=true)=>{
+    const result=run(['activity'],typeof input==='string'?input:JSON.stringify(input));
+    assert.equal(result.status,ok?0:2);
+    assert(!result.stdout.includes(secret) && !result.stdout.includes('1735689600'));
+    return JSON.parse(result.stdout);
+  };
+  assert.deepEqual(summarizeActivity(activity),{status:'decoded',partial:'interrupted',now:'connected',
+    completed:{connected:2,interrupted:1,offline:3,unknown:330}});
+  assert.equal(summarizeActivity({...activity,current:'unknown',now:'unknown'}).partial,'unknown');
+  for (const invalid of [{...activity,hours:activity.hours.slice(1)}, {...activity,start:0},
+    {...activity,current:'offline'}, {...activity,now:'interrupted'}, {...activity,now:'unknown'},
+    {...activity,hours:[...activity.hours.slice(1),'constructor']}, {...activity,now:secret},
+    {...activity,as_of:activity.as_of+3600}, JSON.stringify(activity).padEnd(8193),'{'])
+    assert.deepEqual(summarizeActivity(invalid,false),{status:'unsupported'});
   assert.equal(snapshot.roamingPreflight,null);
   const journal={capacity:1024,retained:1024,evicted:5,newest:1029,oldest:6};
   const journalState=observer()({...state,journal:{...journal,detail:secret}});

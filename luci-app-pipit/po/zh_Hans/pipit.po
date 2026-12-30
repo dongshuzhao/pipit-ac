@@ -2727,3 +2727,69 @@ msgstr "已停用或不在开放时段。请在启用时再检查。"
 
 msgid "These steps were still pending from an earlier reload."
 msgstr "这些步骤在上一次重新加载时尚未完成。"
+
+msgid "Activity"
+msgstr "活动"
+
+msgid "Return to event list"
+msgstr "返回事件列表"
+
+msgid "Current hour (partial)"
+msgstr "当前小时（尚未结束）"
+
+msgid "Older events have expired. Events for this hour may be missing."
+msgstr "较早的事件记录已过期。此小时的事件可能不完整。"
+
+msgid "Coverage is unknown. Only retained events can be shown."
+msgstr "记录是否完整尚不确定。仅显示仍保留的事件。"
+
+msgid "Hourly events are unavailable. Check the controller and read permission."
+msgstr "无法获取该小时的事件。请检查控制器和读取权限。"
+
+msgid "No matching events in the retained history."
+msgstr "保留的记录中没有匹配的事件。"
+
+msgid "No events for this AP so far this hour."
+msgstr "本小时内此 AP 暂无事件。"
+
+msgid "No events for this AP during this hour."
+msgstr "此 AP 在该小时内没有事件。"
+
+msgid "Connected throughout"
+msgstr "始终在线"
+
+msgid "Interrupted"
+msgstr "连接中断过"
+
+msgid "Offline throughout"
+msgstr "始终离线"
+
+msgid "Connected so far"
+msgstr "至今一直在线"
+
+msgid "Offline so far"
+msgstr "至今一直离线"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "14 days of management sessions. Missing coverage and time before tracking or restart are unknown."
+msgstr "显示最近 14 天 AP 与控制器的连接状态。记录缺失、开始跟踪前或控制器重启前的时段均标为未知。"
+
+msgid "Select an hour for AP events. The end time is excluded. Use left and right for hours, up and down for days."
+msgstr "选择一个小时查看 AP 事件，不含结束时刻。用左右方向键切换小时，上下方向键切换日期。"
+
+msgid "Refresh activity"
+msgstr "刷新活动"
+
+msgid "Activity is unavailable. Check the adopted AP, controller clock and read permission, then refresh."
+msgstr "无法获取活动记录。请确认 AP 已接管，并检查控制器时钟和读取权限后刷新。"
+
+msgid "Loading activity…"
+msgstr "正在加载活动记录…"
+
+msgid "As of %s"
+msgstr "截至 %s"
+
+msgid "The controller restarted. Reopen Activity to select an hour from the new session."
+msgstr "控制器已重启。请重新打开“活动”以选择本次运行中的时段。"

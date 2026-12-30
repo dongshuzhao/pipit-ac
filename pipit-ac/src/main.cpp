@@ -111,15 +111,18 @@ int client(vector<string> args, string path, bool rpc) {
     return output({{"status", J::object()},
             {"associations", J::object()},
             {"events", {{"limit", 0}, {"cursor", ""}}},
+            {"activity", {{"identity", ""}}},
             {"batch_review", {{"value", ""}}},
             {"port_preview", {{"identity", ""}, {"value", ""}}},
             {"action", {{"action", ""}, {"identity", ""}, {"value", ""}}}});
   J r;
   if (args[0] == "call") {
     cin >> r;
-    if (args.at(1) == "events" && r.is_object()) r.erase("ubus_rpc_session");
+    if ((args.at(1) == "events" || args.at(1) == "activity") && r.is_object())
+      r.erase("ubus_rpc_session");
     r["method"] = args.at(1) == "action" ? val(r, "action") : args.at(1);
     require(args[1] != "action" || val(r, "method") != "events", "Use the events method");
+    require(args[1] != "action" || val(r, "method") != "activity", "Use the activity method");
     require(args[1] != "action" || val(r, "method") != "port_preview", "Use the port_preview method");
     require(args[1] != "action" || val(r, "method") != "batch_review", "Use the batch_review method");
   } else if (args[0] == "batch_review") {
@@ -141,6 +144,9 @@ int client(vector<string> args, string path, bool rpc) {
     } else
       throw runtime_error("Usage: pipit-ctl port_preview AP [--config FILE | --uci]");
     r = {{"method", "port_preview"}, {"identity", args[1]}, {"value", move(draft)}};
+  } else if (args[0] == "activity") {
+    require(args.size() == 2, "Usage: pipit-ctl activity AP");
+    r = {{"method", "activity"}, {"identity", args[1]}};
   } else if (args[0] == "events") {
     require(args.size() <= 3, "Usage: pipit-ctl events [LIMIT [CURSOR]]");
     r = {{"method", "events"}};

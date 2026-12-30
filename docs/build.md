@@ -17,6 +17,8 @@ Run `make -j1 test-groups` for the [local AP group](testing.md#local-ap-groups) 
 
 Run `make -j1 test-batch` for the [batch configuration review](testing.md#batch-configuration-review) and mixed reload results. The full native suite also sends the LuCI projection through the CLI and rpcd helper on loopback.
 
+Run `make -j1 test-activity` for [hourly AP availability](testing.md#ap-activity). A synthetic clock exercises 14 days of history in memory. The full suite adds read-only CLI, rpcd, lab tool and LuCI checks.
+
 To run a standalone discovery listener on loopback, create an empty private directory and supply the JSON configuration directly.
 
 ```sh
