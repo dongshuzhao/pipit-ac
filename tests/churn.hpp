@@ -284,7 +284,11 @@ void run(const string &path) {
   left.send(ac, left.hello);
   require(!ac.aps.at(ids[0]).session && !ac.aps.at(ids[1]).session, "ambiguous admission");
   right.discover(ac, ids[1]);
+  auto &first = ac.aps.at(ids[0]);
+  first.discoveryPorts.add(byte1(2));
+  require(first.portInventory(nowSec(),false).at("discovery") == 2, "missing discovery port hint");
   ac.aps.at(ids[0]).hints[0].seen -= 121;
+  require(first.portInventory(nowSec(),false).at("count").is_null(), "expired discovery port hint");
   left.send(ac, left.hello);
   require(!ac.aps.at(ids[0]).session, "expired discovery admitted");
   map<string, unsigned> expected;
@@ -323,6 +327,12 @@ void run(const string &path) {
       if (i == 2) alternate.send(ac, p.hello);
       if (!p.delayed.empty()) p.send(ac, p.delayed);
       require(a.epoch == epoch && a.online() && !s.started, "stale flight accepted");
+      // Isolate lifetime from decoding (covered by the daemon fixtures).
+      // A new session, even at the old endpoint, starts without a count.
+      require(a.portInventory(nowSec(),false).at("count").is_null(), "inherited Ethernet count");
+      s.joinPorts.emplace().add(byte1(i));
+      require(a.portInventory(nowSec(),false).at("join") == i &&
+              a.portInventory(nowSec(),true).at("join").is_null(), "incorrect Ethernet session");
       p.send(ac, p.seal(msg(9, 1)));
       s.tick();
       require(s.q.size() == 1 && num(s.q.front(),16) == 1024, "missing WLAN");
@@ -369,12 +379,14 @@ void run(const string &path) {
     for (auto &[id, a] : ac.aps) {
       require(a.online() && a.attempts == expected.at(id), "peer displaced");
       a.session->last = nowSec() - 121;
+      require(a.portInventory(nowSec(),false).at("join").is_null(), "stale Ethernet Join");
     }
     ac.tick();
     require(ac.associations().at("associations").empty(), "binding survived expiry");
     for (auto *p : peers) p->send(ac, p->hello);
     for (auto &[id, a] : ac.aps)
-      require(!a.session && a.attempts == expected.at(id), "expired peer reclaimed");
+      require(!a.session && a.attempts == expected.at(id) &&
+              a.portInventory(nowSec(),false).at("count").is_null(), "expired peer reclaimed");
     require(ac.aps.size() == 3 && ac.clients.size() == (round == 5 ? 4096u : 1u) &&
             ac.journal.retained() <= EventJournal::capacity,
             "churn grew inventory");

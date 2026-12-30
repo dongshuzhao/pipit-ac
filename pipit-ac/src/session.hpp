@@ -5,6 +5,7 @@
 #include "neighbors.hpp"
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
 #include <unistd.h>
@@ -128,6 +129,8 @@ struct Session {
   unsigned declined = 0, completedSteps = 0;
   J provisionFailure;
   J joinReport, statistics;
+  // A descriptor change also retires the previous Join's profile comparison.
+  std::optional<PortReport> joinPorts;
   RoamingJoin roamingJoin;
   NeighborReports neighbors;
   long statisticsAt = 0;

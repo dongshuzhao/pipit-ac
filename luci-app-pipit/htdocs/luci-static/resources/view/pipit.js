@@ -843,13 +843,46 @@ function showDetails(ap, initial, events) {
 	});
 }
 
-function manage(ap, data, refresh, openRadio, moveAssignments) {
+function ethernetInventory(ap, passive) {
+	const ports = ap && !ap.awaiting_discovery ? ap.ethernet_ports : null;
+	const join = passive === false && ap?.connected === true && ap.status === 'adopted' ? ports?.join : null;
+	const mismatch = ports?.profile_conflict === true;
+	const values = [join, ports?.discovery, mismatch ? null : ports?.firmware];
+	const valid = v => Number.isInteger(v) && v >= 0 && v <= 255;
+	const counts = values.filter(valid);
+	const invalid = values.some(v => v != null && !valid(v));
+	const conflict = new Set(counts).size > 1;
+	if (join === 0 && !invalid && !conflict && !mismatch) return null;
+
+	const pane = E('div');
+	const note = message => pane.append(E('p',{},[text(message)]));
+	if (mismatch) note(_('Reports disagree about the AP model or hardware revision.'));
+	if (conflict) note(_('Port counts disagree. Check the AP model and firmware.'));
+	if (counts.some(v => v > 4)) note(_('Counts above four are unsupported.'));
+	if (!counts.length) note(_('No reliable front port count is available.'));
+	else if (!valid(join)) note(_('The port count is inferred. No valid current Join count is available.'));
+	if (counts.length || invalid) {
+		const sources = [_('Current Join'),_('Discovery hint'),_('Firmware hint')];
+		const value = v => valid(v) ? v : v == null ? _('Not reported') :
+			v === 'duplicate' ? _('Duplicate report') : _('Malformed report');
+		pane.append(table([_('Evidence'),_('Front ports')],values.map((v,i) =>
+			[sources[i],value(v)]),_('Ethernet ports')));
+	}
+	note(_('Jack mapping, supported modes, current mode and VLAN are unknown.'));
+	return pane;
+}
+
+function manage(ap, data, refresh, openRadio, moveAssignments, ports) {
 	const pending = ap.status === 'pending';
 	const id = ap.identity;
 	const details = E('div',{class:'pipit-dialog'},[deviceHeader(ap)]);
 	const controls = E('div',{class:'pipit-manage-controls'});
 	const panes = [['general',_('General settings'),controls]];
-	const show = ()=>ui.showModal(_('Access point'),[details],'cbi-modal');
+	const show = ()=>{
+		ports.dialog = {root:details, update:refreshPorts};
+		refreshPorts();
+		ui.showModal(_('Access point'),[details],'cbi-modal');
+	};
 	async function send(action, value = '') {
 		const result = await actionCall(action, id, value);
 		if (result.error) throw Error(result.error);
@@ -962,6 +995,7 @@ function manage(ap, data, refresh, openRadio, moveAssignments) {
 	].filter(Boolean);
 	for (const version of versions) diagnostics.append(E('p',{},[text(version)]));
 	diagnostics.append(E('p', {class:'description'}, [text(_('For manual updates, confirm the hardware revision on the device and use its supported update tool. Pipit does not download or install firmware.'))]));
+	const portIndex = panes.length;
 	panes.push(['diagnostics',_('Diagnostics'),diagnostics]);
 	if (!pending) {
 		const maintenance = E('div',{class:'pipit-toolbar'});
@@ -975,8 +1009,32 @@ function manage(ap, data, refresh, openRadio, moveAssignments) {
 				()=>send(action,id),show,id),'cbi-button-negative'));
 		panes.push(['maintenance',_('Maintenance'),maintenance]);
 	}
-	const initial = failedHandshake(ap) || ap.provision_failure ? 'diagnostics' : 'general';
-	details.append(dialogTabs('manage',_('Access point'),panes,initial),
+	// Only refresh this read-only pane. Keep the other controls and their
+	// unsaved values mounted, even when a confirmed zero removes the tab.
+	const tabs = E('div'), inventory = E('div');
+	const binding = [ap.model,ap.hardware,ap.firmware];
+	let active = failedHandshake(ap) || ap.provision_failure ? 'diagnostics' : 'general';
+	let visible;
+	function refreshPorts() {
+		const status = ports.current;
+		const matches = status?.devices.filter(d=>d.identity===id) || [];
+		const latest = matches.length===1 && data.instance===status.instance &&
+			['model','hardware','firmware'].every((k,i)=>matches[0][k]===binding[i]) ? matches[0] : null;
+		const next = ethernetInventory(latest,status?.discovery_only);
+		if (next && next.textContent!==inventory.textContent)
+			preserve(inventory,()=>dom.content(inventory,next));
+		if (visible===!!next) return;
+		visible = !!next;
+		const items = panes.slice();
+		if (visible) items.splice(portIndex,0,['ethernet',_('Ethernet ports'),inventory]);
+		else if (active==='ethernet') active='diagnostics';
+		const focused = document.activeElement;
+		const restoreFocus = focused && tabs.contains(focused);
+		dom.content(tabs,tabGroup(items,key=>{ active=key; },'pipit-manage',_('Access point'),active));
+		if (restoreFocus)
+			(tabs.contains(focused) ? focused : document.getElementById?.('pipit-manage-tab-'+active))?.focus({preventScroll:true});
+	}
+	details.append(tabs,
 		E('div',{class:'right pipit-toolbar'},[cancelButton(_('Close'))]));
 	show();
 }
@@ -2183,6 +2241,11 @@ function roaming(admin,log) {
 
 function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments) {
 	let reference = null, catalogRequest;
+	const ports = {update(data) {
+		this.current = data.error || data.stale ? null : data;
+		if (this.dialog?.root.isConnected) this.dialog.update();
+		else this.dialog = null;
+	}};
 	const log = eventHistory(go,refresh);
 	const aps = listing('aps',_('Access points'), [_('Name / MAC'), _('Model'), 'IP', _('State'),
 		_('Band, configured channel and clients / limit'), _('Profiles'), _('Apply'), ''],
@@ -2194,7 +2257,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 					_('Clients')+' '+count+' / '+r.limit)]);
 			});
 			const actions = [button(_('Details'), () => showDetails(a,undefined,log.link))];
-			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments)));
+			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments, ports)));
 			return {key:a.identity,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
 				search:[a.name,a.identity,a.model,catalog.displayModel(a.model),a.source_ip], cells:[
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
@@ -2296,7 +2359,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments)
 				...rates(a,s),
 				s.since ? new Date(1000*s.since).toLocaleString() : null,stationActions(data,s)]
 		}))));
-	return {log, aps, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
+	return {log, aps, ports, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
 		sampleRates(data);
 		clients.update(data);
 		const rows = data.temporary_blocks || [];
@@ -3256,6 +3319,7 @@ return view.extend({
 			setup.update({stale:true});
 			plan?.update({error:_('Resume LuCI polling to recalculate.'),devices:[],stale:true});
 			entries?.log.update({devices:[],events:[],stale:true});
+			entries?.ports.update({stale:true});
 			entries?.roaming.update({devices:[],stale:true});
 		}
 		async function fetchStatus() {

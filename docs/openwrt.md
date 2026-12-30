@@ -150,6 +150,8 @@ Use the manufacturer's supported update procedure for that exact AP model, hardw
 
 LuCI loads a local display catalog once on demand for the Overview topology, Access points tab and AP selectors. The read-only **Details** button shows reported capabilities and hardware reference data. **Manage** is reserved for administrators.
 
+**Manage → Ethernet ports** compares the current Join count with discovery and exact firmware hints. An undisputed current Join count of zero hides this tab. If the reports disagree, check the model, hardware revision and firmware before relying on the count. The [read-only inventory](testing.md#read-only-ethernet-inventory) refreshes with status polling. It cannot identify individual jacks, establish supported modes or show a configured VLAN.
+
 Model and listing comparisons ignore case and normalize whitespace, PoEDC spelling and trailing hardware versions such as V2.0. They require the entire name. For icons alone, LuCI also tries the model without the TL prefix or power suffix, then a family sharing the series, last model digit and chassis letters. A family needs at least two distinct models with unanimous icons. Conflicts and unknown families use the generic icon. These fallbacks never provide specifications.
 
 LuCI displays XAP1807GC-PoEDC as XAP1807GC-PoE/DC, following both published listings. The AP table and selector accept both spellings for search. The controller keeps the reported model string for device operations. This display rule does not change firmware filenames or other models.

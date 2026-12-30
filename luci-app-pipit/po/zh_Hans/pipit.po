@@ -2412,3 +2412,42 @@ msgstr "此频段没有已确认的 WLAN。"
 
 msgid "Check the main BSS for BTM advertising."
 msgstr "请在主 BSS 上核实 BTM 能力通告。"
+
+msgid "Ethernet ports"
+msgstr "以太网端口"
+
+msgid "Malformed report"
+msgstr "报告格式错误"
+
+msgid "Duplicate report"
+msgstr "重复报告"
+
+msgid "Reports disagree about the AP model or hardware revision."
+msgstr "报告中的 AP 型号或硬件版本不一致。"
+
+msgid "Port counts disagree. Check the AP model and firmware."
+msgstr "端口数量不一致。请检查 AP 型号和固件。"
+
+msgid "Counts above four are unsupported."
+msgstr "端口数量超出支持范围（最多四个）。"
+
+msgid "No reliable front port count is available."
+msgstr "没有可靠的面板端口数量。"
+
+msgid "The port count is inferred. No valid current Join count is available."
+msgstr "当前加入报告未提供有效的端口数量，所示数量为推测值。"
+
+msgid "Current Join"
+msgstr "当前加入报告"
+
+msgid "Discovery hint"
+msgstr "发现信息（推测）"
+
+msgid "Firmware hint"
+msgstr "固件信息（推测）"
+
+msgid "Front ports"
+msgstr "面板端口数量"
+
+msgid "Jack mapping, supported modes, current mode and VLAN are unknown."
+msgstr "插孔对应关系、支持的模式、当前模式和 VLAN 均未知。"

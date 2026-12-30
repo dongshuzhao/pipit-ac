@@ -943,6 +943,23 @@ try {
   const snapshotDevice = snapshot.devices[0];
   assert.equal(snapshotDevice.awaiting_discovery,false);
   assert.equal(snapshotDevice.roamingJoin,null);
+  assert.equal(snapshotDevice.ethernet_ports,null);
+  const inventory=(ports,override={},passive=false)=>observer()({...state,discovery_only:passive,
+    devices:[{...state.devices[0],ethernet_ports:ports,...override}]}).devices[0].ethernet_ports;
+  assert.deepEqual(inventory({join:0,discovery:2,firmware:2,source:secret,jack_map:secret}),
+      {join:0,discovery:2,firmware:2,count:0,source:'join',inferred:false,conflict:true,profile_conflict:false,unsupported:false});
+  for (const invalid of [secret,{},true,-1,256,1.5])
+    assert.deepEqual(inventory({join:invalid,discovery:invalid,firmware:1}),
+      {join:'invalid',discovery:'invalid',firmware:1,count:1,source:'firmware',inferred:true,conflict:false,profile_conflict:false,unsupported:false});
+  assert.deepEqual(inventory({join:'duplicate',discovery:0,firmware:2,profile_conflict:true}),
+    {join:'duplicate',discovery:0,firmware:null,count:0,source:'discovery',inferred:true,conflict:false,profile_conflict:true,unsupported:false});
+  assert.equal(inventory({join:1},{status:'pending'}).count,null);
+  assert.equal(inventory({join:1,firmware:2},{awaiting_discovery:true}),null);
+  const stalePorts=observer()({...state,stale:true,devices:[{...state.devices[0],ethernet_ports:{join:1}}]});
+  assert.equal(stalePorts.devices[0].ethernet_ports,null);
+  assert.equal(inventory({join:255}).unsupported,true);
+  assert.equal(inventory({join:1,discovery:0},{connected:false}).source,'discovery');
+  assert.equal(inventory({join:1},{},true).count,null);
   const currentFlags=(flags,override={},passive=false)=>observer()({...state,discovery_only:passive,
     devices:[{...state.devices[0],roaming_join:flags,...override}]}).devices[0].roamingJoin;
   for(const ft18 of [false,true])for(const control25 of [false,true])for(const extra53 of [false,true]){

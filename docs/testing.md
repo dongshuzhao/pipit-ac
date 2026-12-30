@@ -204,6 +204,12 @@ For E20 compare the preview with [the assignment rules](openwrt.md). Verify a bu
 
 Run these host commands with Node.js 22 or 24. Keep status, device identifiers, reference files, association streams and captures outside the checkout. None of these checks contacts an AP.
 
+### Read-only Ethernet inventory
+
+Run `make -j1 test` for synthetic device attribute 4, profile matching, repeated Join, replacement, sanitized snapshots and the LuCI dialog. Run `make -j1 test-churn` for discovery expiry and session replacement. In **Access points → Manage**, check **Ethernet ports** between the wireless assignments and Diagnostics on a managed AP. Only an undisputed current Join count of zero hides it. Check narrow screens and both themes. Missing, malformed, duplicate, inferred, disputed and unsupported counts must be distinguishable. Expect no jack labels or editing controls. Leave the dialog open and pause polling. After 30 seconds the inventory should become unknown without losing any unrelated unsaved edits.
+
+During an authorized E01 run, compare `ethernet_ports` in separate discovery and Probe snapshots with the exact firmware profile and the visible front jacks. Record disagreement, absence and zero separately. Check that a new Join replaces the count and session loss removes it when those events occur. A physical count alone cannot verify protocol indexes or forwarding. Leave jack mapping and VLAN behavior untested.
+
 ### Discovery and radio profile fixtures
 
 Run `make -j1 test` for generated element 81 reports, the controller preview and LuCI checks. The [model comparison](compatibility.md#protocol-findings-by-model) covers two XAP3000GI editions, XAP1800GI V1, XAP1807GC V1 and AP1200GI V3. For AP1200GI expect a client limit warning of 100 against 32 on 2.4 GHz and a radio warning of 128 against 50 on 5 GHz. An absent feature stays unknown. Check that the additional TX scale is separate. The element 118 advisory requires a matching build and disappears on a conflicting AP report or a different revision.

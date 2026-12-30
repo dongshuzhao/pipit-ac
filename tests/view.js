@@ -224,7 +224,7 @@ const nativeUI = {
 	},
 	createHandlerFn(ctx,fn){return function(){return fn({currentTarget:this});};}
 };
-const data = {devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
+const data = {discovery_only:false, devices: [{identity: 'AP1', profiles: [], stations: [], apply_slots: {},
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
 let actionError,notification,previewOverride,eventRequest;
@@ -271,11 +271,12 @@ const schedule = (fn, delay) => {
 	timers.add(timer);
 	return timer;
 };
+let dialogLanguage = new Map();
 const mockDocument={createTextNode: s => s, createDocumentFragment: () => E('fragment')};
 const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','journal','view','rpc','ui','form','E','document','Node','_','poll','dom','L','URL',
 	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,journal,{extend: v => v}, rpc,
 	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modalTitle=title; modal = children[0]; }, hideModal(){closes++;}, addNotification(_,msg){notification=msg.textContent;}},
-	form, E, mockDocument, Element, s => s, poll,
+	form, E, mockDocument, Element, s => dialogLanguage.get(s) ?? s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }},
 	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path},urls);
 const trigger={element:88,radio:1,age:119,station_rows:7,with_neighbors:1,observations:3,
@@ -1602,6 +1603,86 @@ async function testRoaming(monitor) {
 	assert.equal(applied.querySelector('small').textContent,'confirmed');
 	assert(!applied.textContent.includes('failed'));
 	data.devices[0].observed_radios=[{radio:2,state:2,cause:3}];
+	diagnosticAP.connected=true;
+	const portActions=()=>[actionCalls,configReads,saves,applies];
+	const beforePorts=portActions();
+	for (const [ports,expected] of [
+		[undefined,'No reliable'],[{join:0,discovery:1},'disagree'],
+		[{join:'private'},'Malformed report'],[{join:'duplicate'},'Duplicate report'],
+		[{join:0,discovery:'invalid'},'Malformed report'],[{join:255},'unsupported'],
+		[{join:0,profile_conflict:true},'hardware revision'],
+		[{discovery:0},'inferred'],[{firmware:2},'inferred'],[{join:2},'Current Join']
+	]) {
+		diagnosticAP.ethernet_ports=ports;
+		await polls.at(-1).fn();
+		tree.button('Manage').click();
+		assert.equal(dialogTabs()[2].textContent,'Ethernet ports');
+		dialogTabs()[2].click();
+		const inventory=dialogPanes()[2];
+		assert(!inventory.hidden && inventory.textContent.includes(expected),inventory.textContent);
+		assert(!/private|LAN 1/.test(inventory.textContent));
+		for (const tag of ['input','select','button']) assert(!inventory.querySelector(tag));
+	}
+	// Use the existing poll to refresh an open dialog. Dropping or adding
+	// the tab must preserve unsaved choices in the other panels.
+	const portMode=[...modal.walk()].find(n=>n.id==='pipit-field-driver');
+	portMode.value='probe';
+	const portCount=()=>dialogPanes()[2].querySelectorAll('td')[1]?.textContent;
+	assert.equal(portCount(),'2');
+	diagnosticAP.ethernet_ports={join:3};
+	await polls.at(-1).fn();
+	assert.equal(portCount(),'3');
+	assert.equal(dialogPanes()[2].hidden,false);
+	for (const snapshot of [
+		{...data,devices:[]},
+		{...data,devices:[{...diagnosticAP,model:'Replacement'}]},
+		{...data,devices:[{...diagnosticAP,awaiting_discovery:true}]},
+		{...data,devices:[{...diagnosticAP,status:'pending'}]},
+		{...data,instance:'restarted'},
+		{...data,discovery_only:true},
+		{...data,discovery_only:undefined},
+		{error:'Unavailable'}
+	]) {
+		statusOverride=snapshot;
+		await polls.at(-1).fn();
+		assert(dialogPanes()[2].textContent.includes('No reliable'));
+		assert.equal(portCount(),undefined);
+	}
+	statusOverride=undefined;
+	await polls.at(-1).fn();
+	assert.equal(portCount(),'3');
+	[...timers].at(-1).fn();
+	assert(dialogPanes()[2].textContent.includes('No reliable'));
+	diagnosticAP.ethernet_ports={join:0};
+	await polls.at(-1).fn();
+	assert.equal(dialogTabs()[2].textContent,'Diagnostics');
+	assert.equal(dialogPanes()[2].hidden,false);
+	diagnosticAP.ethernet_ports={join:2};
+	await polls.at(-1).fn();
+	assert.equal(dialogTabs()[2].textContent,'Ethernet ports');
+	assert.equal(dialogPanes()[3].hidden,false);
+	assert.equal(portCount(),'2');
+	assert(modal.contains(portMode));
+	assert.equal(portMode.value,'probe');
+	assert.deepEqual(portActions(),beforePorts);
+	for (const lang of ['zh_Hans','zh_Hant']) {
+		const po=fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
+		dialogLanguage=new Map([...po.matchAll(/^msgid "(.+)"\nmsgstr "(.+)"$/gm)].map(m=>[m[1],m[2]]));
+		tree.button('Manage').click();
+		assert.equal(dialogTabs()[2].textContent,dialogLanguage.get('Ethernet ports'));
+		assert(dialogPanes()[2].textContent.includes(dialogLanguage.get('Current Join')));
+		assert.equal(dialogPanes()[2].querySelectorAll('td')[1].textContent,'2');
+		for (const message of ['Malformed report','Duplicate report','Reports disagree about the AP model or hardware revision.'])
+			assert(dialogLanguage.get(message));
+		dialogLanguage.clear();
+	}
+	diagnosticAP.ethernet_ports={join:0};
+	diagnosticAP.connected=false;
+	await polls.at(-1).fn();
+	tree.button('Manage').click();
+	assert.equal(dialogTabs()[2].textContent,'Ethernet ports');
+	diagnosticAP.connected=true;
+	await polls.at(-1).fn();
 	tree.button('Manage').click();
 	assert(modal.button('Reapply configuration'));
 	const groups = dialogPanes();
@@ -1616,6 +1697,8 @@ async function testRoaming(monitor) {
 	assert(!panel('aps').textContent.includes('DTLS handshake failed'));
 	delete diagnosticAP.dtls;
 	assert(groups[3].button('Factory reset'));
+	delete diagnosticAP.ethernet_ports;
+	diagnosticAP.connected=priorConnection;
 	assert(modal.button('Radio overrides'));
 	assert(JSON.stringify(modal).includes('AP-reported radio state'));
 	assert(JSON.stringify(modal).includes('Administrative setting'));

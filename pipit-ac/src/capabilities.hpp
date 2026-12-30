@@ -48,13 +48,81 @@ J radioLimits(const string &v) {
   return r;
 }
 
-J capabilityReport(const string &v) {
+// A port error must not change radio validation or provisioning decisions.
+struct PortReport {
+  enum State { Absent, Reported, Invalid, Duplicate } state = Absent;
+  unsigned count = 0;
+  void add(const string &b) {
+    if (state != Absent) state = Duplicate;
+    else if (b.size() != 1) state = Invalid;
+    else {
+      state = Reported;
+      count = u(b, 0);
+    }
+  }
+  J value() const {
+    if (state == Absent) return nullptr;
+    if (state == Invalid) return "invalid";
+    if (state == Duplicate) return "duplicate";
+    return count;
+  }
+};
+
+// Never borrow a count from a related build or from the display catalog.
+J firmwarePorts(const J &info, const J *join, const J *discovery, bool &mismatch) {
+  struct Profile {
+    const char *model, *hardware, *build;
+    unsigned product, count;
+  };
+  static const Profile profiles[] = {
+      {"TL-AP306I-PoE", "3.0", "1.0.6 Build 20200813 Rel.54798", 50732547, 2},
+      {"TL-XAP3000GI-PoE", "1.0", "1.0.13 Build 20211209 Rel.59759", 1943370824, 1},
+      {"TL-XAP3000GI-PoE 易展版", "2.0", "1.0.3 Build 20230209 Rel.37843", 1998006637, 1}};
+  for (const auto &p : profiles) {
+    if (val(info, "model") != p.model || val(info, "hardware") != p.hardware ||
+        val(info, "firmware") != p.build)
+      continue;
+    for (auto caps : {join, discovery})
+      if (caps && !caps->is_null() &&
+          (caps->at("model_id") != p.product || caps->at("hardware") != p.hardware)) {
+        mismatch = true;
+        return nullptr;
+      }
+    return p.count;
+  }
+  return nullptr;
+}
+
+J ethernetPorts(J join, J discovery, J firmware, bool mismatch) {
+  J count, source;
+  bool conflict = false, unsupported = false;
+  for (const auto &item : {make_pair("join", join), make_pair("discovery", discovery),
+                           make_pair("firmware", firmware)}) {
+    if (!item.second.is_number_integer()) continue;
+    if (count.is_null()) {
+      count = item.second;
+      source = item.first;
+    }
+    conflict |= count != item.second;
+    unsupported |= item.second > 4;
+  }
+  return {{"join", join}, {"discovery", discovery}, {"firmware", firmware},
+          {"count", count}, {"source", source}, {"conflict", conflict},
+          {"profile_conflict", mismatch},
+          {"inferred", !count.is_null() && source != "join"},
+          {"unsupported", unsupported}, {"jack_map", nullptr},
+          {"supported_modes", nullptr}, {"observed_mode", nullptr}, {"vlan", nullptr}};
+}
+
+J capabilityReport(const string &v, PortReport &ports) {
   require(v.size() >= 16 && u(v, 0) <= 1);
   J report = {{"version", u(v, 0)}, {"vendor", u(v, 1)},
               {"hardware", to_string(u(v, 2)) + "." + to_string(u(v, 3))},
               {"model_id", wide(v, 4)}, {"radios", J::array()}};
   attributes(v, 16, u(v, 15), [&](unsigned k, const string &b) {
-    if (k == 7) {
+    if (k == 4) {
+      ports.add(b);
+    } else if (k == 7) {
       auto &radios = report["radios"];
       require(radios.size() < 8);
       radios.push_back(radioLimits(b));
@@ -101,7 +169,8 @@ RoamingJoin readRoamingJoin(const string &m) {
 }
 
 // Optional telemetry must never interrupt the handshake.
-J readCapabilities(const string &m, size_t start, unsigned &invalid) {
+J readCapabilities(const string &m, size_t start, unsigned &invalid, PortReport &ports) {
+  ports = {};
   J result;
   try {
     for (auto &[t, b] : fields(m, start)) {
@@ -109,10 +178,13 @@ J readCapabilities(const string &m, size_t start, unsigned &invalid) {
           num(b, 6) != 81)
         continue;
       require(result.is_null() && b.size() >= 10 && num(b, 8) == b.size() - 10);
-      result = capabilityReport(b.substr(10));
+      result = capabilityReport(b.substr(10), ports);
       result["source"] = start == 21 ? "discovery" : "join";
     }
   } catch (const runtime_error &) {
+    // The second element 81 invalidates the whole observation. A bad
+    // device attribute alone leaves the independent radio limits usable.
+    ports.state = result.is_null() ? PortReport::Invalid : PortReport::Duplicate;
     ++invalid;
     return nullptr;
   }

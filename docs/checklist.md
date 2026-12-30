@@ -128,7 +128,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 
 | ID | Action | Evidence to record | Result / evidence |
 | --- | --- | --- | --- |
-| E01 | Inspect discovery and Probe reports for vendor element 81, outer Join element 50 and radio state. | Compare radio IDs, bands, limits, operational state and cause with the firmware profile. Record invalid report counts. Compare Join flags with the same session’s sanitized snapshot. Distinguish absent from false and verify flags disappear on session loss. | U |
+| E01 | Inspect discovery and Probe reports for vendor element 81, outer Join element 50 and radio state. | Compare radio IDs, bands, limits, operational state and cause with the firmware profile. Record invalid report counts. Compare [front port counts](testing.md#read-only-ethernet-inventory) from Join, discovery, firmware and visual inspection. Record conflicts and rejoin changes without assigning jack numbers. Compare Join flags with the same session’s sanitized snapshot. Distinguish absent from false and verify flags disappear on session loss. | U |
 | E02 | Preview overlapping profile slots and an AP-specific assignment. | Record resolved slots, default profile retention and capability warnings. Verify unexpected settings were never applied. | U |
 | E03 | Change only B’s disposable passphrase. Forget the saved client network and reconnect. | Old key fails on a fresh join, new key works, A remains usable. Never record either key. | U |
 | E04 | Remove B with AP online. | Delete acknowledgement, B absent on a fresh scan, A usable. Reapply and check for duplicates or reappearance. | U |

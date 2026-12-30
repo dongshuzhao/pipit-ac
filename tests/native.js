@@ -198,6 +198,11 @@ function report(radios=1,version=0,limited=false,seven=false){
   Buffer.from([1,7]),Buffer.from('TL-FAKE'),...Array.from({length:radios},(_,i)=>radio(i%2))]);
  return reportEnvelope(payload);
 }
+function portReport(...values) {
+ const payload=report().subarray(14);
+ payload[15]+=values.length;
+ return reportEnvelope(Buffer.concat([payload,...values.map(v=>Buffer.from([4,v.length,...v]))]));
+}
 function reportEnvelope(payload) {
  const envelope=Buffer.from('0025000012345678005100510000','hex');
  envelope.writeUInt16BE(payload.length+10,2);envelope.writeUInt16BE(payload.length,12);
@@ -435,14 +440,54 @@ async function exercise(){
  assert.equal((await call('status')).ipv6,ipv6);
  assert.equal(discovered.firmware,'1.2.3 Build 20240102 Rel.7');
  assert.equal(discovered.capabilities,undefined);
+ assert.equal(discovered.ethernet_ports.count,null);
+ const build=value=>discoveryElement(38,Buffer.concat([Buffer.alloc(4),discoveryElement(3,Buffer.from(value))]));
+ const portProfiles=[
+  ['TL-AP306I-PoE',3,'1.0.6 Build 20200813 Rel.54798',50732547,2],
+  ['TL-XAP3000GI-PoE',1,'1.0.13 Build 20211209 Rel.59759',1943370824,1],
+  ['TL-XAP3000GI-PoE 易展版',2,'1.0.3 Build 20230209 Rel.37843',1998006637,1]
+ ];
+ for(const [model,revision,firmware,product,count] of portProfiles){
+  discover(build(firmware),model,revision);await delay(100);
+  const ports=(await device()).ethernet_ports;
+  assert.equal(ports.source,'firmware');
+  assert.equal(ports.count,count);
+  assert.equal(ports.inferred,true);
+  const profile=portReport([0]);
+  profile[16]=revision;
+  profile.writeUInt32BE(product,18);
+  const compare=async()=>{
+   discover(Buffer.concat([build(firmware),profile]),model,revision);await delay(100);
+   return (await device()).ethernet_ports;
+  };
+  const agreement=await compare();
+  assert.equal(agreement.source,'discovery');
+  assert.equal(agreement.count,0);
+  assert.equal(agreement.firmware,count);
+  assert(agreement.inferred && agreement.conflict && !agreement.profile_conflict);
+  for (const offset of [16,18]) {
+   profile[offset]^=1;
+   const mismatch=await compare();
+   assert(mismatch.profile_conflict && mismatch.firmware===null);
+   profile[offset]^=1;
+  }
+  discover(build(firmware+'x'),model,revision);await delay(100);
+  assert.equal((await device()).ethernet_ports.firmware,null);
+ }
+ discover(portReport([0]));await delay(100);
+ assert.equal((await device()).ethernet_ports.discovery,0);
  const badCount=report(),badLen=report(),duplicate=report();
  badCount[29]++;
  badLen[12]=1;
  duplicate[duplicate.length-3]=18;
- for(const bad of [badCount,badLen,duplicate,report(9),report(1,2),Buffer.concat([report(),report()])])
+ for(const bad of [badCount,badLen,duplicate,report(9),report(1,2)])
    discover(bad);
+ await delay(150);
+ assert.equal((await device()).ethernet_ports.discovery,'invalid');
+ discover(Buffer.concat([report(),report()]));
  await delay(250);
  assert.equal((await device()).invalid_capabilities,6);
+ assert.equal((await device()).ethernet_ports.discovery,'duplicate');
  assert.equal((await device()).capabilities,undefined);
  if(driver==='modern'){
   const xap={revision:1,version:0,slots:8,clients:[128,128],ax:true,wpa3:true};
@@ -867,7 +912,63 @@ async function exercise(){
  // The latest Join replaces the previous observation, even when unusable.
  // A nested element, a discovery or a Configure Request cannot supply it.
  assert.equal((await device()).roaming_join,undefined);
+ discover(portReport([2]));await delay(100);
+ assert.equal((await device()).ethernet_ports.source,'discovery');
  let joinReply;
+ async function sendJoin(body){
+  const frame=Buffer.concat([Buffer.from('00104300000000000000000305000300','hex'),body]);
+  frame.writeUInt16BE(frame.length-13,13);
+  tls.stdin.write(frame);
+  const response=await take();
+  assert.equal(response[11],4);
+  if(joinReply)assert.deepEqual(response,joinReply);
+  joinReply=response;
+ }
+ for(const [body,value,whole=true] of [
+  [portReport([2]),2],[portReport([0]),0],[portReport([4]),4],[portReport([5]),5],[portReport([255]),255],
+  [portReport([]),'invalid'],[portReport([1,2]),'invalid'],
+  [portReport([0],[0]),'duplicate'],[portReport([1],[2]),'duplicate'],
+  [Buffer.concat([portReport([1]),portReport([2])]),'duplicate',false],
+  [Buffer.concat([portReport([2]),Buffer.from([0])]),'invalid',false],
+  [portReport([1]),1],[report(),null],[portReport([2]),2]
+ ]){
+  await sendJoin(body);
+  const {ethernet_ports:ports,capabilities}=await device();
+  assert.equal(capabilities.source,whole?'join':'discovery');
+  assert.equal(capabilities.radios[0].min_tx_power,3); // Nested attribute 4 is independent.
+  assert.deepEqual(ports,{join:value,discovery:2,firmware:null,
+    count:Number.isInteger(value)?value:2,source:Number.isInteger(value)?'join':'discovery',
+    inferred:!Number.isInteger(value),conflict:Number.isInteger(value) && value!==2,
+    profile_conflict:false,unsupported:Number.isInteger(value) && value>4,
+    jack_map:null,supported_modes:null,observed_mode:null,vlan:null});
+ }
+ const different=portReport([2]);
+ different[18]^=1;
+ discover(different);await delay(100);
+ const disputed=(await device()).ethernet_ports;
+ assert(disputed.profile_conflict && !disputed.conflict && disputed.join===2);
+ // A changed descriptor retires both the count and the old product ID.
+ // A subsequent Join can contradict the fresh firmware hint independently.
+ {
+  const [model,revision,firmware,,count]=portProfiles[driver==='modern'?1:0];
+  discover(build(firmware),model,revision);await delay(100);
+  const fresh=(await device()).ethernet_ports;
+  assert(fresh.join===null && fresh.firmware===count && !fresh.profile_conflict);
+  await sendJoin(report());
+  const mismatch=(await device()).ethernet_ports;
+  assert(mismatch.profile_conflict && mismatch.firmware===null);
+ }
+ discover(build('changed'));await delay(100);
+ assert.equal((await device()).ethernet_ports.count,null);
+ await sendJoin(portReport([1]));
+ assert.equal((await device()).ethernet_ports.join,1);
+ discover(report());await delay(100);
+ assert.equal((await device()).ethernet_ports.join,null);
+ await sendJoin(portReport([2]));
+ discover(report(),'',1);await delay(100);
+ assert.equal((await device()).ethernet_ports.count,null); // Replacement revision.
+ discover(report());await delay(100);
+ assert.equal((await device()).ethernet_ports.join,null);
  for(const [body,expected] of [
    [clearJoin,{ft18:false,control25:false,extra53:false}],
    [Buffer.concat([testJoin,testJoin]),undefined],
@@ -880,14 +981,9 @@ async function exercise(){
    [testJoin.subarray(0,-1),undefined],
    [testJoin,reported],[Buffer.alloc(0),undefined]
  ]){
-   const frame=Buffer.concat([Buffer.from('00104300000000000000000305000300','hex'),body]);
-   frame.writeUInt16BE(frame.length-13,13);
-   tls.stdin.write(frame);
-   const response=await take();
-   assert.equal(response[11],4);
-   if(joinReply)assert.deepEqual(response,joinReply);
-   joinReply=response;
+   await sendJoin(body);
    assert.deepEqual((await device()).roaming_join,expected);
+   assert.equal((await device()).ethernet_ports.count,null);
  }
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
@@ -902,6 +998,7 @@ async function exercise(){
  assert.deepEqual((await device()).roaming_join,reported);
  assert.deepEqual(require('../tools/lab').observer()(await call('status')).devices[0].roamingJoin,reported);
  assert(!JSON.stringify(readState()).includes('roaming_join'));
+ assert(!JSON.stringify(readState()).includes('ethernet_ports'));
  const radioState=[{radio:1,state:1,cause:0},{radio:2,state:2,cause:3}];
  assert.deepEqual((await device()).observed_radios,radioState);
  const invalidState=Buffer.from('00104300000000000000000b880011000020000301020300200003010100','hex');
@@ -1841,6 +1938,7 @@ async function exercise(){
   tls.kill();
   await once(tls,'close');
   assert.equal((await device()).source_ip,undefined);
+  assert.equal((await device()).ethernet_ports.count,null);
   udp.send(staleHello,5246,host);
   await delay(100);
   assert.equal((await device()).dtls,undefined);

@@ -119,6 +119,8 @@ Use the numeric product ID and exact hardware revision to compare records. Keep 
 
 These IDs come from the AP images' own `/conf/apdb.json` files. Neither controller catalog membership nor a successful join has been confirmed for these rows.
 
+The [Ethernet inventory](protocol.md#ap-capability-reports) uses external port counts from three AP firmware profiles as hints. For the exact builds in [Access points](#access-points), AP306I V3 declares two and XAP3000GI V1 and 易展 V2 each declare one. Physical jack order, supported modes and current settings are unverified on all three. Other builds have no firmware hint.
+
 | Source | Evidence and limitations |
 | --- | --- |
 | AP profile, `/conf/apdb.json` | Declares the model's radio capabilities for the [specific image](#ap-specifications-from-firmware). The R5010's own profile names the router itself. |

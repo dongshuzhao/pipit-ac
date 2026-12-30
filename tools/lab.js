@@ -255,6 +255,24 @@ function joinFlags(d) {
   return {ft18:r.ft18,control25:r.control25,extra53:r.extra53};
 }
 
+// Recompute provenance from bounded observations. Never copy arbitrary status fields.
+function ethernetPorts(d, status) {
+  const ports=d.ethernet_ports;
+  if (status.stale || status.error || d.awaiting_discovery===true ||
+      !ports || typeof ports!=='object' || Array.isArray(ports)) return null;
+  const read=v=>v==null ? null : v==='duplicate' || (Number.isInteger(v) && v>=0 && v<=255) ? v : 'invalid';
+  const current=status.discovery_only===false && d.connected===true && d.status==='adopted';
+  const join=current ? read(ports.join) : null;
+  const mismatch=ports.profile_conflict===true;
+  const discovery=read(ports.discovery), firmware=mismatch?null:read(ports.firmware);
+  const evidence={join,discovery,firmware};
+  const counts=Object.values(evidence).filter(Number.isInteger);
+  const source=Object.keys(evidence).find(k=>Number.isInteger(evidence[k])) ?? null;
+  return {...evidence,count:counts[0] ?? null,source,inferred:source!==null && source!=='join',
+    conflict:new Set(counts).size>1,profile_conflict:mismatch,
+    unsupported:counts.some(v=>v>4)};
+}
+
 function observer() {
   const aps = new Map(), clients = new Map();
   let instance, epoch = 0;
@@ -316,6 +334,7 @@ function observer() {
           slot: slot(d.provision_failure.slot), code: number(d.provision_failure.code),
           completed: number(d.provision_failure.completed), skipped: number(d.provision_failure.skipped)
         } : null,
+        ethernet_ports: ethernetPorts(d,s),
         capability_source: pick(d.capabilities?.source,['join','discovery']),
         invalid_capabilities: number(d.invalid_capabilities),
         rate_samples: Array.isArray(d.rate_history) ? d.rate_history.length : 0,

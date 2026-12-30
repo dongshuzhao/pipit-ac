@@ -51,6 +51,7 @@ struct AP : APSettings {
     return (session && sameHost(session->remote, remote)) || discovered(remote, now);
   }
   J info, discoveryReport;
+  PortReport discoveryPorts;
   int minute = Window::current(time(nullptr));
   long scheduleRetry = 0;
   unsigned invalidReports = 0;
@@ -74,6 +75,23 @@ struct AP : APSettings {
     session.reset();
   }
   bool online() const { return session && session->ready(); }
+  bool currentSession(long sampled) const {
+    return online() && session->last && sampled >= session->last && sampled - session->last <= 120;
+  }
+  J portInventory(long sampled, bool passive) const {
+    const bool fresh = hints[latest].fresh(sampled);
+    const bool live = !passive && adopted && currentSession(sampled);
+    const auto *join = live && session->joinPorts ? &session->joinReport : nullptr;
+    const auto *discovery = fresh ? &discoveryReport : nullptr;
+    bool mismatch = join && discovery && !join->is_null() && !discovery->is_null() &&
+                    (join->at("model_id") != discovery->at("model_id") ||
+                     join->at("hardware") != discovery->at("hardware"));
+    J hint;
+    if ((fresh || join) && !mismatch)
+      hint = firmwarePorts(info, join, discovery, mismatch);
+    return ethernetPorts(join ? session->joinPorts->value() : J(),
+                         fresh ? discoveryPorts.value() : J(), hint, mismatch);
+  }
   Nets associationNets(const Config &cfg, const string &id) const {
     if (!online() || !session->configured || driver == "probe")
       return {};
@@ -376,7 +394,7 @@ struct Controller {
     if (cfg.discoveryOnly || !a.adopted || !a.online()) return;
     if (a.driver == "probe") return check.block(device, "probe");
     const auto &s = *a.session;
-    if (!s.last || sampled < s.last || sampled - s.last > 120)
+    if (!a.currentSession(sampled))
       return check.block(device, "stale");
     if (configReload.is_object() && configReload.at("result") == "failed")
       return check.block(device, "reload_failed");
@@ -427,6 +445,7 @@ struct Controller {
     int device = 0;
     for (auto &[id, a] : aps) {
       J d = a.info;
+      d["ethernet_ports"] = a.portInventory(sampled, cfg.discoveryOnly);
       d.erase("roaming_join");
       if (a.online() && a.session->roamingJoin.present) {
         const auto &flags = a.session->roamingJoin;
@@ -1255,7 +1274,7 @@ struct Controller {
         s.neighbors = {};
         s.multiLinkRequests.clear();
         s.roamingJoin = readRoamingJoin(m);
-        s.joinReport = readCapabilities(m, 16, a.invalidReports);
+        s.joinReport = readCapabilities(m, 16, a.invalidReports, s.joinPorts.emplace());
       }
       if (t == 11) {
         try {
@@ -1411,7 +1430,11 @@ struct Controller {
         validateDriver(a.driver, val(d, "model"), cfg.merge(a.profiles, id));
       if (moved && a.session->remote.ss_family == remote.ss_family)
         a.closeSession("replaced");
-      a.discoveryReport = readCapabilities(m, 21, a.invalidReports);
+      if (a.session)
+        for (auto key : {"model", "hardware", "firmware"})
+          if (val(a.info, key) != val(d, key))
+            a.session->joinPorts.reset();
+      a.discoveryReport = readCapabilities(m, 21, a.invalidReports, a.discoveryPorts);
       a.info = d;
       a.rememberAddress(remote, now);
       if (!a.adopted || cfg.discoveryOnly)
