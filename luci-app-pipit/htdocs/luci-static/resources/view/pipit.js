@@ -1555,29 +1555,63 @@ function wlanPairs(data,names) {
 		const confirmed = row.slot && (!row.reason || ['no_peer','ssid','vlan','security'].includes(row.reason));
 		const w = confirmed ? ap.networks.find(n=>n.slot===row.slot) : null;
 		const label = row.slot ? names(ap)+' ('+band(row.slot)+', '+_('Slot')+' '+row.slot.slice(-1)+')' : names(ap);
-		return {ap,slot:row.slot,label,ssid:w?.ssid,vlan:w?.vlan};
+		return {key:ap.identity+'/'+(row.slot || ''),instance:data.instance,ap,w,label,ssid:w?.ssid,vlan:w?.vlan};
 	}
-	const rows = [], confirmed = new Set();
+	const rows = [], confirmed = new Set(), members = new Map();
 	function add(a,b,problem) {
-		const key = a.ap.identity+'/'+(a.slot || '');
+		const key = a.key;
 		if (a.ssid) confirmed.add(key);
 		const result = b ? b.label : reason[problem];
 		rows.push({key,problem,tags:[b?'pair':'issue'],search:[a.label,a.ssid,result],
 			cells:[a.label,a.ssid,a.vlan,result]});
 	}
-	for (const group of check.groups) {
-		const first = group[0], other = group.find(row=>row.device!==first.device);
-		const left = describe(first), right = describe(other);
-		for (const row of group)
-			add(describe(row),row.device===first.device ? right : left);
+	// Older snapshots can still show examples. A persistent choice also
+	// needs the controller lifetime, AP session and current session age.
+	const current = typeof data.instance==='string' && data.instance.length>0 && data.instance.length<=64 &&
+		Array.isArray(data.sessions);
+	for (const refs of check.groups) {
+		const group = refs.map(describe);
+		const left = group[0], right = group.find(a=>a.ap!==left.ap);
+		for (const a of group) add(a,a.ap===left.ap ? right : left);
+		if (!current) continue;
+		const choices = group.filter(({ap})=>Number.isSafeInteger(ap.session) && ap.session>0);
+		if (choices.length<2 || !choices.some(a=>a.ap!==choices[0].ap)) continue;
+		for (const a of choices) members.set(a.key,{...a,group:choices});
 	}
 	for (const row of check.issues) add(describe(row),null,row.reason);
-	return {state:check.state,rows,confirmed};
+	return {state:check.state,rows,confirmed,members};
+}
+
+// Remember only the selected public assignments. Device and group indexes
+// are local to one poll. Only a fresh group can confirm service equality.
+function pairReference({key,instance,ap,w}) {
+	return {key,instance,session:ap.session,driver:ap.driver,ssid:w.ssid,vlan:w.vlan,
+		security:w.security,auth:w.auth,max_sta:w.max_sta,isolate:w.isolate};
+}
+
+function resolvePair(comparison,selection) {
+	const ends = [];
+	for (const ref of selection) {
+		const end = comparison?.members.get(ref.key);
+		if (!end) return null;
+		const now = pairReference(end);
+		if (Object.keys(now).some(k=>ref[k]!==now[k])) return null;
+		if (ends.length && (end.ap===ends[0].ap || end.group!==ends[0].group)) return null;
+		ends.push(end);
+	}
+	return ends;
+}
+
+function refusalLimit(result) {
+	if (result.differences?.length) return _('Conflicting evidence');
+	if (result.refusal==='pending_can_retry') return _('The AP can retry after the client declines.');
+	if (result.refusal==='wnm_default_return') return _('A refusal does not confirm that pending steering has stopped.');
+	return _('Behavior after refusal is unknown.');
 }
 
 // Summarize shared limits once and put security exceptions beside the
 // affected network. The diagnostic lists retain all APs and assignments.
-function roamingAdvice(peers, selected, pairs, loading) {
+function roamingAdvice(peers, selected, pairs, loading, review, cleared) {
 	const notes = {k:new Map(),v:new Map(),r:new Map(),other:new Map()};
 	function add(group, message, target) {
 		if (!group.has(message)) group.set(message,{names:[],count:0});
@@ -1585,6 +1619,16 @@ function roamingAdvice(peers, selected, pairs, loading) {
 		if (++row.count<=3) row.names.push(target);
 	}
 	const {k,v,r,other} = notes;
+	if (review.length===1) {
+		add(other,_('Choose a matching slot on another AP in diagnostics.'),review[0].label);
+		return notes;
+	}
+	if (cleared) {
+		other.set(pairs?.members.size ?
+			_('Selection cleared. The session, assignment or match changed. Choose a source again in diagnostics.') :
+			_('Selection cleared. No current pair can be verified. Check sessions and assignments before trying again.'));
+		return notes;
+	}
 	let checkK = false, checkV = false, checkR = false;
 	// The local service check is independent of the firmware catalog.
 	if (loading) other.set(_('Loading…'));
@@ -1594,6 +1638,7 @@ function roamingAdvice(peers, selected, pairs, loading) {
 			add(other,_('Conflicting information. Check the model and software version in diagnostics.'),name);
 			continue;
 		}
+		if (review.length && selected.v) add(v,refusalLimit(result),name);
 		const setup = profile?.setup;
 		if (!setup) {
 			add(other,kind==='related' ? _('Only a different software version was reviewed. Compatibility is unknown.') :
@@ -1634,6 +1679,11 @@ function roamingAdvice(peers, selected, pairs, loading) {
 	if (!k.size && checkK) k.set(_('Check that the device receives a list that includes the other access point.'));
 	if (!v.size && checkV) v.set(_('Check switching suggestions separately on each Wi-Fi network.'));
 	if (!r.size && checkR) r.set(_('Both access points and the device need compatible Wi-Fi security.'));
+	if (review.length) {
+		const [a,b] = review;
+		add(other,_('Matching configuration only. Verify both radios and the client separately.'),a.ssid+', '+a.label+' → '+b.label);
+		return notes;
+	}
 	if (peers.length===1 || pairs?.state==='need_peer')
 		other.set(_('Roaming needs a second access point on the same Wi-Fi network.'));
 	if (!pairs) {
@@ -1641,6 +1691,8 @@ function roamingAdvice(peers, selected, pairs, loading) {
 	} else if (pairs.state==='candidate') {
 		const [a,ssid,,b] = pairs.rows[0].cells;
 		add(other,_('Matching configuration only. Verify both radios and the client separately.'),ssid+', '+a+' ↔ '+b);
+		other.set(pairs.members.size ? _('Choose a source in diagnostics to review a specific pair.') :
+			_('Session details are missing. Refresh before choosing a pair.'));
 	} else {
 		if (pairs.state==='unknown') other.set(_('The two-AP check is incomplete.'));
 		const problem = pairs.rows.find(row=>pairs.state==='no_match' ? pairs.confirmed.has(row.key) :
@@ -1654,15 +1706,21 @@ function roamingAdvice(peers, selected, pairs, loading) {
 	return notes;
 }
 
-// Build the detailed comparisons only while the native disclosure is open.
-function roamingDiagnostics(loading,log) {
+// Within the same disclosure, show the inventory, peers for one source,
+// or evidence for exactly two slots. Keep the active list across polls.
+function roamingDiagnostics(loading,log,selectedCount,choose) {
 	const features = ['k','v','r'];
-	function hardware(profile) {
-		const tests = profile?.hardware;
-		if (!tests) return _('Unknown');
-		if (!Object.values(tests).some(Boolean)) return _('Untested');
-		return lines(features.map(k=>'11'+k+' '+(tests[k] ?
-			tests[k].test+' '+(tests[k].result==='passed'?_('Passed'):_('Failed')) : _('Untested'))));
+	const cases = {k:'E41',v:'E42',r:'E43'};
+	const flagHelp = _('R5010 checks bit 18 for FT warnings, 25 for ordinary delivery and 53 for an extra broadcast. No flag proves support. Verify the inventory build on the AP.');
+	function hardware(profile,keys) {
+		if (!keys && !profile) return _('Unknown');
+		if (!keys && !Object.values(profile.hardware).some(Boolean)) return _('Untested');
+		return lines((keys || features).map(k=>{
+			const record = profile?.hardware[k];
+			const verdict = !profile ? _('Unknown') : !record ? _('Untested') :
+				record.result==='passed' ? _('Passed') : _('Failed');
+			return (keys ? cases[k] : '11'+k+(record ? ' '+record.test : ''))+' '+verdict;
+		}));
 	}
 	function joinCell({flags,differences}) {
 		if (!flags) return _('Unknown');
@@ -1718,6 +1776,78 @@ function roamingDiagnostics(loading,log) {
 		if (mode==='wpa') return _('Forced off for WPA1 only');
 		return mode ? _('Verify FT suite') : _('Check for SAE or WPA1 only');
 	}
+	function securityLabel(w) {
+		const mode = profiles.security(w);
+		return mode==='sae-mixed' ? 'WPA2-PSK / WPA3-SAE' : authModes.find(([key])=>key===mode)?.[1] || _('Unknown');
+	}
+	function pick(label,end,source) {
+		const refs = source ? [pairReference(source),pairReference(end)] : [pairReference(end)];
+		const action = button(label,()=>choose(refs));
+		action.setAttribute('aria-label',label+' '+end.label+', '+end.ssid);
+		return action;
+	}
+	const all = selectedCount && button(_('All assignments'),()=>choose([]));
+	if (selectedCount===1) {
+		const source = E('span',{role:'status'});
+		const targets = listing('roaming-targets',_('Matching peers'),
+			[_('Access point'),_('Network name (SSID)'),'VLAN',_('Configured security'),''],
+			[['1','2.4 GHz'],['2','5 GHz']],_('AP or SSID'),_('No matching entries'),
+			a=>a.group.filter(b=>a.ap!==b.ap).map(b=>({
+				key:b.key,search:[b.label,b.ssid],tags:[policy.slotBand(b.w.slot)],
+				cells:()=>[b.label,b.ssid,b.vlan,securityLabel(b.w),pick(_('Compare'),b,a)]
+			})),null,_('Choose one slot on a different AP. Only matching confirmed assignments are listed.'),true);
+		return {selectedCount,nodes:[E('div',{class:'pipit-toolbar'},[all,source]),targets.node],
+			update(peers,selected,comparison,[a]) {
+				const label = _('Source')+' '+a.label+', '+a.ssid+', VLAN '+a.vlan;
+				if (source.textContent!==label) dom.content(source,text(label));
+				targets.update(a);
+			}};
+	}
+	if (selectedCount===2) {
+		const title = _('Selected pair');
+		const body = E('div',{class:'pipit-pair-review'});
+		const steps = {
+			k:_('Match the client request and Neighbor Report. Verify the peer BSSID, operating class and channel on the second AP.'),
+			v:_('Verify the source BSS and proposed peer. Check acceptance and refusal separately. Refusal must leave service intact without retries or removal.'),
+			r:_('Verify a common mobility domain and FT suite, then confirm FT authentication and reassociation on the peer.')
+		};
+		function finding(key,{result,wlan}) {
+			const detail = constraint(key,result,profiles.security(wlan[0]));
+			if (key==='v' && result.kind!=='conflict' && !result.differences?.length)
+				return lines([detail,refusalLimit(result)]);
+			return detail;
+		}
+		let source;
+		return {selectedCount,nodes:[E('section',{},[
+			E('h4',{},[text(title)]),
+			E('div',{class:'pipit-toolbar'},[button(_('Change peer'),()=>choose([source])),all]),
+			E('p',{class:'description'},[text(_('The WLAN configuration matches. Verify both builds and active radio settings. A build test cannot validate this pair.'))]),
+			body
+		])],update(peers,selected,comparison,review) {
+			source = pairReference(review[0]);
+			const keys = features.filter(k=>selected[k]);
+			const rows = [
+				[_('Access point'),...review.map(({label,ap})=>withDetail(label,
+					[catalog.displayModel(ap.model),ap.hardware && 'V'+ap.hardware].filter(Boolean).join(' ')))],
+				[_('Network name (SSID)'),...review.map(end=>withDetail(end.ssid,'VLAN '+end.vlan))],
+				[_('Configured security'),...review.map(end=>securityLabel(end.w))],
+				[_('Join product and revision (81)'),...peers.map(({ap})=>{
+					const join = profiles.joinProduct(ap);
+					return join ? join.product+' V'+join.revision : _('Unknown');
+				})],
+				[_('Join flags (50)'),...peers.map(p=>joinCell(p.result))],
+				[_('Firmware comparison'),...peers.map(p=>firmwareCell(p.result,p.ap))],
+				...keys.map(k=>['802.11'+k+' ('+cases[k]+')',...peers.map(p=>finding(k,p))]),
+				[_('Hardware tests'),...peers.map(p=>hardware(p.result.profile,keys))]
+			];
+			preserve(body,()=>dom.content(body,[
+				table([_('Evidence'),_('Source'),_('Peer')],rows,title),
+				E('p',{class:'description'},[text(flagHelp)]),
+				E('p',{},[text(_('Live roaming settings are unknown. Pipit does not steer clients.'))]),
+				...keys.map(k=>E('p',{},[text(cases[k]+' '+steps[k])]))
+			]));
+		}};
+	}
 	const aps = listing('roaming-aps',_('AP compatibility'),
 		[_('Access point'),_('What to check'),_('Join flags (50)'),_('Firmware comparison'),_('Hardware tests')],
 		[['exact',_('Exact inventory match')],['related',_('Related build only')],['conflict',_('Conflicting evidence')]],
@@ -1726,11 +1856,14 @@ function roamingDiagnostics(loading,log) {
 			return {key:ap.identity,search:[name,ap.model,ap.firmware],tags:[result.kind,...(result.differences?.length || result.reviewFT?['conflict']:[])],
 				cells:()=>[lines([name,catalog.displayModel(ap.model),ap.hardware && 'V'+ap.hardware]),guidance(p,selected),
 					joinCell(result),firmwareCell(result,ap),hardware(result.profile)]};
-		}),null,_('R5010 checks bit 18 for FT warnings, 25 for ordinary delivery and 53 for an extra broadcast. No flag proves support. Verify the inventory build on the AP.'),true);
+		}),null,flagHelp,true);
 	const pairs = listing('roaming-pairs',_('Two-AP WLAN check'),
-		[_('Access point'),_('Network name (SSID)'),'VLAN',_('Example peer or reason')],
+		[_('Access point'),_('Network name (SSID)'),'VLAN',_('Example peer or reason'),''],
 		[['pair',_('Matching configuration')],['issue',_('Needs attention')]],_('AP or SSID'),
-		_('A current two-AP comparison is unavailable.'),rows=>rows,null,
+		_('A current two-AP comparison is unavailable.'),comparison=>comparison.rows.map(row=>({
+			...row,cells:()=>[...row.cells,comparison.members.has(row.key) ?
+				pick(_('Use as source'),comparison.members.get(row.key)) : null]
+		})),null,
 		_('Each slot shows one matching slot on another AP, when available. Check firmware and client behavior separately.'),true);
 	const wlans = listing('roaming-wlans',_('WLAN compatibility'),
 		({columns})=>[_('Access point'),_('Network name (SSID)'),_('Configured security'),...columns.map(k=>'802.11'+k)],
@@ -1739,8 +1872,7 @@ function roamingDiagnostics(loading,log) {
 			key:ap.identity+'/'+w.slot,search:[name,w.ssid],tags:[policy.slotBand(w.slot)],
 			cells:()=>{
 				const mode = profiles.security(w);
-				const security = mode==='sae-mixed' ? 'WPA2-PSK / WPA3-SAE' : authModes.find(([key])=>key===mode)?.[1];
-				return [name,lines([w.ssid,band(w.slot)+', '+_('Slot')+' '+w.slot.slice(-1)]),security || _('Unknown'),
+				return [name,lines([w.ssid,band(w.slot)+', '+_('Slot')+' '+w.slot.slice(-1)]),securityLabel(w),
 					...columns.map(k=>constraint(k,result,mode))];
 			}
 		}))),null,_('These are confirmed controller assignments. Check that each BSS is enabled on the AP. Driver security and client capabilities are unknown.'),true);
@@ -1759,10 +1891,10 @@ function roamingDiagnostics(loading,log) {
 			})),null,'',true);
 	}
 	const triggers = reportList(88), neighbors = reportList(93);
-	return {nodes:[pairs.node,aps.node,wlans.node,notice,triggers.node,neighbors.node], update(peers,selected,comparison) {
+	return {selectedCount,nodes:[pairs.node,aps.node,wlans.node,notice,triggers.node,neighbors.node], update(peers,selected,comparison) {
 		const columns = features.filter(k=>selected[k]);
 		pairs.node.hidden = !columns.length || !comparison;
-		pairs.update(pairs.node.hidden ? [] : comparison.rows);
+		pairs.update(pairs.node.hidden ? {rows:[]} : comparison);
 		const show = columns.length && peers.some(p=>p.wlan.length);
 		wlans.node.hidden = !show;
 		aps.update({peers,selected});
@@ -1821,9 +1953,11 @@ function roaming(admin,log) {
 		summary.focus();
 	});
 	const shared = hint('other');
+	const reset = button(_('Show all advice'),()=>choose([]));
+	reset.hidden = true;
 	const feedback = E('div',{class:'cbi-value'},[
 		E('span',{class:'cbi-value-title'},[text(_('Compatibility'))]),
-		E('div',{class:'cbi-value-field'},[shared,more])
+		E('div',{class:'cbi-value-field'},[shared,more,reset])
 	]);
 	choices.append(feedback);
 	const moves = listing('movement',_('Recent moves'),[_('Client'),_('Last move'),_('When'),''],
@@ -1835,17 +1969,36 @@ function roaming(admin,log) {
 	movementHistory.hidden=true;
 
 	let active = false, pending, online = [], names, index, requestStarted = false, diagnostics, snapshot, pairs;
+	let selection = [], cleared = false;
+	function choose(refs) {
+		selection = refs;
+		cleared = false;
+		draw();
+		const heading = reports.querySelector('h4');
+		if (heading) {
+			heading.setAttribute('tabindex','-1');
+			heading.focus();
+		} else summary.focus();
+	}
 	function draw() {
 		const selected = Object.fromEntries(options.map(([k])=>[k,!admin || checks.get(k).checked]));
 		const show = online.length && Object.values(selected).some(Boolean);
 		const inspect = online.length && details.open;
-		if (show && pairs===undefined) pairs = wlanPairs(snapshot,names);
-		const peers = show || inspect ? online.map(ap=>({
+		if ((show || selection.length) && pairs===undefined) pairs = wlanPairs(snapshot,names);
+		const resolved = resolvePair(pairs,selection);
+		if (!resolved) {
+			selection = [];
+			cleared = true;
+		}
+		const review = show && resolved ? resolved : [];
+		const peers = review.length ? review.map(({ap,w})=>({
+			ap,name:names(ap),result:profiles.compare(index,ap),wlan:[w]
+		})) : show || inspect ? online.map(ap=>({
 			ap,name:names(ap),result:profiles.compare(index,ap),
 			wlan:profiles.networks(ap).filter(w=>!snapshot.roaming_preflight || pairs?.confirmed.has(ap.identity+'/'+w.slot))
 		})) : [];
-		const advice = show ? roamingAdvice(peers,selected,pairs,index===undefined) : {};
-		let shortened = show && pairs?.rows.length>1;
+		const advice = show ? roamingAdvice(peers,selected,pairs,index===undefined,review,cleared) : {};
+		let shortened = show && (cleared || pairs?.rows.length>1);
 		for (const [key,node] of Object.entries(hints)) {
 			const entries = advice[key] || new Map();
 			const rows = Array.from(entries,([message,row])=>{
@@ -1858,14 +2011,17 @@ function roaming(admin,log) {
 			node.hidden = !rows.length;
 			dom.content(node,rows);
 		}
+		reset.hidden = !show || !cleared;
+		const link = review.length ? _('View pair in diagnostics') : _('View all in diagnostics');
+		if (more.textContent!==link) dom.content(more,text(link));
 		more.hidden = !shortened;
 		feedback.hidden = shared.hidden && more.hidden;
 		if (inspect) {
-			if (!diagnostics) {
-				diagnostics = roamingDiagnostics(()=>index===undefined,log);
+			if (diagnostics?.selectedCount!==review.length) {
+				diagnostics = roamingDiagnostics(()=>index===undefined,log,review.length,choose);
 				dom.content(reports,diagnostics.nodes);
 			}
-			diagnostics.update(peers,selected,pairs);
+			diagnostics.update(peers,selected,pairs,review);
 		}
 		else if (diagnostics) {
 			diagnostics = null;
@@ -1876,7 +2032,9 @@ function roaming(admin,log) {
 	// Keep the controls mounted. Replace only the latest observations and
 	// invalidate them even on a hidden tab when status expires.
 	function update(data) {
-		if (!active && !data.error && !data.stale) {
+		// A failed confirmation on a hidden tab must still retire the choice,
+		// even if a later poll shows the same two slots again.
+		if (!active && !selection.length && !data.error && !data.stale) {
 			pending = data;
 			return;
 		}

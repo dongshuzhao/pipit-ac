@@ -10,6 +10,20 @@ const paths = {k:['rrm','neighbor_bit'],v:['interface_btm','main_bss'],r:['ft_st
 const keys = (o,list)=>o && typeof o==='object' && !Array.isArray(o) &&
 	Object.keys(o).length===list.length && list.every(k=>Object.prototype.hasOwnProperty.call(o,k));
 const knownBits = o=>bits.every(b=>typeof o?.[b]==='boolean');
+
+// Exact traces shared with the offline BTM rehearsal. A setter, a Join bit
+// or a related build cannot tell us what happens after a client declines.
+const ac = {path:'ac_first_three',refusal:'pending_can_retry'};
+const ac1800 = {...ac,timeoutLookupTraced:true};
+const btm = new Map([
+	['ap1200gi-v3-20200812',{path:'radio_countdown',refusal:'wnm_default_return'}],
+	['xap1800gi-v1-20211202',ac1800],
+	['xap1807gc-v1-20211202',ac1800],
+	['xap3000gi-v1-20211209',ac],
+	['xap3000gi-v2-20230209',ac]
+]);
+const btmProfile = build=>btm.get(build);
+
 function firmware(value) {
 	const m = typeof value==='string' && value.length<64 &&
 		/^\d{1,3}\.\d{1,3}\.\d{1,3} Build (20\d\d)(\d\d)(\d\d) Rel\.(\d{1,5})$/.exec(value);
@@ -72,15 +86,20 @@ function consistent(ap,p) {
 }
 
 const connected = ap=>ap.status==='adopted' && ap.connected===true;
+function joinProduct(ap) {
+	const caps = ap.capabilities;
+	return connected(ap) && caps?.source==='join' && Number.isInteger(caps.model_id) &&
+		caps.model_id>0 && caps.model_id<=0xffffffff && typeof caps.hardware==='string' &&
+		/^\d{1,3}\.\d{1,3}$/.test(caps.hardware) ? {product:caps.model_id,revision:caps.hardware} : null;
+}
 function compare(index,ap) {
 	if (!connected(ap)) return {flags:null,kind:'offline'};
 	const flags = knownBits(ap.roaming_join) ? ap.roaming_join : null;
-	const caps = ap.capabilities;
 	if (!index) return {flags,kind:'unavailable'};
-	if (caps?.source!=='join' || !Number.isInteger(caps.model_id) || caps.model_id<1 || caps.model_id>0xffffffff ||
-		typeof caps.hardware!=='string' || !/^\d{1,3}\.\d{1,3}$/.test(caps.hardware)) return {flags,kind:'missing'};
-	if (ap.hardware && ap.hardware!==caps.hardware) return {flags,kind:'conflict'};
-	const group = index.products.get(caps.model_id+'/'+caps.hardware);
+	const join = joinProduct(ap);
+	if (!join) return {flags,kind:'missing'};
+	if (ap.hardware && ap.hardware!==join.revision) return {flags,kind:'conflict'};
+	const group = index.products.get(join.product+'/'+join.revision);
 	if (!group) return {flags,kind:'unknown'};
 	if (!consistent(ap,group[0])) return {flags,kind:'conflict'};
 	if (!firmware(ap.firmware)) return {flags,kind:'incomplete'};
@@ -94,7 +113,7 @@ function compare(index,ap) {
 	// A hardware pass can involve a different FT path. Keep the observation
 	// separate and prompt for review before applying this static comparison.
 	const reviewFT = profile.setup?.r==='ft_stub' && profile.hardware.r?.result==='passed';
-	return {flags,kind:'exact',profile,differences,reviewFT};
+	return {flags,kind:'exact',profile,differences,reviewFT,refusal:btmProfile(profile.id)?.refusal ?? null};
 }
 
 // Only use the controller's confirmed effective layout. No UCI, catalog
@@ -200,9 +219,9 @@ function preflight(data) {
 	return p.state===state ? p : null;
 }
 
-const api = {createIndex,compare,networks,security,preflight};
+const api = {createIndex,compare,joinProduct,networks,security,preflight};
 if (typeof baseclass==='undefined') {
-	module.exports = api;
+	module.exports = {...api,btmProfile};
 } else {
 	let pending;
 	return baseclass.extend({...api,load() {

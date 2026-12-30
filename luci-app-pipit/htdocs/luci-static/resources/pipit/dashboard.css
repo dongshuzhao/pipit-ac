@@ -264,6 +264,19 @@
 	min-inline-size: 46rem;
 }
 
+.pipit-pair-review .table {
+	min-inline-size: 34rem;
+	table-layout: fixed;
+}
+
+.pipit-pair-review .table :is(th,td) {
+	overflow-wrap: anywhere;
+}
+
+.pipit-pair-review .table :is(th,td):first-child {
+	width: 24%;
+}
+
 .pipit-controller > section + section {
 	border-block-start: 1px solid color-mix(in srgb, currentColor 18%, transparent);
 	padding-block-start: 1rem;

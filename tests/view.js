@@ -475,6 +475,8 @@ async function testPreview(tab,pane,live) {
 		/\.pipit-advice > div\s*\{\s*font-weight:\s*normal;/);
 	assert.equal(pane.querySelector('h3').textContent,'Roaming');
 	inspect(true);
+	assert.match(both.textContent,/Session details are missing/);
+	assert(!pairs().button('Use as source'));
 	assert.deepEqual(pairs().querySelector('tbody').children.map(tr=>tr.children.map(n=>n.textContent)),[
 		['1','Hall (2.4 GHz, Slot 1)','Live','19','Living Room (5 GHz, Slot 3)'],
 		['2','Living Room (5 GHz, Slot 3)','Live','19','Hall (2.4 GHz, Slot 1)']]);
@@ -532,6 +534,7 @@ async function testPreview(tab,pane,live) {
 	[...timers].at(-1).fn();
 	assert(!pairs() && !both.textContent);
 	await live.fn();
+	await testSelectedPair(tab,pane,live,true);
 	flip(0);flip(1);flip(2);
 	assert(!pairs());
 	inspect(false);
@@ -541,6 +544,284 @@ async function testPreview(tab,pane,live) {
 	statusOverride=prior;
 	await live.fn();
 	assert.deepEqual(state(),untouched);
+}
+
+async function testSelectedPair(tab,pane,live,canEdit) {
+	const {details,hint,inspect,simple}=roamingPanel(pane);
+	const checks=pane.querySelectorAll('input').filter(n=>n.type==='checkbox');
+	assert.equal(checks.length,canEdit?3:0);
+	assert(checks.every(c=>c.checked));
+	const unchanged=()=>[actionCalls,configReads,saves,applies,eventCalls.length,profileRequests,
+		networkReads,polls.length,JSON.stringify(config)];
+	const before=unchanged(), prior=statusOverride;
+	let reads=statusReads;
+	const poll=async data=>{
+		statusOverride=data;
+		await live.fn();
+		assert.equal(statusReads,++reads);
+	};
+	const hall='Hall', room='Living Room', other='Storage';
+	const model='xap3000gi-v1-20211209', edition='xap3000gi-v2-20230209', stub='xap1800gi-v1-20211202';
+	const service=(slot,extra={})=>({slot,ssid:'Lab',vlan:19,security:1,auth:2,...extra});
+	const low=service('radio1_wlan1'), high=service('radio2_wlan3'), second=service('radio1_wlan4');
+	const guest=service('radio2_wlan2',{ssid:'Guest',security:4,auth:3});
+	const ap=(name,build,networks)=>({...profileAP(name,build),session:17,networks});
+	const devices=[
+		ap(hall,model,[low,high,guest]),ap(other,stub,[low,high]),
+		ap(room,edition,[high,second,guest]),ap('Office',model,[low])
+	];
+	const member=(device,w)=>({device,slot:w.slot});
+	const groups=[
+		[member(0,low),member(0,high),member(1,low),member(2,high),member(2,second)],
+		// Same public fields, separate controller-confirmed services.
+		[member(1,high),member(3,low)],
+		[member(0,guest),member(2,guest)]
+	];
+	const frame=(devices,groups)=>({instance:'test-controller',devices,events:[],discovery_only:false,
+		sessions:devices.map(({identity})=>({identity,idle_seconds:10})),
+		roaming_preflight:{state:'candidate',groups,issues:[]}});
+	const data=frame(devices,groups), original=JSON.stringify(data);
+	const region=label=>[...details.walk()].find(n=>n.role==='region' && n['aria-label']===label);
+	const review=()=>region('Selected pair');
+	const targets=()=>region('Matching peers');
+	const sources=()=>region('Two-AP WLAN check');
+	const row=label=>review().querySelector('tbody').children.find(tr=>tr.firstChild.textContent===label);
+	const cells=label=>row(label)?.children.slice(1).map(n=>n.textContent);
+	const action=(list,label,name,slot)=>{
+		const match=list.querySelector('tbody').children.filter(tr=>tr.children[1].textContent===name && tr.children[2].textContent===slot);
+		assert.equal(match.length,1,name);
+		const control=match[0].button(label);
+		assert(control['aria-label'].includes(name) && control['aria-label'].includes(slot));
+		return control;
+	};
+	const pick=()=>action(sources(),'Use as source','Hall (2.4 GHz, Slot 1)','Lab').click();
+	const compare=()=>action(targets(),'Compare','Living Room (5 GHz, Slot 3)','Lab').click();
+	const select=()=>{pick();compare();};
+	const flip=i=>{checks[i].checked=!checks[i].checked;checks[i].change();};
+	inspect(false);
+	await poll(data);
+	assert.match(hint('other').textContent,/Hall.*↔.*Storage/);
+	assert.match(hint('r').textContent,/Storage.*ignores fast handoff/);
+	assert.match(hint('r').textContent,/Guest.*WPA3/);
+	inspect(true);
+	pick();
+	assert(!sources() && !review() && !hint('other').textContent.includes('↔'));
+	assert.deepEqual(targets().querySelector('tbody').children.map(r=>r.children[1].textContent),[
+		'Storage (2.4 GHz, Slot 1)','Living Room (5 GHz, Slot 3)','Living Room (2.4 GHz, Slot 4)']);
+	assert(details.querySelector('h4').focused);
+	compare();
+	assert(review() && !targets() && !sources());
+	assert(details.querySelector('h4').focused);
+	assert.equal(details.querySelector('h4').textContent,'Selected pair');
+	assert.deepEqual(review().querySelectorAll('th').map(n=>n.textContent),['Evidence','Source','Peer']);
+	assert.match(cells('Access point')[0],/^Hall \(2.4 GHz, Slot 1\)/);
+	assert.match(cells('Access point')[1],/^Living Room \(5 GHz, Slot 3\)/);
+	assert.deepEqual(cells('Network name (SSID)'),['LabVLAN 19','LabVLAN 19']);
+	assert.deepEqual(cells('Configured security'),['WPA2-PSK','WPA2-PSK']);
+	assert(cells('Firmware comparison').every(t=>t.includes('Exact inventory match')));
+	assert(cells('Join product and revision (81)')[1].endsWith('V2.0'));
+	assert.deepEqual(cells('802.11k (E41)'),['Neighbor Report bit','Neighbor Report bit']);
+	assert(cells('802.11v (E42)').every(t=>/Main BSS required.*retry after the client declines/.test(t)));
+	assert.deepEqual(cells('802.11r (E43)'),['Verify FT suite','Verify FT suite']);
+	assert(cells('Hardware tests').every(t=>/E41 Untested.*E42 Untested.*E43 Untested/.test(t)));
+	assert.match(details.textContent,/peer BSSID.*service intact.*FT authentication and reassociation/);
+	assert.match(hint('other').textContent,/Hall.*→.*Living Room.*Matching configuration only/);
+	const advice=()=>['k','v','r','other'].map(k=>hint(k).textContent).join(' ');
+	assert(!/Office|Storage|Guest|WPA3|ignores fast handoff|test-controller|network mode/i.test(details.textContent+advice()));
+	assert(!details.querySelector('strong') && !hint('other').querySelector('strong'));
+	assert(!view.settingsActions || view.settingsActions.hidden);
+	assert(!pane.button('Apply') && !pane.button('Save'));
+	if (canEdit) {
+		flip(0);flip(1);
+		assert(!/E41|E42|refusal/.test(details.textContent));
+		assert(row('802.11r (E43)'));
+		flip(2);
+		assert(!review() && !advice().trim());
+		flip(1);
+		assert(row('802.11v (E42)') && !/E41|E43/.test(details.textContent));
+		flip(0);flip(1);
+		assert(row('802.11k (E41)') && !/E42|E43/.test(details.textContent));
+		flip(1);flip(2);
+	}
+	const expected=review().textContent;
+	const next=structuredClone(data);
+	next.devices.reverse();
+	for (const ap of next.devices) ap.networks.reverse();
+	next.sessions.reverse();
+	next.roaming_preflight.groups.reverse();
+	for (const g of next.roaming_preflight.groups)
+		for (const ref of g.reverse()) ref.device=next.devices.length-1-ref.device;
+	next.devices[2].roaming_join=null;
+	next.devices[2].session++;
+	await poll(next);
+	assert.equal(review().textContent,expected);
+	// Losing the example peer leaves the chosen pair and its evidence intact.
+	const fewer=frame([devices[0],devices[2]],[
+		[member(0,low),member(0,high),member(1,high),member(1,second)],
+		[member(0,guest),member(1,guest)]
+	]);
+	await poll(fewer);
+	assert.equal(review().textContent,expected);
+	assert.equal(statusReads,reads);
+	inspect(false);
+	simple();
+	assert.match(advice(),/Hall.*→.*Living Room/);
+	tab('plan').click();
+	await poll(data);
+	tab('roaming').click();
+	pane.button('View pair in diagnostics').click();
+	details.toggle();
+	assert.equal(review().textContent,expected);
+	details.button('Change peer').click();
+	action(targets(),'Compare','Living Room (2.4 GHz, Slot 4)','Lab').click();
+	assert.match(cells('Access point')[1],/^Living Room \(2.4 GHz, Slot 4\)/);
+	details.button('All assignments').click();
+	assert(!review() && sources());
+	// Firmware observations change independently of assignment confirmation.
+	// A related build, a missing Join and a flag conflict all need different advice.
+	select();
+	const changed=edit=>{
+		const current=structuredClone(data);
+		edit(current,current.devices[2]);
+		return current;
+	};
+	const replaceBuild=build=>changed((s,peer)=>{
+		const {model,hardware,capabilities,firmware,roaming_join}=profileAP(room,build);
+		Object.assign(peer,{model,hardware,capabilities,firmware,roaming_join});
+	});
+	await poll(replaceBuild(stub));
+	assert.deepEqual(cells('802.11k (E41)'),['Neighbor Report bit','RRM setting only']);
+	assert.match(cells('802.11v (E42)')[1],/Per-WLAN scope unknown.*can retry/);
+	assert.deepEqual(cells('802.11r (E43)'),['Verify FT suite','No effect']);
+	assert.match(hint('r').textContent,/Living Room.*ignores fast handoff/);
+	await poll(replaceBuild('xap1800gi-v1-20220704'));
+	assert.match(cells('Firmware comparison')[1],/Related build only.*Inference only.*1\.0\.9.*1\.0\.11/);
+	assert.equal(cells('802.11r (E43)')[1],'Unknown');
+	assert(!cells('802.11v (E42)')[1].includes('can retry'));
+	assert.match(cells('Hardware tests')[1],/E41 Unknown.*E42 Unknown.*E43 Unknown/);
+	await poll(replaceBuild('ap1200gi-v3-20200812'));
+	assert.match(cells('802.11v (E42)')[1],/Unknown.*refusal does not confirm/);
+	assert.equal(cells('802.11r (E43)')[1],'Unknown');
+	await poll(changed((s,peer)=>peer.roaming_join=null));
+	assert.equal(cells('Join flags (50)')[1],'Unknown');
+	assert.match(cells('Firmware comparison')[1],/Exact inventory match/);
+	assert.match(hint('other').textContent,/Living Room.*Only the software version/);
+	await poll(changed((s,peer)=>peer.capabilities.source='discovery'));
+	assert.equal(cells('Join product and revision (81)')[1],'Unknown');
+	assert.match(cells('Firmware comparison')[1],/Join product or revision missing/);
+	assert.match(cells('Join flags (50)')[1],/18 \(Bit set\)/);
+	assert.equal(cells('802.11k (E41)')[1],'Unknown');
+	await poll(changed((s,peer)=>peer.roaming_join.control25=false));
+	assert.match(cells('Join flags (50)')[1],/Differs from this build \(25\)/);
+	for(const key of ['802.11k (E41)','802.11v (E42)','802.11r (E43)'])
+		assert.equal(cells(key)[1],'Conflicting evidence');
+	await poll(changed((s,peer)=>peer.hardware='1.0'));
+	assert.match(cells('Firmware comparison')[1],/Product or revision mismatch/);
+	assert.equal(cells('802.11r (E43)')[1],'Conflicting evidence');
+	await poll(data);
+	assert.equal(review().textContent,expected);
+	details.button('All assignments').click();
+	action(sources(),'Use as source','Hall (5 GHz, Slot 2)','Guest').click();
+	targets().button('Compare').click();
+	assert(cells('802.11r (E43)').every(t=>t==='Forced off if SAE is active'));
+	assert(!/Verify FT suite|Storage/.test(review().textContent));
+	assert.match(hint('r').textContent,/Guest.*WPA3/);
+
+	// Changing both ends together still invalidates the old selection. A
+	// different service can have the same visible SSID, VLAN and auth.
+	const wpa=changed(s=>{for(const i of [0,2]) Object.assign(s.devices[i].networks.at(-1),{security:1,auth:1});});
+	await poll(wpa);
+	assert(!review() && !targets());
+	assert.match(advice(),/Selection cleared/);
+	action(sources(),'Use as source','Hall (5 GHz, Slot 2)','Guest').click();
+	targets().button('Compare').click();
+	assert(cells('802.11r (E43)').every(t=>t==='Forced off for WPA1 only'));
+	await poll(data);
+	const split=changed(s=>{
+		const [one,two]=s.roaming_preflight.groups;
+		[one[3],two[1]]=[two[1],one[3]];
+	});
+	assert(profiles.preflight(split));
+	const lost=async next=>{
+		await poll(next);
+		assert(!review() && !targets() && !pane.button('Change peer'));
+		assert(!advice().includes('↔') && !advice().includes('→'));
+		await poll(data);
+		assert(!review() && !targets() && sources());
+		assert.match(hint('other').textContent,/Selection cleared/);
+	};
+	select();
+	await lost(split);
+	pick();
+	await lost(changed(s=>s.devices[0].session++));
+	select();
+	tab('plan').click();
+	await poll(changed((s,peer)=>peer.provision_status='pending'));
+	await poll(data);
+	tab('roaming').click();
+	assert(!review() && sources() && /Selection cleared/.test(advice()));
+	select();
+	inspect(false);
+	[...timers].at(-1).fn();
+	await poll(data);
+	inspect(true);
+	assert(!review() && !targets() && sources());
+	pane.button('Show all advice').click();
+	assert.match(hint('other').textContent,/Hall.*↔.*Storage/);
+	if (canEdit) {
+		for (const edit of [
+			s=>s.instance='other-controller',s=>delete s.instance,s=>delete s.sessions,
+			(s,peer)=>peer.session++, (s,peer)=>delete peer.session, (s,peer)=>peer.session=0,
+			s=>s.sessions[0].idle_seconds=121, s=>s.config_reload={result:'failed'},
+			(s,peer)=>peer.connected=false, (s,peer)=>peer.provision_status='failed',
+			(s,peer)=>peer.scheduled_off=[high.slot], (s,peer)=>peer.schedule_deferred=true,
+			(s,peer)=>peer.apply_slots[high.slot]={op:'set',ssid:'Lab',state:'pending'},
+			s=>s.roaming_preflight.groups[0].pop(), s=>delete s.roaming_preflight,
+			s=>s.discovery_only=true
+		]) {
+			select();
+			await lost(changed(edit));
+		}
+		select();
+		await lost({error:'Connection refused'});
+		select();
+		flip(0);flip(1);flip(2);
+		await poll(split);
+		await poll(data);
+		flip(0);flip(1);flip(2);
+		assert(!review() && /Selection cleared/.test(advice()));
+		pane.button('Show all advice').click();
+	} else {
+		// Many slots per AP still use one row per assignment. Only the
+		// selected group is searched, and only one page gets buttons.
+		const many=Array.from({length:32},(_,i)=>ap('Zone '+i,model,
+			Array.from({length:14},(_,j)=>service('radio'+(j<7?1:2)+'_wlan'+(j%7+1)))));
+		const batch=frame(many,[many.flatMap((a,i)=>a.networks.map(w=>member(i,w)))]);
+		await poll(batch);
+		assert.equal(sources().querySelectorAll('button').length,10);
+		sources().button('Use as source').click();
+		const matching=details.querySelector('section');
+		assert.equal(matching.querySelector('.pipit-results').textContent,'Results '+(many.length-1)*14);
+		assert.equal(targets().querySelectorAll('button').length,10);
+		const query=matching.querySelector('input');
+		query.value='Zone '+(many.length-1);
+		query.oninput();
+		assert.equal(matching.querySelector('.pipit-results').textContent,'Results 14 / '+(many.length-1)*14);
+		matching.button('Next').click();
+		assert.equal(targets().querySelectorAll('button').length,4);
+		await poll(batch);
+		assert.equal(targets().querySelectorAll('button').length,4);
+		action(targets(),'Compare',query.value+' (5 GHz, Slot 7)','Lab').click();
+		assert(cells('Access point')[1].startsWith(query.value+' (5 GHz, Slot 7)'));
+		assert.equal(review().querySelectorAll('th').length,3);
+		details.button('All assignments').click();
+	}
+	assert.equal(JSON.stringify(data),original);
+	assert.equal(statusReads,reads);
+	assert.deepEqual(unchanged(),before);
+	inspect(false);
+	await poll(prior);
+	inspect(true);
 }
 
 async function testRoaming(monitor) {
@@ -610,7 +891,8 @@ async function testRoaming(monitor) {
 	const movement=pane.querySelectorAll('section').find(n=>n.firstChild?.textContent.startsWith('Recent moves'));
 	assert(pane.querySelectorAll('input').every(n=>n.type==='search'));
 	assert(pane.button('Movement history').hidden);
-	assert(pane.querySelectorAll('button').every(n=>n===pane.button('Movement history') ||
+	assert(pane.button('Show all advice').hidden);
+	assert(pane.querySelectorAll('button').every(n=>n===pane.button('Movement history') || n===pane.button('Show all advice') ||
 		['Details','Next','Previous','View all in diagnostics'].includes(n.textContent)));
 	details.button('Details').click();
 	const active = dialogPanes().find(n=>!n.hidden);
@@ -716,6 +998,7 @@ async function testRoaming(monitor) {
 	assert.equal(profileRequests,1);
 	assert.equal(call,undefined);
 	assert.equal(configReads,0);
+	await testSelectedPair(id=>tabs.find(t=>t.id==='pipit-tab-'+id),pane,live,false);
 	statusOverride={error:'Connection refused'};
 	await live.fn();
 	assert(!rows('Recent moves') && !pane.textContent.includes('Office 11'));

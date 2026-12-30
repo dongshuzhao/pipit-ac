@@ -3,22 +3,11 @@
 // callbacks are supplied by the fixture. Nothing here emits or reads frames.
 'use strict';
 const {byte,flag,fields,operatingClass}=require('./lab-xap');
+const {btmProfile}=require('../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming.js');
 
 const limit=4096;
-// Exact firmware traces only. A setup setter or a related build is not
-// evidence for selection, response handling or a timeout lookup failure.
-const ac={path:'ac_first_three',refusal:'pending_can_retry'};
-const ac1800={...ac,timeoutLookupTraced:true};
-const ap1200={path:'radio_countdown',refusal:'wnm_default_return'};
-const profiles=new Map([
-  ['ap1200gi-v3-20200812',ap1200],
-  ['xap1800gi-v1-20211202',ac1800],
-  ['xap1807gc-v1-20211202',ac1800],
-  ['xap3000gi-v1-20211209',ac],
-  ['xap3000gi-v2-20230209',ac]
-]);
-const btmPath=build=>profiles.get(build)?.path ?? null;
-const btmRefusal=build=>profiles.get(build)?.refusal ?? null;
+const btmPath=build=>btmProfile(build)?.path ?? null;
+const btmRefusal=build=>btmProfile(build)?.refusal ?? null;
 const timeoutMiss=e=>e==='timeout_no_state' || e==='timeout_no_work';
 const rowFields={
   localAp:flag,radio:x=>byte(x) && x>0,maxRadios:x=>byte(x) && x>0,
@@ -455,12 +444,13 @@ function reset(out,event) {
 
 function replayBtm(input,build) {
   const bad={status:'unsupported'};
-  const profile=profiles.get(build);
+  const profile=btmProfile(build);
   if (!profile || input.length>limit) return bad;
   if (!input.length) return {status:'missing'};
   let p;
   try { p=JSON.parse(input); } catch { return bad; }
-  if (profile===ap1200) return replayAp1200(p,bad);
+  if (profile.path==='radio_countdown') return replayAp1200(p,bad);
+  if (profile.path!=='ac_first_three') return bad;
   if (!fields(p,{
     ...rowFields,
     stationFound:flag,stationMask:x=>byte(x) && x<=7,vEnabled:flag,servingBss:flag,

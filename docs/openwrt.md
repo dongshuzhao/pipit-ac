@@ -202,7 +202,7 @@ Open **Network → AP Controller → Roaming**. Select any combination to check 
 | **802.11v** | Receive a suggestion to switch. The device can decline. |
 | **802.11r** | Switch faster when the device and both access points support fast handoff with the chosen security mode. |
 
-This is a local preview. Pipit cannot read or change live roaming settings. An unchecked option skips its check. Choices survive polls and tab changes until reload and never enter Save & Apply. Read-only users see advice for all three features without switches. See the [plan for live settings](../PLAN.md#luci-roaming-and-radio-planning).
+This is a local preview. Pipit cannot read or change live roaming settings. An unchecked option skips its check. Feature choices survive polls and tab changes until reload and never enter Save & Apply. Read-only users see advice for all three features without switches. See the [plan for live settings](../PLAN.md#luci-roaming-and-radio-planning).
 
 **Reading the advice.** Check the names beside each option. An exception can apply to one network and band, such as a guest network using mixed WPA2/WPA3. Keep your network secure. A missing warning cannot establish compatibility. If an AP reports conflicting information or only a related software version has been reviewed, check the exact version on the AP. A second wired AP on the same network is needed to test handoff.
 
@@ -211,7 +211,7 @@ This is a local preview. Pipit cannot read or change live roaming settings. An u
 **Roaming diagnostics** expands on demand. Large groups link here using **View all in diagnostics**. Lists with more than ten entries include search and paging. For a long movement list use **Between APs** or **Within one AP** to filter the changes.
 
 - **AP compatibility** separates Join flags, [firmware comparisons](roaming.md#compare-wired-builds) and hardware tests. A related build is a hint only.
-- **[Two-AP WLAN check](#two-ap-wlan-check)** shows a matching slot on another AP or explains what prevented the comparison.
+- **[Two-AP WLAN check](#two-ap-wlan-check)** shows an example peer or a blocker. Choose two assignments for a side-by-side review.
 - **WLAN compatibility** shows the selected checks for confirmed assignments. Probe, pending changes, failed provisioning and deferred schedules cannot supply a confirmed layout. Each band and slot remains separate even for identical network names. The AP’s actual primary network, active security and client support remain unknown.
 - The [AP report tables](roaming.md#inspect-ap-reports) separate station triggers (88) from radio neighbor measurements (93). Select **Details** on a report to inspect the AP snapshot. A dash indicates missing data. An empty report can contain measured zeros.
 
@@ -219,7 +219,14 @@ This is a local preview. Pipit cannot read or change live roaming settings. An u
 
 ### Two-AP WLAN check
 
-Select a roaming option. The advice gives one example by network name, AP, band and slot. Open **Roaming diagnostics** to see all assignments. Lists longer than ten rows support search and the **Matching configuration** and **Needs attention** filters. Two bands on one AP cannot form a pair. The controller compares the current managed assignments after profile targeting, slot allocation and scheduling. Unsaved edits have no effect.
+The controller compares managed assignments after profile targeting, slot allocation and scheduling. Unsaved edits have no effect. An example peer is only one of the possible matches.
+
+1. Select the features to check. Read-only accounts already see all three. Open **Roaming diagnostics → Two-AP WLAN check**. Larger lists support search, paging and the **Matching configuration** and **Needs attention** filters.
+2. Choose **Use as source** on the intended AP, band and slot. Under **Matching peers**, choose **Compare** beside a slot on another AP. The list includes all eligible slots in that confirmed group. Two bands on the same AP cannot form a pair.
+3. Read **Selected pair** from source to peer. The advice beside the feature switches now covers only these two assignments. Compare Join reports, the exact firmware or a labelled inference, and any build tests separately. Check the listed gaps for [E41–E43](testing.md#check-a-candidate-pair). The review sends no AP traffic and saves nothing.
+4. Use **Change peer** to keep the source or **All assignments** to choose a new source and restore the full diagnostics. Closing the disclosure preserves a current selection.
+
+Each poll resolves the AP identities and slots again, including on other tabs. Reordering is harmless. A new controller instance or AP session, changed public assignment, lost confirmation, split group, status error or 30-second expiry clears the choice. Review the new list yourself. Pipit never substitutes the example peer. Without current session details an example may still be visible while selection is unavailable.
 
 For a headless check, read `roaming_preflight` in `pipit-ctl status`. Each array in `groups` represents one shared configuration. Choose two members with different `device` values. Look up the zero-based positions in **the same response's** `devices` array and find each `slot` in that AP's `networks`. For example, `[{"device":0,"slot":"radio1_wlan1"},{"device":2,"slot":"radio2_wlan3"}]` links the first AP's 2.4 GHz slot 1 to the third AP's 5 GHz slot 3. Positions can change on the next poll. A client's `alternative_slot` stays on its current AP.
 

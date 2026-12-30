@@ -798,6 +798,15 @@ async function exercise(){
       const printed=JSON.stringify(snapshot);
       assert(!printed.includes(wlan.key) && !printed.includes(altKey));
       assert.deepEqual(snapshot.roaming_preflight,expected);
+      if(expected.state==='candidate'){
+       // The read-only LuCI pair review also needs live session continuity.
+       assert(typeof snapshot.instance==='string' && snapshot.instance.length>0);
+       for(const {device} of ends){
+        const ap=snapshot.devices[device];
+        assert(Number.isSafeInteger(ap.session) && ap.session>0);
+        assert(snapshot.sessions.some(s=>s.identity===ap.identity && s.idle_seconds>=0 && s.idle_seconds<=120));
+       }
+      }
       const safe=require('../tools/lab').observer()(snapshot).roamingPreflight;
       const resolve=row=>({ap:row.device+1,slot:row.slot||null});
       assert.deepEqual(safe,{state:expected.state,groups:expected.groups.map(group=>group.map(resolve)),

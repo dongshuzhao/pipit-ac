@@ -2256,3 +2256,78 @@ msgstr "需要檢查"
 
 msgid "Each slot shows one matching slot on another AP, when available. Check firmware and client behavior separately."
 msgstr "每個槽位顯示另一存取點上的一個相符槽位（如有）。請另行檢查韌體和用戶端行為。"
+
+msgid "The AP can retry after the client declines."
+msgstr "用戶端拒絕後，存取點仍可能重試。"
+
+msgid "A refusal does not confirm that pending steering has stopped."
+msgstr "收到拒絕回應後，仍無法確認待處理的漫遊引導是否已停止。"
+
+msgid "Behavior after refusal is unknown."
+msgstr "用戶端拒絕後的行為未知。"
+
+msgid "Choose a matching slot on another AP in diagnostics."
+msgstr "請在漫遊診斷中選擇另一個存取點上相符的插槽。"
+
+msgid "Selection cleared. The session, assignment or match changed. Choose a source again in diagnostics."
+msgstr "工作階段、分配或配對關係已變更，已清除所選項目。請在漫遊診斷中重新選擇來源存取點。"
+
+msgid "Choose a source in diagnostics to review a specific pair."
+msgstr "在漫遊診斷中選擇來源存取點，即可比較指定的兩個存取點。"
+
+msgid "Session details are missing. Refresh before choosing a pair."
+msgstr "缺少工作階段資訊。請重新整理後再選擇存取點。"
+
+msgid "All assignments"
+msgstr "所有分配"
+
+msgid "Matching peers"
+msgstr "相符的目標存取點"
+
+msgid "Compare"
+msgstr "比較"
+
+msgid "Choose one slot on a different AP. Only matching confirmed assignments are listed."
+msgstr "請選擇另一個存取點上的一個插槽。這裡只列出已確認且相符的分配。"
+
+msgid "Source"
+msgstr "來源存取點"
+
+msgid "Selected pair"
+msgstr "選取的存取點組合"
+
+msgid "Match the client request and Neighbor Report. Verify the peer BSSID, operating class and channel on the second AP."
+msgstr "將用戶端請求與鄰居報告回應配對，在第二個存取點上確認目標 BSSID、操作類別和頻道。"
+
+msgid "Verify the source BSS and proposed peer. Check acceptance and refusal separately. Refusal must leave service intact without retries or removal."
+msgstr "確認來源 BSS 和建議的目標存取點。分別檢查接受和拒絕的情況。用戶端拒絕後應維持服務，不得重試或強制離線。"
+
+msgid "Verify a common mobility domain and FT suite, then confirm FT authentication and reassociation on the peer."
+msgstr "確認雙方的行動網域和 FT 套件是否一致，再確認目標存取點上的 FT 驗證和重新關聯。"
+
+msgid "Change peer"
+msgstr "更換目標存取點"
+
+msgid "The WLAN configuration matches. Verify both builds and active radio settings. A build test cannot validate this pair."
+msgstr "WLAN 設定相符。請確認雙方的韌體版本和實際無線電設定。單一版本的測試無法驗證這組存取點。"
+
+msgid "Join product and revision (81)"
+msgstr "Join 產品編號和硬體版本（81）"
+
+msgid "Peer"
+msgstr "目標存取點"
+
+msgid "Live roaming settings are unknown. Pipit does not steer clients."
+msgstr "目前的漫遊設定未知。Pipit 不會引導用戶端漫遊。"
+
+msgid "Selection cleared. No current pair can be verified. Check sessions and assignments before trying again."
+msgstr "已清除所選項目。目前無法確認相符的存取點，請檢查工作階段和分配後再試。"
+
+msgid "Use as source"
+msgstr "設為來源存取點"
+
+msgid "Show all advice"
+msgstr "顯示所有建議"
+
+msgid "View pair in diagnostics"
+msgstr "在診斷中檢視這組存取點"

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const root='../luci-app-pipit/htdocs/luci-static/resources/pipit/';
 const data=require(root+'roaming-profiles.json');
-const {createIndex,compare,networks,security}=require(root+'roaming.js');
+const {createIndex,compare,joinProduct,networks,security}=require(root+'roaming.js');
 const {describe}=require('../tools/lab-profiles');
 
 module.exports = (run,secret)=>{
@@ -89,7 +89,11 @@ module.exports = (run,secret)=>{
   const review=(id,overrides={})=>compare(index,{...device(id),...overrides});
   for(const id of [stub,panel,standard,edition]){
     const ap=device(id);
+    assert.deepEqual(joinProduct(ap),{product:ap.capabilities.model_id,revision:ap.hardware});
+    assert.equal(joinProduct({...ap,connected:false}),null);
+    assert.equal(joinProduct({...ap,capabilities:{...ap.capabilities,source:'discovery'}}),null);
     assert.equal(review(id).profile.id,id);
+    assert.equal(review(id).refusal,'pending_can_retry');
     assert.deepEqual(review(id).differences,[]);
     assert.equal(review(id,{capabilities:{...ap.capabilities,source:'discovery'}}).kind,'missing');
     assert.equal(review(id,{hardware:'8.0'}).kind,'conflict');
@@ -103,6 +107,7 @@ module.exports = (run,secret)=>{
     const newer=review(id,{firmware:'1.0.37 Build 20260517 Rel.1'});
     assert.equal(newer.hint.id,id);
     assert.equal(newer.profile,undefined);
+    assert.equal(newer.refusal,undefined);
     for(const key of ['ft18','control25','extra53']){
       const flags={...ap.roaming_join,[key]:!ap.roaming_join[key]};
       assert.deepEqual(review(id,{roaming_join:flags}).differences,[key]);
@@ -114,6 +119,9 @@ module.exports = (run,secret)=>{
   assert.equal(review(standard,{model:device(panel).model}).kind,'conflict');
   assert.equal(review(standard,{model:device(standard).model+' Plus'}).kind,'conflict');
   assert.equal(review(other).kind,'related');
+  assert.equal(review(other).refusal,undefined);
+  assert.equal(review(wifi5).refusal,'wnm_default_return');
+  assert.equal(review('ap306i-v3-20200813').refusal,null);
   assert.equal(review(other).hint.id,stub);
   assert.equal(review(other).profile,undefined);
   for (const id of ['ap306i-v3-20200813','ap1200gi-v3-20200812','7ap5100hi-v1-20250305']) {

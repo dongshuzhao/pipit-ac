@@ -2256,3 +2256,78 @@ msgstr "需要检查"
 
 msgid "Each slot shows one matching slot on another AP, when available. Check firmware and client behavior separately."
 msgstr "每个槽位显示另一接入点上的一个匹配槽位（如有）。请另行检查固件和客户端行为。"
+
+msgid "The AP can retry after the client declines."
+msgstr "客户端拒绝后，接入点仍可能重试。"
+
+msgid "A refusal does not confirm that pending steering has stopped."
+msgstr "收到拒绝响应后，仍无法确认待处理的漫游引导是否已停止。"
+
+msgid "Behavior after refusal is unknown."
+msgstr "客户端拒绝后的行为未知。"
+
+msgid "Choose a matching slot on another AP in diagnostics."
+msgstr "请在漫游诊断中选择另一接入点上匹配的槽位。"
+
+msgid "Selection cleared. The session, assignment or match changed. Choose a source again in diagnostics."
+msgstr "会话、分配或匹配关系已变化，已清除所选项。请在漫游诊断中重新选择源接入点。"
+
+msgid "Choose a source in diagnostics to review a specific pair."
+msgstr "在漫游诊断中选择源接入点，即可比较指定的两个接入点。"
+
+msgid "Session details are missing. Refresh before choosing a pair."
+msgstr "缺少会话信息。请刷新后再选择接入点。"
+
+msgid "All assignments"
+msgstr "全部分配"
+
+msgid "Matching peers"
+msgstr "匹配的目标接入点"
+
+msgid "Compare"
+msgstr "比较"
+
+msgid "Choose one slot on a different AP. Only matching confirmed assignments are listed."
+msgstr "请选择另一接入点上的一个槽位。这里只列出已确认且匹配的分配。"
+
+msgid "Source"
+msgstr "源接入点"
+
+msgid "Selected pair"
+msgstr "所选接入点对"
+
+msgid "Match the client request and Neighbor Report. Verify the peer BSSID, operating class and channel on the second AP."
+msgstr "将客户端请求与邻居报告响应配对，在第二个接入点上核实目标 BSSID、操作类别和信道。"
+
+msgid "Verify the source BSS and proposed peer. Check acceptance and refusal separately. Refusal must leave service intact without retries or removal."
+msgstr "核实源 BSS 和建议的目标接入点。分别检查接受和拒绝的情况。客户端拒绝后应保持服务，不得重试或强制下线。"
+
+msgid "Verify a common mobility domain and FT suite, then confirm FT authentication and reassociation on the peer."
+msgstr "核实双方的移动域和 FT 套件是否一致，再确认目标接入点上的 FT 认证和重新关联。"
+
+msgid "Change peer"
+msgstr "更换目标接入点"
+
+msgid "The WLAN configuration matches. Verify both builds and active radio settings. A build test cannot validate this pair."
+msgstr "WLAN 配置匹配。请核实双方的固件版本和实际射频设置。单个版本的测试不能验证这对接入点。"
+
+msgid "Join product and revision (81)"
+msgstr "Join 产品编号和硬件版本（81）"
+
+msgid "Peer"
+msgstr "目标接入点"
+
+msgid "Live roaming settings are unknown. Pipit does not steer clients."
+msgstr "当前漫游设置未知。Pipit 不会引导客户端漫游。"
+
+msgid "Selection cleared. No current pair can be verified. Check sessions and assignments before trying again."
+msgstr "已清除所选项。当前无法确认匹配的接入点，请检查会话和分配后重试。"
+
+msgid "Use as source"
+msgstr "设为源接入点"
+
+msgid "Show all advice"
+msgstr "显示全部建议"
+
+msgid "View pair in diagnostics"
+msgstr "在诊断中查看这对接入点"
