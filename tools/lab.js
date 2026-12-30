@@ -579,7 +579,9 @@ function roamingRestore(input,build) {
   if (!target) return unsupported;
   let pos=1;
   for (const stage of restore.stages) {
-    const error=target.step(stage,rows[pos++]);
+    const row=rows[pos++];
+    const error=restore.isSetup(stage) ?
+      target.checkSetup(stage,row) || target.write(stage) : target.check(stage,row);
     if (error) return error;
     if (stage==='current' && target.unchanged)
       return pos===rows.length ? {...target.result,stage:'unchanged',changeBytes:0,restoreBytes:0} : unsupported;
@@ -664,21 +666,13 @@ function restoreTarget(build,feature,index,value,shared) {
     expected=observed;
   }
 
-  // Restore from a fresh observation of the changed state. Never reconstruct
-  // a body from a summary or emit a candidate TLV.
-  function rehearse(stage,row,common) {
-    if (!Array.isArray(row) || row.length!==2 || row[0]!==stage ||
-        !Array.isArray(row[1]) || row[1].length!==count) return block(stage,'missing_setup');
-    const requested=stage==='change'?value:original[4+index];
-    const candidate=common || Buffer.from(observed);
-    if (!common) candidate[4+index]=requested;
-    if (candidate[4+index]!==requested) return block(stage,'unexpected_delta');
-    const previous=roamingControl(observed).switchCodes;
-    const switchCodes=roamingControl(candidate).switchCodes;
-    const setup=inspectSetup({previous,switchCodes,bsses:row[1]},build,profile);
-    if (setup.status!=='simulated') return unsupported;
+  const request=stage=>stage==='change'?value:original[4+index];
+  function setupIssue(previous,switchCodes,bsses) {
+    const requested=switchCodes[feature];
+    const setup=inspectSetup({previous,switchCodes,bsses},build,profile);
+    if (setup.status!=='simulated') return 'invalid_evidence';
     if (!setup.bsses.every(b=>b[feature]===(requested?'enable':'disable')))
-      return block(stage,'setup_blocked');
+      return 'setup_blocked';
     // Conservative lab guard for conditional XAP3000GI paths. A setter
     // can run even when its builder adds nothing. Do not infer operation.
     if (requested && setup.bsses.some(({ifDriverSucceeds:b})=>{
@@ -686,7 +680,31 @@ function restoreTarget(build,feature,index,value,shared) {
       if (feature==='r' && profile.r==='ft_checked')
         return !['add_ft_psk','add_ft_8021x'].includes(b.ftSuites) || b.mobilityDomain!==true;
       return false;
-    })) return block(stage,'builder_unconfirmed');
+    })) return 'builder_unconfirmed';
+  }
+
+  function checkSetup(stage,row) {
+    if (!Array.isArray(row) || row.length!==2 || row[0]!==stage ||
+        !Array.isArray(row[1]) || row[1].length!==count) return block(stage,'missing_setup');
+    const previous=roamingControl(observed).switchCodes;
+    const next={...previous,[feature]:request(stage)};
+    const issue=setupIssue(previous,next,row[1]);
+    if (issue) return issue==='invalid_evidence'?unsupported:block(stage,issue);
+    if (shared && stage==='change') {
+      // The current read already matches the entire original. Test the
+      // return path with these same BSS inputs, never a future restore row.
+      const reverse=setupIssue(next,previous,row[1]);
+      if (reverse) return block(stage,'restore_'+reverse);
+    }
+  }
+
+  // Restore from a fresh observation of the changed state. Never reconstruct
+  // a body from a summary or emit a candidate TLV.
+  function write(stage,common) {
+    const requested=request(stage);
+    const candidate=common || Buffer.from(observed);
+    if (!common) candidate[4+index]=requested;
+    if (candidate[4+index]!==requested) return block(stage,'unexpected_delta');
     const delta=candidate.reduce((n,b,i)=>n+(b!==observed[i]),0);
     if (delta!==1 || (stage==='restore' && !candidate.equals(original)))
       return block(stage,'unexpected_delta');
@@ -711,10 +729,7 @@ function restoreTarget(build,feature,index,value,shared) {
   }
 
   return {result,get record(){return expected;},get unchanged(){return original[4+index]===value;},
-    assess,
-    step(stage,row,common) {
-      return restore.isSetup(stage) ? rehearse(stage,row,common) : check(stage,row);
-    }};
+    assess,check,checkSetup,write};
 }
 
 // One wired XAP and anonymous synthetic events. The station timestamp

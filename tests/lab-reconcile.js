@@ -124,6 +124,11 @@ module.exports=(run,secret)=>{
   const missing=edit(f=>f[0].length=5);
   assert.equal(check(missing,all).failure.reason,'missing_phase');
   const prechange={status:'blocked',stage:'reconcile',reason:'no_failed_change'};
+  // Even a later missing final read cannot create an outstanding change
+  // when the original setup could not restore FT on the second AP.
+  const veto=recoveryFixture('r',1,pair);
+  veto[0][4][3][1][2][0][1].wpa=1;
+  assert.deepEqual(reconcile(veto),prechange);
   for(const history of [sharedFixture(),sharedFixture('k',0,0),sharedFixture('r'),
     edit(f=>f[0][2][3][2][3][39]^=1)[0],edit(f=>f[0][0]=['k',0])[0]])
     assert.deepEqual(reconcile(edit(f=>f[0]=history)),prechange);

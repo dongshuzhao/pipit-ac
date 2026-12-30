@@ -316,6 +316,34 @@ function testShared(run,secret) {
     blocked(restrict('r','driverAkm',null),stage,'builder_unconfirmed',1);
     blocked(restrict('v','mainBss',false),stage,'builder_unconfirmed',1);
   }
+
+  // A third AP outside the pair can turn the switch off but cannot
+  // necessarily turn it back on. Check its second BSS before any edit.
+  const outside=[...roster.slice(0,2),[roster[1][0],17,[true,true,true],['radio1_wlan5','radio2_wlan5']]];
+  const disable=feature=>sharedFixture(feature,1,0,outside);
+  const restricted=(feature,patch,phase=4)=>{
+    const rows=disable(feature);
+    Object.assign(rows[phase][3][2][2][1][1],patch);
+    return rows;
+  };
+  for (const feature of ['v','r']) assert.deepEqual(rehearse(disable(feature)),complete);
+  const unsafe=restricted('r',{akm:1026});
+  const veto=blocked(unsafe,'change','restore_setup_blocked',3);
+  assert.deepEqual(veto.matchedChange,[]);
+  assert.deepEqual(veto.matchedRestore,[]);
+  assert.deepEqual(rehearse(unsafe.slice(0,5)),veto); // No future input needed.
+  assert.deepEqual(rehearse(restricted('r',{wpa:1})),veto);
+  for (const [feature,patch] of [['r',{driverAkm:null}],['r',{driverAkm:3}],
+    ['r',{openAuth:true}],['v',{mainBss:false}],['v',{mainBss:null}]]) {
+    const rows=restricted(feature,patch);
+    rows[4][3].reverse();
+    blocked(rows,'change','restore_builder_unconfirmed',3);
+  }
+  // Eligibility now cannot stand in for the fresh checks at restore.
+  const late=blocked(restricted('r',{akm:1026},7),'restore','setup_blocked',3);
+  assert.deepEqual(late.matchedChange,all);
+  assert.deepEqual(late.reconcile,all);
+
   const partial=sharedFixture();
   partial[5][3][1][4][0][1]='failed';
   // The later rows contain an apparently successful restore. They must
@@ -362,6 +390,7 @@ function testShared(run,secret) {
   }
   const padded=JSON.stringify(example).padEnd(65536);
   cli(padded,0,complete);
+  cli(encodeShared(unsafe),2,veto);
   cli(encodeShared(partial),2,stopped);
   cli(encodeShared(retry),2,duplicate);
   const privateRow=mutate(r=>r[8][3][2][3]=secret);

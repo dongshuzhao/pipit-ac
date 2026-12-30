@@ -508,7 +508,9 @@ Use the [exact build keys](#compare-wired-builds) `xap3000gi-v1-20211209`, `xap3
 
 **Check both directions.** Require complete, identical originals on all APs at `baseline` and again at `current`. Even one different opaque byte prevents a common edit. Each BSS must match all three switches independently. Stop there for an unchanged request. In addition to the single-AP guards, leave weak-client removal off on both bands. This rehearsal limit cannot guarantee voluntary BTM behavior.
 
-The tool checks one shared scratch record against each target's setup, then checks independent `changed` reads and fresh `before_restore` reads. It repeats setup in reverse and compares each `restored` read against the entire original. Byte counts refer to the shared record once per direction.
+At `change`, every affected BSS must support both the requested value and the return to the original value using the **same current setup inputs**. For example, turning FT off can pass even when the current security mode prevents re-enabling it. A single recipient blocks the entire edit if the reverse setter cannot run as requested (`restore_setup_blocked`) or the required builder contribution is missing or unknown (`restore_builder_unconfirmed`). The tool reports that target at `change`, leaves both byte counts null and has nothing to reconcile. Later inputs cannot override this result.
+
+Only after every check passes does the tool edit one shared scratch record. It checks independent `changed` and fresh `before_restore` reads, repeats the reverse checks with **new** `restore` inputs and compares each `restored` read against the entire original. If security changes and blocks restoration, every target remains outstanding. Byte counts refer to the shared record once per direction.
 
 **Read a block.** Exit 2 stops dependent work. Inspect `stage`, `reason` and the first affected `target` if known. Use `null` for an unavailable read. An `"ack"`, identical `"retry"` or setter `"model"` in place of the record earns no credit.
 

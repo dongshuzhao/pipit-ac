@@ -94,12 +94,20 @@ function replay(rows,makeTarget,targets) {
     const batch=phaseInputs(stage,phase[3],targets);
     if (batch.reason) return drift(batch.reason,batch.ap);
 
-    // One scratch candidate per direction. Each AP checks the same bytes
-    // against its own fresh read and runs its own per-BSS setup guards.
+    // A later recipient can veto the entire shared edit. Finish every
+    // setup check before even the first target changes its scratch record.
+    if (isSetup(stage)) {
+      for (const [i,{target}] of targets.entries()) {
+        const error=target.checkSetup(stage,batch.inputs.get(i+1));
+        if (error) return block(stage,error.reason || 'invalid_evidence',i+1);
+      }
+    }
+
+    // One scratch candidate per direction, checked against each fresh read.
     let common, failure;
     for (const [i,{target}] of targets.entries()) {
       const ap=i+1;
-      const error=target.step(stage,batch.inputs.get(ap),common);
+      const error=isSetup(stage)?target.write(stage,common):target.check(stage,batch.inputs.get(ap));
       if (error) {
         const reason=error.reason || 'invalid_evidence';
         if (stage!=='changed' && stage!=='restored') return block(stage,reason,ap);
