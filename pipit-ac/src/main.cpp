@@ -111,6 +111,7 @@ int client(vector<string> args, string path, bool rpc) {
     return output({{"status", J::object()},
             {"associations", J::object()},
             {"events", {{"limit", 0}, {"cursor", ""}}},
+            {"batch_review", {{"value", ""}}},
             {"port_preview", {{"identity", ""}, {"value", ""}}},
             {"action", {{"action", ""}, {"identity", ""}, {"value", ""}}}});
   J r;
@@ -120,6 +121,10 @@ int client(vector<string> args, string path, bool rpc) {
     r["method"] = args.at(1) == "action" ? val(r, "action") : args.at(1);
     require(args[1] != "action" || val(r, "method") != "events", "Use the events method");
     require(args[1] != "action" || val(r, "method") != "port_preview", "Use the port_preview method");
+    require(args[1] != "action" || val(r, "method") != "batch_review", "Use the batch_review method");
+  } else if (args[0] == "batch_review") {
+    require(!rpc && args.size() == 1, "Usage: pipit-ctl batch_review < review.json");
+    r = {{"method", "batch_review"}, {"value", readAll(STDIN_FILENO, 14336)}};
   } else if (args[0] == "port_preview") {
     require(!rpc, "CLI only");
     string draft;
@@ -149,6 +154,14 @@ int client(vector<string> args, string path, bool rpc) {
       require(args.size() == 3, "Expected identity and value");
     args.resize(3);
     r = {{"method", args[0]}, {"identity", args[1]}, {"value", args[2]}};
+  }
+  if (val(r, "method") == "batch_review") {
+    try {
+      auto draft = ethernet::document(r.at("value").get<string>(), 14336, 7);
+      r = {{"method", "batch_review"}, {"draft", move(draft)}};
+    } catch (const exception &) {
+      return output({{"error", "Invalid batch review or limit exceeded"}});
+    }
   }
   if (val(r, "method") == "port_preview") {
     const auto id = val(r, "identity");

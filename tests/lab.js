@@ -939,6 +939,16 @@ try {
   for (const ap_groups of [[],[grouped.ap_groups[0],grouped.ap_groups[0]],null])
     assert.equal(observer()({...grouped,ap_groups}).apGroups,null);
   assert.deepEqual(observer()({...grouped,ap_groups:[],devices:[]}).apGroups,{unassigned:0,custom:[]});
+  const work={current:true,reason:secret,steps:[
+    {op:'delete',slot:'radio1_wlan1',state:'acknowledged',detail:secret},
+    {op:'set',state:'failed'},{op:'wireless',state:'skipped'},{op:secret,slot:secret,state:secret}],
+    channels:[{radio:2,match:true,raw:secret}]};
+  const reload=w=>observer()({...state,devices:[{...state.devices[0],reload_work:w}]}).devices[0].reload_work;
+  assert.deepEqual(reload(work).steps.map(s=>s.state),['acknowledged','failed','skipped',null]);
+  assert(!JSON.stringify(reload(work)).includes(secret));
+  assert.deepEqual(reload(work).channels,[{radio:2,match:true}]);
+  assert.deepEqual(reload({...work,current:false}).channels,[]);
+  assert.equal(reload({...work,steps:Array(65).fill({})}),null);
   assert.equal(snapshot.allowlist_active,true);
   assert.equal(snapshot.temporary_blocks,1);
   assert.equal(snapshot.journal,null);

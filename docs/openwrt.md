@@ -138,6 +138,37 @@ pipit-ctl group_delete g1 'Main floor'
 
 Set `AP` to the adopted identity from your private status. Deletion requires the current name as confirmation. The OpenWrt `pipit.action` method uses the same action names with `identity` and `value`. For creation use an empty identity and the name as the value. For the other actions use the two command arguments in order. Success returns `ok`, the group ID and `delivery` set to `none`. Monitoring permission allows viewing and filtering only. Keep group names and membership private.
 
+## Batch configuration review
+
+1. Edit **Wireless networks**, **Radio overrides** or **Controller**. Save the row dialogs to update the shared draft. Immediate actions such as changing an AP's profile assignment remain separate.
+2. As an administrator, choose **Access points → Review changes**. Pick all adopted APs, individual APs or a group. Choose **Compare changes**. This reads the draft and controller state without saving or sending AP commands.
+3. Expand the APs under review. Check **Also affected** for changes beyond the selection, including inherited settings, removed profiles, schedules and recovery after an earlier failure. The current column shows running configuration. Actual AP settings can differ. A private edit is flagged without displaying its value.
+4. Resolve blocked items before proceeding. **Ready** means eligible under the controller checks. **Unchanged** compares values, even when a full reload may repeat a step. **Skipped** explains why an item has no immediate delivery. An offline AP may receive the settings on a subsequent join. A port count provides no jack map or VLAN evidence. Ethernet edits remain preview only.
+
+**Save & Apply is global.** It includes pending changes elsewhere in LuCI, including changes outside Pipit. The selection only organizes the comparison. Check the global changes indicator. The Pipit footer opens this review when APs are adopted. **Save** alone still stages the whole draft. If the inventory, session, capabilities, running configuration or draft changes, review again. If the second check stops after staging, inspect the pending changes before deciding whether to keep them. LuCI cannot lock other writers or prevent changes made through other tools.
+
+After applying, open **Access points → Last reload results**. Both roles can inspect the most recent accepted reload in RAM. It may have come from another administrator. A rejected reload leaves earlier results visible. Check each step, especially removal followed by replacement. Sent means local transmission. Acknowledged means a matching positive reply. A failure can leave earlier changes active and later steps skipped. A fresh AP report may independently confirm a changed channel only. WLAN traffic, other radio fields and client service remain unverified. A controller restart clears this evidence.
+
+### Headless batch review
+
+On the controller host, `pipit-ctl batch_review < review.json` (or `pipit-ac ctl batch_review`) compares a complete projected draft with the running controller. The dedicated rpcd method `pipit.batch_review` takes that JSON as its `value` string and requires settings write permission. Only the review uses this format. Never install it as controller configuration.
+
+```json
+{
+  "selection": {"all": true},
+  "rows": [
+    {"type": "controller", "interface": "lo"},
+    {"type": "wlan", "profile": "default", "slot": "radio1_wlan1",
+     "ssid": "ExampleLab", "vlan": 100, "credential_changed": false},
+    {"type": "radio", "radio": 1, "channel": 6}
+  ]
+}
+```
+
+Use this fictional example only in a loopback fixture. Omitted sections in a complete draft can imply removal. Replace `selection` with `{"group":"default"}`, a custom group ID in the same field, or `{"aps":[...]}` with adopted identities from private status. UCI-shaped input uses a `values` object instead of `rows`, with section IDs as keys and `.type` on each section. Include every WLAN, even disabled ones. Omit keys and admission lists. Set `credential_changed` on each WLAN and use `policy_changed` for a changed admission list or `binding_changed` for a changed controller binding. These are change markers, never proof of valid credentials. LuCI supplies them from the local draft and pending UCI edits.
+
+Each entry in `targets` indexes a comparison in `plans` using its zero-based `plan` value. Unselected adopted APs without changes are listed in `unaffected`. Review all targets and check `blocked`. The result is private and has no apply token. Run [E48](testing.md#batch-configuration-review) for a self-contained demonstration.
+
 ## Event history
 
 Open **Events** to read up to 1,024 records from the [RAM journal](architecture.md#event-journal), newest first across all categories. The read-only monitoring role can use this page. Each request reads at most 64 records. A normal status poll only checks for changes using the existing status response. Choose **Refresh history** to bring in newer events. Until then, pages and filters stay on the same snapshot.

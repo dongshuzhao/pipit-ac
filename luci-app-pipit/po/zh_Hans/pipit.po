@@ -2559,3 +2559,171 @@ msgstr "移动 AP"
 
 msgid "Adopt an access point before moving it to a group."
 msgstr "接管接入点后即可将其移入分组。"
+
+msgid "The APs, settings or draft changed. Review again before applying."
+msgstr "AP、设置或草稿已更改。请重新检查后再应用。"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Unchanged"
+msgstr "无变化"
+
+msgid "Blocked"
+msgstr "已阻止"
+
+msgid "Sent"
+msgstr "已发送"
+
+msgid "No active managed session. Check again after the next join."
+msgstr "当前没有受管会话。请在 AP 下次加入后检查。"
+
+msgid "The controller will be disabled."
+msgstr "控制器将停用。"
+
+msgid "The controller may restart. Check the new sessions before assuming delivery."
+msgstr "控制器可能重启。请检查新会话，确认设置是否已下发。"
+
+msgid "AP busy. Wait for the current operation to finish."
+msgstr "AP 正忙。请等待当前操作完成。"
+
+msgid "Check the driver, band, security and client limit."
+msgstr "请检查驱动、频段、安全选项及客户端数量限制。"
+
+msgid "No free WLAN slot. Check the assigned profiles."
+msgstr "没有可用的 WLAN 槽位。请检查分配的配置组。"
+
+msgid "The proposed settings conflict with the Join report."
+msgstr "拟用设置与 AP 的加入报告冲突。"
+
+msgid "Port changes are preview only."
+msgstr "端口更改仅供预览。"
+
+msgid "Jack mapping and VLAN settings are unverified."
+msgstr "尚未验证网口映射和 VLAN 设置。"
+
+msgid "Port reports disagree. Check the model and current Join."
+msgstr "端口报告不一致。请检查型号及当前加入报告。"
+
+msgid "See controller settings"
+msgstr "查看控制器设置"
+
+msgid "All radio settings"
+msgstr "全部射频设置"
+
+msgid "Untagged"
+msgstr "不带标签"
+
+msgid "Group key interval"
+msgstr "组密钥更新间隔"
+
+msgid "Hidden SSID"
+msgstr "隐藏 SSID"
+
+msgid "Remove and replace"
+msgstr "移除并替换"
+
+msgid "Passphrase changed or staged"
+msgstr "密码已更改或暂存"
+
+msgid "Client admission rules changed or staged"
+msgstr "客户端接入规则已更改或暂存"
+
+msgid "The prior operation failed. Reload can repeat earlier steps."
+msgstr "上次操作失败。重新加载可能重复之前的步骤。"
+
+msgid "Item"
+msgstr "项目"
+
+msgid "Current configuration"
+msgstr "当前配置"
+
+msgid "Proposed configuration"
+msgstr "拟用配置"
+
+msgid "Review"
+msgstr "检查"
+
+msgid "Batch configuration review"
+msgstr "批量配置检查"
+
+msgid "Historical steps. This operation is no longer current."
+msgstr "这是之前的步骤。当前操作已更换或结束。"
+
+msgid "Step"
+msgstr "步骤"
+
+msgid "Last reload results"
+msgstr "上次加载结果"
+
+msgid "Channel independently verified by a fresh AP report."
+msgstr "已通过 AP 的最新报告独立验证信道。"
+
+msgid "Reported channel differs from the setting."
+msgstr "报告信道与设置不符。"
+
+msgid "Review changes"
+msgstr "检查更改"
+
+msgid "Review again"
+msgstr "重新检查"
+
+msgid "Reload failed. Earlier results are shown where available."
+msgstr "加载失败。如有之前的结果，会显示在下方。"
+
+msgid "Last accepted reload on this controller. An acknowledgement does not verify the settings or client service."
+msgstr "这是控制器上次接受的配置加载结果。收到确认并不能证明设置已生效或客户端服务正常。"
+
+msgid "Save & Apply"
+msgstr "保存并应用"
+
+msgid "Save & Apply is global. It includes other pending LuCI changes. Check the changes indicator before continuing."
+msgstr "“保存并应用”会全局生效，包括 LuCI 中其他待应用的更改。请先检查待应用的更改。"
+
+msgid "Also affected"
+msgstr "同时受影响的 AP"
+
+msgid "Ready means eligible for this configuration. Check actual delivery under Last reload results. Offline APs can receive settings on a later join."
+msgstr "就绪表示符合配置条件。请在“上次加载结果”中查看实际下发情况。离线 AP 可能在下次加入时收到设置。"
+
+msgid "Resolve blocked items and review again."
+msgstr "请处理被阻止的项目，然后重新检查。"
+
+msgid "Change selection"
+msgstr "更改选择"
+
+msgid "All adopted APs"
+msgstr "所有已接管的 AP"
+
+msgid "Compare changes"
+msgstr "比较更改"
+
+msgid "Compare the shared draft with the running configuration. This selection only changes the review. No commands are sent."
+msgstr "比较共享草稿和运行中的配置。选择范围仅用于检查，不会发送命令。"
+
+msgid "Review scope"
+msgstr "检查范围"
+
+msgid "Reload results changed. Refresh to see the latest steps."
+msgstr "加载结果已更改。请刷新以查看最新步骤。"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Could not check pending Pipit changes."
+msgstr "无法检查 Pipit 待应用的更改。"
+
+msgid "This draft is too large for batch review."
+msgstr "草稿过大，无法批量检查。"
+
+msgid "Cannot review the full draft. Check the settings and controller version."
+msgstr "无法检查完整草稿。请检查设置和控制器版本。"
+
+msgid "Settings are staged but were not applied. Check pending changes and review again."
+msgstr "已暂存设置，尚未应用。请查看待应用的更改并重新检查。"
+
+msgid "Disabled or outside the schedule. Check again when active."
+msgstr "已停用或不在开放时段。请在启用时再检查。"
+
+msgid "These steps were still pending from an earlier reload."
+msgstr "这些步骤在上一次重新加载时尚未完成。"

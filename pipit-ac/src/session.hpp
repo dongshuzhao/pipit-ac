@@ -115,6 +115,48 @@ Context serverContext(string dir, bool ephemeral = false) {
       });
   return ctx;
 }
+// Only the last accepted reload. Keep the step order (including a delete
+// followed by a set), never the frames, keys or a reference to a session.
+struct ReloadProgress {
+  struct Step {
+    const char *op;
+    string slot;
+    string state = "queued";
+  };
+  vector<Step> steps;
+  string reason;
+  bool previous = false;
+  bool channel[2]{};
+
+  explicit ReloadProgress(const Queue &q) {
+    for (const auto &frame : q) {
+      if (u(frame, 11) == 1)
+        steps.push_back({num(frame, 16) == 1027 ? "delete" : "set",
+                         slot(u(frame, 20), u(frame, 21))});
+      else
+        steps.push_back({num(frame, 16) != 37 ? "country" :
+                         num(frame, 26) == 118 ? "wireless" : "led", {}});
+    }
+  }
+  void finished(size_t index, bool failed) {
+    steps.at(index).state = failed ? "failed" : "acknowledged";
+    if (failed)
+      for (size_t i = index + 1; i < steps.size(); ++i)
+        steps[i].state = "skipped";
+  }
+  J report(bool current) const {
+    J list = J::array();
+    for (const auto &s : steps) {
+      string state = s.state;
+      if (!current && state == "queued") state = "unknown";
+      J entry = {{"op", s.op}, {"state", state}};
+      if (!s.slot.empty()) entry["slot"] = s.slot;
+      list.push_back(move(entry));
+    }
+    return {{"current", current}, {"steps", move(list)}, {"reason", reason}, {"previous", previous}};
+  }
+};
+
 struct Session {
   Handshake handshake;
   unique_ptr<SSL, decltype(&SSL_free)> ssl;
@@ -127,6 +169,8 @@ struct Session {
   Queue q;
   string result = "waiting", provisionResult = "waiting";
   unsigned declined = 0, completedSteps = 0;
+  weak_ptr<ReloadProgress> reload;
+  unsigned sendErrors = 0;
   J provisionFailure;
   J joinReport, statistics;
   // A descriptor change also retires the previous Join's profile comparison.
@@ -182,9 +226,12 @@ struct Session {
       require(p + n <= data.size());
       string packet = word(0x01000000) + data.substr(p, n);
       if (sendto(fd, packet.data(), packet.size(), 0, (sockaddr *)&remote,
-                 endpointSize(remote)) < 0 && !ready()) {
-        handshake.finish("transport");
-        throw runtime_error("DTLS datagram send failed");
+                 endpointSize(remote)) < 0) {
+        ++sendErrors;
+        if (!ready()) {
+          handshake.finish("transport");
+          throw runtime_error("DTLS datagram send failed");
+        }
       }
       p += n;
     }
@@ -344,7 +391,13 @@ struct Session {
       return;
     }
     sent = nowSec();
+    const auto errors = sendErrors;
     sendControl(q.front());
+    if (operation == "provision")
+      if (auto work = reload.lock()) {
+        auto &state = work->steps.at(completedSteps).state;
+        if (state != "sent") state = errors == sendErrors ? "sent" : "unknown";
+      }
     if (u(q.front(), 11) == 17) {
       q.clear();
       configured = false;
@@ -355,6 +408,7 @@ struct Session {
     require(q.empty(), "AP busy");
     operation = action;
     if (action == "provision") {
+      reload.reset();
       // A report from the previous configuration cannot verify this one.
       completedSteps = 0;
       provisionFailure = nullptr;
@@ -389,6 +443,8 @@ struct Session {
   void finishStep(int64_t code) {
     auto &a = q.front();
     lastCode = code;
+    if (operation == "provision")
+      if (auto work = reload.lock()) work->finished(completedSteps, code != 0);
     if (u(a, 11) == 1) {
       string s = slot(u(a, 20), u(a, 21));
       bool adding = num(a, 16) == 1024;

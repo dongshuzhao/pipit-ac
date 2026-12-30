@@ -7,6 +7,6 @@
   "pipit-settings": {
     "description": "Privileged Pipit configuration including Wi-Fi keys",
     "read": { "uci": ["pipit"] },
-    "write": { "uci": ["pipit"] }
+    "write": { "uci": ["pipit"], "ubus": { "pipit": ["batch_review"] } }
   }
 }

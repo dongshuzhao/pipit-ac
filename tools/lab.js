@@ -292,6 +292,22 @@ function groupSummary(s) {
   return {unassigned,custom:[...sizes.values()].sort((a,b)=>b-a)};
 }
 
+// Current-session field observations are separate from command results.
+// No settings, raw errors, AP/group names or free-form step labels.
+function reloadWork(work) {
+  if (!work || typeof work.current!=='boolean' || !Array.isArray(work.steps) || work.steps.length>64 ||
+      !Array.isArray(work.channels??[]) || (work.channels?.length||0)>2) return null;
+  return {
+    current:work.current, previous:work.previous===true,
+    reason:pick(work.reason,['passive','probe','offline','unchanged','checkpoint']),
+    steps:work.steps.map(s=>({op:pick(s?.op,['set','delete','country','wireless','led']),
+      slot:slot(s?.slot), state:pick(s?.state,['queued','sent','acknowledged','failed','skipped','unknown'])})),
+    channels:work.current ? (work.channels||[]).map(c=>({
+      radio:pick(c?.radio,[1,2]),match:typeof c?.match==='boolean'?c.match:null
+    })) : []
+  };
+}
+
 function observer() {
   const aps = new Map(), clients = new Map();
   let instance, epoch = 0;
@@ -328,6 +344,7 @@ function observer() {
           .map(e => slot(e.slot)).filter(Boolean),
         ap: alias(aps, d.identity), adopted: d.status === 'adopted',
         driver: pick(d.driver, ['probe','legacy','modern']),
+        reload_work: reloadWork(d.reload_work),
         phase: pick(d.phase, ['dtls','join','configure','change_state','run']),
         connected: d.connected === true,
         session: d.connected === true ? number(d.session) : null,

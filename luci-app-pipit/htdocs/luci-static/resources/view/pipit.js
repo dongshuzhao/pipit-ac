@@ -9,8 +9,11 @@
 'require pipit.catalog as catalog';
 'require pipit.roaming as profiles';
 'require pipit.journal as journal';
+'require pipit.batch as batch';
 
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
+const batchCall = rpc.declare({object:'pipit',method:'batch_review',params:['value'],reject:true});
+const pendingConfig = rpc.declare({object:'uci',method:'changes',params:['config'],reject:true});
 const portPreviewCall = rpc.declare({object:'pipit',method:'port_preview',params:['identity','value'],reject:true});
 const stoppedService = message=>/no such file or directory|connection refused/i.test(message);
 function actionFailure(error) {
@@ -2590,7 +2593,278 @@ function groupManager(admin, refresh) {
 	}};
 }
 
-function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments, hints=()=>({})) {
+// Reuse the controller's merged slots and radio document fields. The
+// display scope never selects recipients for the shared configuration.
+const reviewExpired = ()=>_('The APs, settings or draft changed. Review again before applying.');
+function batchState(code) {
+	return ({ready:_('Ready'),unchanged:_('Unchanged'),blocked:_('Blocked'),skipped:_('Skipped'),
+		queued:_('Queued'),sent:_('Sent'),acknowledged:_('Acknowledged'),failed:_('Failed')})[code] || _('Unknown');
+}
+
+function batchReason(code) {
+	return ({
+		offline:_('No active managed session. Check again after the next join.'),
+		disabled:_('The controller will be disabled.'),
+		restart:_('The controller may restart. Check the new sessions before assuming delivery.'),
+		passive:_('Discovery only'),probe:_('Probe has no managed WLANs.'),
+		busy:_('AP busy. Wait for the current operation to finish.'),
+		stale:_('The AP session is stale.'),driver:_('Check the driver, band, security and client limit.'),
+		slot_limit:_('No free WLAN slot. Check the assigned profiles.'),
+		template:templateWarning,
+		legacy_radio:_('Driver does not apply radio overrides'),
+		inactive:_('Disabled or outside the schedule. Check again when active.'),
+		checkpoint:_('The AP confirmed WLAN deletion, but Pipit could not save the change.'),
+		capability:_('The proposed settings conflict with the Join report.'),
+		width_unverified:widthHelp,preview_only:_('Port changes are preview only.'),
+		no_map:_('Jack mapping and VLAN settings are unverified.'),
+		port_conflict:_('Port reports disagree. Check the model and current Join.')
+	})[code];
+}
+
+function batchValue(row,v) {
+	if (row.kind==='profiles') return v.join(', ');
+	if (row.kind==='controller') return lines([!v.enabled ? _('Controller disabled') :
+		v.passive ? _('Discovery only') : _('Controller running'),_('See controller settings')]);
+	if (row.kind==='recovery') return v==='failed' ? _('Failed') : _('Reapply configuration');
+	if (v==null) return row.kind==='wlan' && row.slot ? _('Not assigned') : _('Unknown');
+	if (row.kind==='port') return v.mode==='default' ? _('Default LAN') : _('Access VLAN')+' '+v.vlan;
+	if (row.kind==='radio') {
+		const other = v===row.current ? row.after : row.current;
+		const fields = {...v,mode:modeNames[v.mode],width:v.bandwidth==='5'?'160':widthNames[v.bandwidth]};
+		const changed = Object.keys(radioFields).filter(k=>fields[k]!=null &&
+			(k==='width' ? v.bandwidth!==other?.bandwidth : v[k]!==other?.[k]));
+		return E('div',{},[
+			lines((changed.length ? changed : ['channel','width','power']).map(k=>radioFields[k]+' '+radioLabel(k,fields[k]))),
+			E('details',{},[E('summary',{},[text(_('All radio settings'))]),text(describeRadio(v))])
+		]);
+	}
+	let schedule;
+	if (v.window) {
+		const [days,start,end] = v.window;
+		const clock = value=>[Math.floor(value/60),value%60].map(i=>String(i).padStart(2,'0')).join(':');
+		const names = [_('Monday'),_('Tuesday'),_('Wednesday'),_('Thursday'),_('Friday'),_('Saturday'),_('Sunday')];
+		schedule = names.filter((_,i)=>days & 1<<i).join(', ')+' '+clock(start)+'–'+clock(end)+' UTC';
+	}
+	return lines([v.ssid,_('Profile')+' '+v.profile,
+		!v.enabled ? _('Disabled') : v.active ? _('Enabled') : _('Outside the network schedule'),schedule,
+		securityLabel(v)+' / '+(['Auto','TKIP','AES'][v.cipher] || _('Unknown')),
+		v.vlan ? 'VLAN '+v.vlan : _('Untagged'),
+		_('Client limit')+' '+(v.max_sta || _('Default')),_('Group key interval')+' '+v.rekey,
+		_('Hidden SSID')+' '+(v.hidden ? _('On') : _('Off')),
+		_('Client isolation')+' '+(v.isolate==='1' ? _('On') : _('Off'))]);
+}
+
+function batchComparison(detail) {
+	const labels = {controller:_('Controller'),profiles:_('Profiles'),recovery:_('Reapply configuration'),
+		wlan:_('Wireless networks'),port:_('Ethernet ports')};
+	const rows = detail.items.map(row=>{
+		const label = row.kind==='radio' ? policy.bands[row.radio-1] : row.slot || (row.jack ?
+			'LAN '+row.jack : labels[row.kind]+(row.count!=null ? ' ('+row.count+')' : ''));
+		return [label,batchValue(row,row.current),batchValue(row,row.after),
+			lines([batchState(row.state),batchReason(row.reason),
+				row.remove && row.set ? _('Remove and replace') : row.remove ? _('Remove wireless network') :
+					row.set ? _('Set wireless network') : '',
+				row.credential_changed && _('Passphrase changed or staged'),
+				row.policy_changed && _('Client admission rules changed or staged'),
+				row.kind==='recovery' && _('The prior operation failed. Reload can repeat earlier steps.')])];
+	});
+	return E('div',{},[
+		...(detail.warnings.length ? [E('ul',{class:'alert-message warning'},detail.warnings.map(previewWarning))] : []),
+		table([_('Item'),_('Current configuration'),_('Proposed configuration'),_('Review')],rows,_('Batch configuration review'))
+	]);
+}
+
+function batchResults(work) {
+	const ops = {set:_('Set wireless network'),delete:_('Remove wireless network'),wireless:_('Wireless settings'),
+		country:_('Country'),led:_('LED')};
+	const nodes = [];
+	if (work.previous) nodes.push(E('p',{},[text(_('These steps were still pending from an earlier reload.'))]));
+	if (work.reason) nodes.push(E('p',{},[text(batchReason(work.reason) || batchState(work.reason))]));
+	if (work.steps.length) {
+		if (!work.current) nodes.push(E('p',{},[text(_('Historical steps. This operation is no longer current.'))]));
+		nodes.push(table([_('Step'),_('Slot'),_('Result')],
+			work.steps.map(s=>[ops[s.op],s.slot,batchState(s.state)]),_('Last reload results')));
+	}
+	for (const c of work.channels || [])
+		nodes.push(E('p',{},[text(policy.bands[c.radio-1]+' '+(c.match ?
+			_('Channel independently verified by a fresh AP report.') : _('Reported channel differs from the setting.')))]));
+	return E('div',{},nodes);
+}
+
+function batchPager(entries,render) {
+	let page = 0;
+	const body = E('div',{class:'pipit-batch'}), count = E('span',{role:'status'});
+	const back = button(_('Previous'),()=>{ if (page) { page--; draw(); } });
+	const next = button(_('Next'),()=>{ if ((page+1)*8<entries.length) { page++; draw(); } });
+	function draw() {
+		const first = page*8;
+		back.disabled = !page;
+		next.disabled = first+8>=entries.length;
+		dom.content(count,text((first+1)+'–'+Math.min(first+8,entries.length)+' / '+entries.length));
+		dom.content(body,entries.slice(first,first+8).map((row,i)=>{
+			const [title,nodes] = render(row);
+			const details = E('details',{},[E('summary',{},[text(title)]),...nodes]);
+			details.open = i===0;
+			return details;
+		}));
+	}
+	draw();
+	return E('div',{},[body,E('div',{class:'pipit-toolbar',hidden:entries.length<=8},[back,count,next])]);
+}
+
+function batchManager(editor) {
+	let data, active;
+	const openReview = editor && button(_('Review changes'),()=>open('0'),'cbi-button-action');
+	const outcomes = button(_('Last reload results'),showResults);
+	const controls = E('div',{class:'pipit-toolbar'},[...(editor ? [openReview] : []),outcomes]);
+	const title = _('Batch configuration review');
+	const adopted = ()=>data.devices.filter(a=>a.status==='adopted');
+	const changed = box=>!box.root.isConnected || box!==active ||
+		box.scope!==batch.context(data) || box.serial!==editor.version();
+	function close() {
+		if (active) dom.content(active.root,[]);
+		active = null;
+		ui.hideModal();
+	}
+	function unavailable(root,mode) {
+		active = null;
+		dom.content(root,[E('p',{role:'alert'},[text(reviewExpired())]),
+			E('div',{class:'right pipit-toolbar'},[cancelButton(_('Close'),close),
+				button(_('Review again'),()=>open(mode))])]);
+	}
+	function showResults() {
+		if (outcomes.hidden) return;
+		const rows = adopted().filter(a=>a.reload_work), names = apNames(adopted());
+		const entries = rows.map(a=>({name:names(a),work:a.reload_work}));
+		const root = E('div',{class:'pipit-dialog'});
+		active = {root,results:resultsKey()};
+		if (data.config_reload?.result==='failed')
+			root.append(E('p',{class:'alert-message warning'},[text(_('Reload failed. Earlier results are shown where available.'))]));
+		if (entries.length) root.append(E('p',{class:'description'},[
+			text(_('Last accepted reload on this controller. An acknowledgement does not verify the settings or client service.'))]),
+			batchPager(entries,({name,work})=>{
+				const states = [...new Set(work.steps.map(s=>batchState(s.state)))];
+				if (!states.length) states.push(batchState(work.reason==='unchanged' ? 'unchanged' : 'skipped'));
+				return [[name,...states].join(', '),[batchResults(work)]];
+			}));
+		root.append(E('div',{class:'right pipit-toolbar'},[cancelButton(_('Close'),close)]));
+		ui.showModal(_('Last reload results'),[root],'cbi-modal');
+	}
+	function resultsKey() {
+		return JSON.stringify([data.instance,data.reload_revision,data.config_reload,
+			adopted().map(a=>[a.identity,a.session,a.name,a.reload_work])]);
+	}
+	function showPlan(box,check) {
+		const map = new Map(adopted().map(a=>[a.identity,a]));
+		const names = apNames(adopted()), groups = apGroups(data);
+		const outside = check.rows.filter(r=>!r.selected).length;
+		const caution = row=>map.get(row.id).driver==='modern' && row.detail.state==='ready' &&
+			row.detail.items.some(i=>i.remove || i.set || i.kind==='recovery' ||
+				i.kind==='radio' && i.state==='ready') && catalog.needsTemplateCheck(map.get(row.id));
+		const blocked = check.result.blocked || check.rows.some(caution);
+		const apply = actionButton(_('Save & Apply'),async ()=>{
+			if (blocked || active!==box || box.saving) return;
+			if (changed(box)) return unavailable(box.root,box.mode);
+			box.saving = true;
+			try {
+				await editor.save(check);
+			} catch {
+				// A validation error may have opened a field editor instead.
+				if (box===active && box.root.isConnected) unavailable(box.root,box.mode);
+				return;
+			}
+			if (active!==box || !box.root.isConnected) return;
+			if (L.hasViewPermission()!==true) return unavailable(box.root,box.mode);
+			close();
+			return ui.changes.apply(box.mode=='0');
+		},'cbi-button-positive important');
+		apply.disabled = blocked;
+		dom.content(box.root,[
+			E('p',{class:'alert-message warning'},[
+				text(_('Save & Apply is global. It includes other pending LuCI changes. Check the changes indicator before continuing.'))]),
+			E('p',{},[text(_('Selected APs')+' '+(check.rows.length-outside)+', '+_('Also affected')+' '+outside)]),
+			E('p',{class:'description'},[text(_('Ready means eligible for this configuration. Check actual delivery under Last reload results. Offline APs can receive settings on a later join.'))]),
+			batchPager(check.rows,row=>{
+				const ap = map.get(row.id), detail = row.detail;
+				const header = [names(ap),groups.size>1 && groups.get(ap.ap_group),
+					row.selected ? _('Selected') : _('Also affected'),batchState(caution(row)?'blocked':detail.state)].filter(Boolean);
+				return [header.join(', '),[
+					E('p',{},[text([ap.identity,ap.driver,batchReason(detail.reason)].filter(Boolean).join(', '))]),
+					...(caution(row) ? [E('p',{class:'alert-message warning'},[text(templateWarning)])] : []),
+					batchComparison(detail)]];
+			}),
+			...(blocked ? [E('p',{role:'alert'},[text(_('Resolve blocked items and review again.'))])] : []),
+			E('div',{class:'right pipit-toolbar'},[cancelButton(_('Close'),close),
+				button(_('Change selection'),()=>open(box.mode)),apply])
+		]);
+	}
+	function open(mode) {
+		if (!editor || !apGroups(data) || !batch.context(data)) {
+			actionFailure(Error(reviewExpired()));
+			return;
+		}
+		const root = E('div',{class:'pipit-dialog'});
+		const box = active = {root,mode,scope:batch.context(data),serial:editor.version()};
+		const labels = apGroups(data);
+		const scope = select([['all',_('All adopted APs')],['some',_('Selected APs')]],'all');
+		if (labels.size>1) {
+			for (const [id,name] of labels)
+				scope.append(E('option',{value:id},[text(_('AP group')+' '+name)]));
+		}
+		const list = E('div',{class:'pipit-picker',hidden:true});
+		const ids = new Set();
+		const compare = actionButton(_('Compare changes'),async ()=>{
+			if (changed(box)) return unavailable(root,mode);
+			const selection = scope.value==='all' ? {all:true} :
+				scope.value==='some' ? {aps:[...ids]} : {group:scope.value};
+			const check = await editor.review(selection);
+			if (box!==active || !root.isConnected) return;
+			if (changed(box) || check.scope!==box.scope) return unavailable(root,mode);
+			showPlan(box,check);
+		});
+		const aps = adopted(), names = apNames(aps);
+		scope.onchange = ()=>{
+			list.hidden = scope.value!=='some';
+			compare.disabled = list.hidden ? scope.value!=='all' && !aps.some(a=>a.ap_group===scope.value) : !ids.size;
+		};
+		for (const ap of aps) {
+			const input = widgetInput(new ui.Checkbox('0'));
+			input.onchange = ()=>{
+				if (input.checked) ids.add(ap.identity);
+				else ids.delete(ap.identity);
+				scope.onchange();
+			};
+			list.append(E('div',{class:'pipit-choice'},[widgets.get(input).node,
+				E('label',{for:input.id},[text(names(ap)+' ('+ap.identity+')')])]));
+		}
+		root.append(E('p',{class:'description'},[text(_('Compare the shared draft with the running configuration. This selection only changes the review. No commands are sent.'))]),
+			formRow('batch-scope',_('Review scope'),scope),list,
+			E('div',{class:'right pipit-toolbar'},[cancelButton(_('Close'),close),compare]));
+		ui.showModal(title,[root],'cbi-modal');
+	}
+	return {controls,open,update(next) {
+		data = next;
+		if (openReview) {
+			openReview.hidden = !adopted().length;
+			openReview.disabled = !openReview.hidden && (!apGroups(data) || !batch.context(data));
+		}
+		outcomes.hidden = data.error || data.stale ||
+			(!adopted().some(a=>a.reload_work) && data.config_reload?.result!=='failed');
+		controls.hidden = (!editor || openReview.hidden) && outcomes.hidden;
+		if (active && !active.root.isConnected) active=null;
+		if (!active) return;
+		if (active.results) {
+			if (active.results!==resultsKey()) {
+				dom.content(active.root,[E('p',{role:'status'},[text(_('Reload results changed. Refresh to see the latest steps.'))]),
+					E('div',{class:'right pipit-toolbar'},[cancelButton(_('Close'),close),button(_('Refresh'),showResults)])]);
+				active=null;
+			}
+		} else if (!active.saving && changed(active)) unavailable(active.root,active.mode);
+	}};
+}
+
+function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments, hints=()=>({}), editor) {
+	const reviews = batchManager(editor);
 	let reference = null, catalogRequest;
 	const groups = groupManager(admin,refresh);
 	const ports = {hints,update(data) {
@@ -2617,7 +2891,8 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 				!a.awaiting_discovery && failedHandshake(a) ? _('DTLS handshake failed') : a.dtls?.current?.state === 'pending' ? _('Handshake in progress') : state(a),
 				a.status === 'pending' ? null : E('div', {}, radios),
 				a.profiles.join(', '), withDetail(a.driver,a.provision_status ?? a.apply_status), actions]};
-		}),{groupColumn:1,extra:groups.button});
+		}),{groupColumn:1,extra:E('div',{class:'pipit-toolbar'},
+			[...(groups.button ? [groups.button] : []),reviews.controls])});
 	aps.loadCatalog = () => catalogRequest ??= catalog.load().then(index => {
 		if (index) {
 			reference = index;
@@ -2711,7 +2986,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 				...rates(a,s),
 				s.since ? new Date(1000*s.since).toLocaleString() : null,stationActions(data,s)]
 		}))),{groupColumn:4});
-	return {log, aps, ports, groups, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
+	return {log, reviews, aps, ports, groups, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
 		sampleRates(data);
 		clients.update(data);
 		const rows = data.temporary_blocks || [];
@@ -2980,7 +3255,7 @@ function dialog(scope, title, submit) {
 	return {root,group,field,show,fail,resume() { ui.showModal(title,[root],'cbi-modal'); root.onchange(); }};
 }
 
-function editors(getStatus,goWireless,getVlanHints) {
+function editors(getStatus,goWireless,getVlanHints,edited) {
 	let known = [], networks, radios, serial = 0, filter = '', updateDialog;
 	const networkList = E('div'), radioList = E('div');
 	const search = E('input',{type:'search',placeholder:_('Find a network'), 'aria-label':_('Find a network'),value:''});
@@ -3075,6 +3350,7 @@ function editors(getStatus,goWireless,getVlanHints) {
 		return {node:E('div',{},[E('div',{class:'pipit-toolbar'},[query,add]),options]),update,values:()=>[...selected]};
 	}
 	function save(root, rows, original, value) {
+		edited();
 		if (original) Object.assign(original,value);
 		else rows.push({...value,'.name':'draft-'+(++serial)});
 		closeDialog(root);
@@ -3084,7 +3360,7 @@ function editors(getStatus,goWireless,getVlanHints) {
 		return [button(_('Edit'),()=>edit(row),'cbi-button-edit'),button(_('Remove'),()=>{
 			confirmAction(_('Remove'),rows===radios ? _('Remove this override and restore inherited settings?') : _('Remove this network?'),()=>{
 				const index = rows.indexOf(row);
-				if (index>=0) rows.splice(index,1);
+				if (index>=0) { rows.splice(index,1); edited(); }
 				ui.hideModal();
 				draw();
 			});
@@ -3389,6 +3665,7 @@ function editors(getStatus,goWireless,getVlanHints) {
 			if (!choices.includes(to) || !available(to) || pairs.get(to)!==pairSnapshot(from,to)) throw Error(_('Check the replacement AP and refresh the preview.'));
 			for (const row of affected) row.aps=policy.targets(row).map(id=>id===from?to:id);
 			for (const row of rules) row.ap=to;
+			edited();
 			transfer={from,to,snapshot:pairs.get(to)};
 			filter='';
 			search.value='';
@@ -3476,7 +3753,9 @@ async function settings(getStatus, go, refresh, renderStatus) {
 	const schedule = E('p');
 	const device = E('input',{type:'text',class:'cbi-input-text',disabled:'disabled','aria-label':_('Bind device')});
 	let vlanHints = {};
-	const options = [], lists = editors(getStatus,()=>go('wireless'),()=>vlanHints);
+	let version = 0;
+	const edited = ()=>{ ++version; };
+	const options = [], lists = editors(getStatus,()=>go('wireless'),()=>vlanHints,edited);
 	let base, group = 'binding', saving = false;
 	function field(type,key,title,def,datatype,help) {
 		const o = s.option(type,key,title,help);
@@ -3572,18 +3851,65 @@ async function settings(getStatus, go, refresh, renderStatus) {
 	// One optional read. Never delay editing or replace a widget in use.
 	readConfig('network').then(config=>{ vlanHints=policy.vlanHints(config,resolved); }).catch(()=>{});
 	function load() {
+		edited();
 		base = uci.sections('pipit');
 		lists.load(base);
 		stateInfo();
 		renderStatus(getStatus());
 	}
 	load();
-	node.addEventListener('change',stateInfo);
-	node.addEventListener('input',stateInfo);
+	const changed = ()=>{ edited(); stateInfo(); };
+	node.addEventListener('change',changed);
+	node.addEventListener('input',changed);
 	function navigate(key) {
 		go(key==='wireless' || key==='radio' ? key : 'controller');
 	}
-	async function save() {
+	function checkBase(config) {
+		const fresh = Object.values(config).sort((a,b)=>a['.index']-b['.index']);
+		if (!same(snapshot(fresh),snapshot(base)))
+			throw Error(_('Pipit settings changed elsewhere. Reload before saving.'));
+	}
+	function sections() {
+		const main = {...base.find(s=>s['.name']==='main')};
+		for (const {key,o} of options)
+			if (key!=='_resolved_device' && o.isActive('main')) main[key]=value(key);
+		const rows = lists.rows();
+		return [main,...Object.entries(rows).flatMap(([type,items])=>items.map(s=>({...s,'.type':type})))];
+	}
+	function defaults(rows) {
+		return rows.map(row=>{
+			if (row['.name']!=='main') return row;
+			const main = {...row};
+			for (const {key,o} of options)
+				if (o.default!=null && main[key]==null) main[key] = o.default;
+			return main;
+		});
+	}
+	async function review(selection) {
+		if (m.readonly || L.hasViewPermission()!==true) throw Error(_('You do not have permission for this action.'));
+		const serial = version;
+		const [config,data,staged] = await Promise.all([readConfig('pipit'),refresh(true),pendingConfig('pipit')]);
+		checkBase(config);
+		const changes = staged?.changes;
+		const pending = Array.isArray(changes) ? changes : changes?.pipit ?? (changes && []);
+		if (!Array.isArray(pending)) throw Error(_('Could not check pending Pipit changes.'));
+		const scope = batch.context(data);
+		if (!scope || !apGroups(data)) throw Error(reviewExpired());
+		const draft = batch.project(selection,sections(),base,pending);
+		const input = JSON.stringify(draft);
+		if (bytes(input)>14336) throw Error(_('This draft is too large for batch review.'));
+		const result = await batchCall(input);
+		const rows = batch.inspect(data,selection,result);
+		if (!rows) throw Error(_('Cannot review the full draft. Check the settings and controller version.'));
+		if (version!==serial || batch.context(getStatus())!==scope) throw Error(reviewExpired());
+		return {serial,scope,input,result,rows};
+	}
+	function emptyScope(data) {
+		if (data.devices.some(a=>a.status==='adopted') || data.stale ||
+			(data.error && !stoppedService(data.error))) return null;
+		return JSON.stringify([!!data.error,data.instance,data.reload_revision,data.discovery_only]);
+	}
+	async function save(expected, applying=false) {
 		if (saving) throw Error(_('Save in progress'));
 		saving=true;
 		node.inert = lists.radio.inert = lists.wireless.inert = true;
@@ -3601,11 +3927,22 @@ async function settings(getStatus, go, refresh, renderStatus) {
 					throw Error(check!==true ? check : o.getValidationError('main') || _('Check the highlighted field.'));
 				}
 			}
-			const [config] = await Promise.all([readConfig('pipit'), refresh()]);
+			let empty;
+			if (expected) {
+				const check = await review(JSON.parse(expected.input).selection);
+				// Compare interned plans once. Serializing rows here would
+				// duplicate the full comparison for every identical AP.
+				if (check.result.blocked || check.serial!==expected.serial || check.scope!==expected.scope ||
+					check.input!==expected.input || !same(check.result,expected.result)) throw Error(reviewExpired());
+			} else {
+				const [config,data] = await Promise.all([readConfig('pipit'), refresh(true)]);
+				checkBase(config);
+				empty = emptyScope(data);
+				if (applying && !empty) throw Error(reviewExpired());
+			}
+			if (m.readonly || L.hasViewPermission()!==true) throw Error(_('You do not have permission for this action.'));
 			lists.validate(navigate);
-			const fresh = Object.values(config).sort((a,b)=>a['.index']-b['.index']);
-			if (!same(snapshot(fresh),snapshot(base)))
-				throw Error(_('Pipit settings changed elsewhere. Reload before saving.'));
+			const intended = (expected || applying) && sections();
 			try {
 				await m.save(()=>writeRows(uci,base,lists.rows()),true);
 			} catch (e) {
@@ -3615,12 +3952,28 @@ async function settings(getStatus, go, refresh, renderStatus) {
 				throw e;
 			}
 			load();
+			// Save stages UCI and may take long enough for a rejoin. Do not
+			// proceed to global Apply with a different draft or recipient set.
+			if (expected || applying) {
+				try {
+					const [config,data] = await Promise.all([readConfig('pipit'),refresh(true)]);
+					checkBase(config);
+					if (!batch.stagedMatches(defaults(intended),defaults(Object.values(config)))) throw Error();
+					if (expected) {
+						if (batch.context(data)!==expected.scope || !same(await batchCall(expected.input),expected.result) ||
+							batch.context(getStatus())!==expected.scope) throw Error();
+					} else if (emptyScope(data)!==empty) throw Error();
+					if (m.readonly || L.hasViewPermission()!==true) throw Error();
+				} catch {
+					throw Error(_('Settings are staged but were not applied. Check pending changes and review again.'));
+				}
+			}
 		} catch (e) {
 			ui.addNotification(null,E('p',{},[text(e.message)]));
 			throw e;
 		} finally { saving = node.inert = lists.radio.inert = lists.wireless.inert = false; }
 	}
-	return {node,lists,save,vlanHints:()=>vlanHints,
+	return {node,lists,save,review,version:()=>version,vlanHints:()=>vlanHints,
 		disabled:()=>base.find(r=>r['.name']==='main')?.enabled==='0',
 		async reset() { if (!saving) { await m.reset(); load(); } },
 		async refreshDevice() {
@@ -3639,7 +3992,11 @@ return view.extend({
 		catch { return false; } // The editor already showed the specific error.
 	},
 	async handleSaveApply(ev, mode) {
-		if (await this.handleSave()) return ui.changes.apply(mode == '0');
+		if (!this.editor) return;
+		if (this.editor.needsReview()) return this.editor.reviews.open(mode);
+		try { await this.editor.save(null,true); }
+		catch { return; }
+		return ui.changes.apply(mode == '0');
 	},
 	handleReset() { return this.editor.reset(); },
 	addFooter() {
@@ -3673,6 +4030,7 @@ return view.extend({
 			entries?.log.update({devices:[],events:[],stale:true});
 			entries?.ports.update({stale:true});
 			entries?.groups.update({stale:true});
+			entries?.reviews.update({stale:true,devices:[]});
 			entries?.roaming.update({devices:[],stale:true});
 		}
 		async function fetchStatus() {
@@ -3744,7 +4102,11 @@ return view.extend({
 		}
 		const openRadio = editor ? id=>editor.openRadio(id) : null;
 		const openNetwork = editor ? ssid=>{ go('wireless'); editor.lists.findNetwork(ssid); } : null;
-		entries = monitoring(refresh, admin, go, openRadio, openNetwork, editor?.lists.moveAssignments,editor?.vlanHints);
+		entries = monitoring(refresh, admin, go, openRadio, openNetwork, editor?.lists.moveAssignments,editor?.vlanHints,editor);
+		if (editor) {
+			editor.reviews = entries.reviews;
+			editor.needsReview = ()=>current.devices.some(a=>a.status==='adopted');
+		}
 		plan = planner(openRadio);
 		for (const item of Object.values(entries)) item.update(current);
 		plan.update(current);

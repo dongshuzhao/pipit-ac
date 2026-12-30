@@ -660,6 +660,24 @@
 	padding: .25rem;
 }
 
+.pipit-picker > .pipit-choice {
+	display: flex;
+}
+
+.pipit-batch > details {
+	margin-block: .75rem;
+	overflow-wrap: anywhere;
+}
+
+.pipit-batch summary {
+	cursor: pointer;
+}
+
+.pipit-batch td {
+	white-space: normal;
+	vertical-align: top;
+}
+
 .pipit-dialog [role="alert"]:not(:empty) {
 	padding-block: .75rem;
 	font-weight: bold;

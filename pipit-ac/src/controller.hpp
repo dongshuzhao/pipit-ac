@@ -61,6 +61,7 @@ struct AP : APSettings {
   string led;
   long last = nowSec();
   unique_ptr<Session> session;
+  shared_ptr<ReloadProgress> lastReload;
   J lastFailure;
   unsigned attempts = 0, failures = 0, timeouts = 0;
 
@@ -164,6 +165,7 @@ struct Controller {
   int requests = 0, responses = 0;
   string instance;
   J configReload;
+  uint64_t reloadRevision = 0;
   Controller(Config config, string path, string address)
       : cfg(move(config)), state(path), ip(address),
         history(path + ".history", cfg.persistHistory) {
@@ -275,9 +277,11 @@ struct Controller {
     return matches == 1;
   }
 
-  J capabilityWarnings(const AP &a, const Nets &nets, bool legacy) const {
+  J capabilityWarnings(const AP &a, const Nets &nets, bool legacy,
+                       const Config *proposal = nullptr) const {
+    const Config &settingsFor = proposal ? *proposal : cfg;
     J warnings = J::array();
-    if (!legacy && !widthReady(a, cfg))
+    if (!legacy && !widthReady(a, settingsFor))
       warnings.push_back({{"code", "width_unverified"}, {"band_ghz","5"}});
     const auto &report = capabilities(a);
     if (report.is_null())
@@ -306,7 +310,7 @@ struct Controller {
         continue;
       J common = {{"band_ghz", band}, {"source", report.at("source")}};
       if (!legacy) {
-        auto settings = cfg.settings(val(a.info, "identity"), radio);
+        auto settings = settingsFor.settings(val(a.info, "identity"), radio);
         auto mode = val(settings, "mode");
         unsigned limit = number(val(settings, "radio_max_sta"), 1, 128);
         if (limit > match->at("max_stations").get<unsigned>())
@@ -623,6 +627,20 @@ struct Controller {
           row["channel_match"] = to_string(measured) == opts.at("channel");
         }
       }
+      d.erase("reload_work");
+      if (a.adopted && a.lastReload) {
+        const bool live = a.currentSession(sampled) && a.session->reload.lock() == a.lastReload;
+        auto work = a.lastReload->report(live);
+        // Only a fresh, unambiguous post-provision sample can check a
+        // changed channel. No report verifies the whole wireless document.
+        if (live)
+          for (const auto &radio : d.at("radios")) {
+            const int r = radio.at("radio");
+            if (a.lastReload->channel[r-1] && radio.contains("channel_match"))
+              work["channels"].push_back({{"radio", r}, {"match", radio.at("channel_match")}});
+          }
+        d["reload_work"] = move(work);
+      }
       // Only managed slots are eligible for recovery. A fresh report can
       // corroborate activity but silence never establishes deletion.
       if (a.adopted && a.driver != "probe") {
@@ -722,6 +740,7 @@ struct Controller {
             {"history_error", history.error},
             {"discovery_only", cfg.discoveryOnly},
             {"config_reload", configReload},
+            {"reload_revision", reloadRevision},
             {"instance", instance},
             {"sessions", sessions},
             {"ap_groups", apGroups.list()},
@@ -764,44 +783,81 @@ struct Controller {
     aps.at(id).session->start(move(q));
   }
 
+  // One resolution of profile removals, schedules and retry eligibility
+  // for both a dry run and a real reload. No frame creation here.
+  struct ReloadTarget {
+    vector<string> names;
+    Nets before, after;
+    bool radioChange = false, retry = false;
+    string skip;
+  };
+  ReloadTarget resolveReload(const string &id, const AP &a, const Config &next, int current,
+                             SlotSources *oldSlots = nullptr, SlotSources *newSlots = nullptr) const {
+    ReloadTarget t;
+    for (const auto &p : a.profiles)
+      if (next.groups.count(p)) t.names.push_back(p);
+    // A busy session keeps its queued layout until a deferred transition.
+    const int target = a.session && !a.session->q.empty() ? a.minute : current;
+    t.before = cfg.merge(a.profiles, id, a.minute, nullptr, oldSlots);
+    t.after = next.merge(t.names, id, target, nullptr, newSlots);
+    t.radioChange = a.driver == "modern" &&
+                    (cfg.settings(id, 1) != next.settings(id, 1) ||
+                     cfg.settings(id, 2) != next.settings(id, 2));
+    if (next.discoveryOnly) t.skip = "passive";
+    else if (a.driver == "probe") t.skip = "probe";
+    else if (!a.online() || !a.session->started) t.skip = "offline";
+    else {
+      const auto &result = a.session->provisionResult;
+      t.retry = result == "failed" || result == "timed_out";
+      if (t.before == t.after && !t.radioChange && !t.retry)
+        t.skip = "unchanged";
+    }
+    return t;
+  }
+
+  J batchReview(const J &draft, time_t wall) const;
+
   void reload(Config next, time_t wall = time(nullptr)) {
     const int current = Window::current(wall);
     require(cfg.ipv6 == next.ipv6, "Restart to change IPv6 transport");
     require(cfg.device == next.device, "Restart to change device");
     map<string, Queue> work;
+    map<string, shared_ptr<ReloadProgress>> progress;
     map<string, ManagedConfig> managed;
     map<string, vector<string>> names;
     for (auto &[id, a] : aps)
       if (a.adopted) {
-        auto &list = names[id];
-        for (auto &p : a.profiles)
-          if (next.groups.count(p))
-            list.push_back(p);
-        validateDriver(a.driver, val(a.info, "model"), next.merge(list, id));
-        // Compare the last queued intent with the current window. While
-        // busy, allow policy-only edits against the queued slot layout.
-        auto before = cfg.merge(a.profiles, id, a.minute);
-        int target = a.session && !a.session->q.empty() ? a.minute : current;
-        auto after = next.merge(list, id, target);
-        bool radioChange = a.driver == "modern" &&
-                           (cfg.settings(id, 1) != next.settings(id, 1) ||
-                            cfg.settings(id, 2) != next.settings(id, 2));
-        if (next.discoveryOnly || a.driver == "probe" || !a.online() ||
-            !a.session->started)
+        auto target = resolveReload(id, a, next, current);
+        validateDriver(a.driver, val(a.info, "model"), next.merge(target.names, id));
+        names[id] = move(target.names);
+        if (!target.skip.empty()) {
+          // A policy-only reload may overlap an outstanding queue. Keep
+          // following its replies, explicitly attributed to earlier work.
+          if (target.skip == "unchanged" && a.session->provisionResult == "pending" &&
+              a.lastReload && a.session->reload.lock() == a.lastReload) {
+            progress.emplace(id, a.lastReload);
+            continue;
+          }
+          auto row = make_shared<ReloadProgress>(Queue{});
+          row->reason = target.skip;
+          progress.emplace(id, move(row));
           continue;
-        const auto &result = a.session->provisionResult;
-        if (before == after && !radioChange && result != "failed" &&
-            result != "timed_out")
-          continue;
+        }
         require(a.session->q.empty(), "AP busy, retry reload");
         bool legacy = a.driver == "legacy", full = !a.session->configured;
         require(legacy || widthReady(a, next), "160 MHz needs a matching join report");
         auto &q = work[id];
-        q = provision(next, recoverySlots(a, before, after, legacy),
-                      after, id, a.country, legacy, full, radioChange || a.managed.wireless);
+        q = provision(next, recoverySlots(a, move(target.before), target.after, legacy),
+                      target.after, id, a.country, legacy, full, target.radioChange || a.managed.wireless);
         if (full && !a.desired.empty())
           q.push_back(ledMsg(a.desired));
         managed[id] = plannedConfig(a, q);
+        auto row = make_shared<ReloadProgress>(q);
+        if (q.empty()) row->reason = "unchanged";
+        if (target.radioChange)
+          for (int r : {1, 2})
+            row->channel[r-1] = cfg.settings(id,r).at("channel") != next.settings(id,r).at("channel");
+        progress.emplace(id, move(row));
       }
     // Commit the profile and slot records together before publishing the
     // new config or making any provisioning queues eligible to send.
@@ -845,8 +901,17 @@ struct Controller {
         a.clearAddresses();
         invalidate(id);
       }
-    for (auto &[id, q] : work)
+    ++reloadRevision;
+    for (auto &[id, row] : progress) {
+      auto &last = aps.at(id).lastReload;
+      if (last == row) last->previous = true;
+      else last = move(row);
+    }
+    for (auto &[id, q] : work) {
       queueProvision(id, move(q));
+      auto &a = aps.at(id);
+      a.session->reload = a.lastReload;
+    }
   }
   string ledMsg(string v) {
     return msg(7, 230, tlv(37, string(6, 0) + tlv(57, word(v == "on"))));
@@ -936,6 +1001,14 @@ struct Controller {
     string id = val(r, "identity"), v = val(r, "value");
     if (op == "status")
       return status(nullptr, 0, wall);
+    if (op == "batch_review") {
+      try {
+        return batchReview(r.at("draft"), wall);
+      } catch (const exception &) {
+        // Never echo a malformed configuration value or a JSON parser error.
+        return {{"error", "Invalid batch review or limit exceeded"}};
+      }
+    }
     if (op == "port_preview") {
       require(aps.count(id), "Unknown AP");
       return aps.at(id).portPreview(id, instance, nowSec(), cfg.discoveryOnly, v);
@@ -968,17 +1041,8 @@ struct Controller {
             // Preview the same merged radio values as the type-118 writer.
             // Never return the template or the WLAN credentials.
             J radios = J::array();
-            for (int r = 1; r <= 2; ++r) {
-              auto settings = cfg.settings(id, r);
-              J safe = {{"radio", r}};
-              for (auto key : {"mode", "bandwidth", "power", "channel", "radio_max_sta", "airtime", "radio_isolate",
-                               "ofdma", "twt", "vhtmubfer", "beacon_intv", "dtim_period",
-                               "rssi_weak_kick", "rssi_weak_restrict",
-                               "rssi_weak_kick_val", "rssi_weak_restrict_val"})
-                if (settings.contains(key))
-                  safe[key] = settings.at(key);
-              radios.push_back(move(safe));
-            }
+            for (int r = 1; r <= 2; ++r)
+              radios.push_back(cfg.previewRadio(id, r));
             plan.push_back({{"command", "wireless"}, {"element", 118},
                             {"radios", move(radios)}});
           } else
@@ -1084,6 +1148,7 @@ struct Controller {
       else if (op == "forget" && v == id) {
         commit<APSettings>(a, APSettings{});
         apGroups.members.erase(id);
+        a.lastReload.reset();
         invalidate(id);
         a.session.reset();
         a.clearAddresses();
@@ -1312,6 +1377,10 @@ struct Controller {
         } catch (const runtime_error &) {
           // Packet dispatch closes the session. Keep the reason visible
           // without writing again or exposing the local state path.
+          if (auto work = s.reload.lock()) {
+            work->finished(s.completedSteps, true);
+            work->reason = "checkpoint";
+          }
           journal.add(Log::DeleteUnsaved, id, {}, removed);
           throw;
         }
@@ -1328,6 +1397,7 @@ struct Controller {
     }
     if (t == 3 || t == 5 || t == 11) {
       if (t == 3) {
+        if (s.started) s.reload.reset();
         s.statistics = nullptr;
         s.neighbors = {};
         s.multiLinkRequests.clear();
@@ -1665,3 +1735,5 @@ struct Controller {
     }
   }
 };
+
+#include "batch.hpp"

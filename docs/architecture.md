@@ -9,6 +9,7 @@ Use one repository named **pipit-ac** and release the controller and web app tog
 | [pipit-ac/src/events.hpp](../pipit-ac/src/events.hpp) | Decode vendor messages into station observations |
 | [pipit-ac/src/journal.hpp](../pipit-ac/src/journal.hpp) | Retain typed controller, AP and client events in RAM and render the requested rows |
 | [pipit-ac/src/controller.hpp](../pipit-ac/src/controller.hpp) | Device state, station ownership, configuration and actions |
+| [pipit-ac/src/batch.hpp](../pipit-ac/src/batch.hpp) | Compare a projected draft with the adopted inventory without constructing AP commands |
 | [pipit-ac/src/control.hpp](../pipit-ac/src/control.hpp) | Bounded local requests, replies and watch queues |
 | [pipit-ac/src/main.cpp](../pipit-ac/src/main.cpp) | Linux sockets, CLI, JSON configuration and OpenWrt adapters |
 | [pipit-ac/files](../pipit-ac/files/) | UCI defaults, procd lifecycle and upgrade preservation |
@@ -30,6 +31,14 @@ The [Ethernet preview](openwrt.md#headless-preview-inputs) is isolated from serv
 The [AP group directory](../pipit-ac/src/ap-groups.hpp) belongs to the controller. Both configuration sources use the same private version 2 state file. Older files without group metadata start with an empty directory. The optional `ap_groups` record holds the last allocated number and up to 64 ID-to-name entries. Only adopted APs with a custom membership store an `ap_group` ID. An unassigned AP resolves to `default`. Deleting the last group keeps the allocation counter so an old ID cannot address a new group.
 
 Each [group action](openwrt.md#ap-groups) stages a copy of the directory and memberships, then uses the existing atomic state replacement. A failed save restores the previous in-memory copy. Moving an AP to its current group requires no write. Forgetting an AP removes its membership with the adoption. Group actions leave wireless profiles, assignment lists, per-AP overrides, command queues and station ownership alone. Status includes the custom directory once and a group ID per device. Group labels stay out of station events and the journal.
+
+## Batch review and reload evidence
+
+The [LuCI projection](../luci-app-pipit/htdocs/luci-static/resources/pipit/batch.js) allowlists public settings and sends change markers for private fields. Both input forms use the controller's configuration parser, slot relocation, schedule windows, radio inheritance and reload target resolution. Only the ordinary reload creates queues. The review uses the full adopted inventory, shares identical comparisons and rejects incomplete or oversized requests. Limits are 14 KiB of input, 128 sections, 512 APs and 384 KiB of distinct comparison data. Each request ends with its response. There are no stored review handles or sessions to recover.
+
+LuCI keeps one active review, renders eight APs per page and checks the full inventory independently of pagination. Polling invalidates the review when relevant state changes. Confirmation repeats the comparison before staging, checks the actual staged sections privately and repeats the comparison before handing off to LuCI. A successful reload advances the controller's local revision, including for private-only changes. There is no transaction spanning LuCI, procd and an AP.
+
+The last accepted reload retains one ordered result per adopted AP, with step kinds, slots and outcomes instead of frames. A session updates only its own queue through a weak reference. An overlapping policy-only reload labels earlier pending work. A new provisioning queue or session retires the reference. The channel check reuses a fresh post-provision report matched to one Join band and radio. No report can turn a whole command into verified service.
 
 ## Station ownership
 

@@ -171,6 +171,7 @@ string slot(int r, int w) {
   return "radio" + to_string(r) + "_wlan" + to_string(w);
 }
 using Nets = map<string, J>;
+using SlotSources = map<string, pair<string, string>>;
 string deviceId(string id) {
   require(id.size() == 17 &&
               id.find_first_not_of("0123456789abcdefABCDEF:") == string::npos,
@@ -289,11 +290,24 @@ struct Config {
       d.update(it->second);
     return d;
   }
+  J previewRadio(const string &ap, int r) const {
+    auto values = settings(ap, r);
+    J safe = {{"radio", r}};
+    for (auto key : {"mode", "bandwidth", "power", "channel", "radio_max_sta", "airtime", "radio_isolate",
+                     "ofdma", "twt", "vhtmubfer", "beacon_intv", "dtim_period",
+                     "rssi_weak_kick", "rssi_weak_restrict",
+                     "rssi_weak_kick_val", "rssi_weak_restrict_val"})
+      if (values.contains(key))
+        safe[key] = values.at(key);
+    return safe;
+  }
   string device;
   int grace = 15, retention = 7;
   map<string, Nets> groups{{"default", {}}};
   J radio = J::parse(radioJSON);
-  explicit Config(const J &rows) {
+  // A review supplies change markers instead of credentials. Only the live
+  // loader validates keys. A projected config never reaches a writer.
+  explicit Config(const J &rows, const Config *reviewBase = nullptr) {
     set<pair<string, int>> seen;
     for (auto &r : rows) {
       string type = val(r, ".type", val(r, "type"));
@@ -341,9 +355,18 @@ struct Config {
                   "Dual-band WLAN requires a free slot on each band");
         bool enabled = number(val(r, "enabled", "1"), 0, 1);
         require(!ssid.empty() && ssid.size() <= 32 &&
-                    ((!enabled && key.empty()) ||
+                    (reviewBase || (!enabled && key.empty()) ||
                      (key.size() >= 8 && key.size() <= 63)),
                 "Check SSID and passphrase length");
+        if (reviewBase) {
+          require(!r.contains("key") && r.at("credential_changed").is_boolean(), "Invalid review");
+          // Keep equality local. An empty key on a proposed active WLAN
+          // compares unequal to every valid credential in the running config.
+          auto group = reviewBase->groups.find(name);
+          if (r.at("credential_changed") == false && group != reviewBase->groups.end() &&
+              group->second.count(s))
+            key = val(group->second.at(s), "key");
+        }
         bool mixed = val(r, "auth") == "sae-mixed";
         require(!mixed || val(r, "cipher", "aes") == "aes",
                 "WPA2/WPA3 mixed mode requires AES");
@@ -450,7 +473,7 @@ struct Config {
     require(!device.empty() && device.size() <= 15, "Check interface");
   }
   Nets merge(const vector<string> &names, const string &ap,
-             int minute = -2, Rules *local = nullptr) const {
+             int minute = -2, Rules *local = nullptr, SlotSources *sources = nullptr) const {
     Nets n;
     for (auto &name : names) {
       require(groups.count(name), "Unknown profile");
@@ -465,6 +488,7 @@ struct Config {
           k = slot(s[5] - 48, i);
         }
         n[k] = w;
+        if (sources) sources->emplace(k, make_pair(name, s));
         // Resolve policy after slot relocation. Keep rules out of wire data.
         auto rule = rules.find({name,s});
         if (rule != rules.end() && w.at("enabled").get<bool>()) {

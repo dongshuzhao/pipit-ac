@@ -1177,6 +1177,46 @@ async function exercise(){
  assert.equal(summary.devices[0].capability_source,driver==='legacy'?'discovery':'join');
  assert(!JSON.stringify(summary).includes(id));
  assert.equal(applied.apply_slots.radio1_wlan2.ssid,'Guest');
+ // Run the LuCI projection through the real CLI, rpcd helper and
+ // controller. No extra AP datagrams, even for an edited credential.
+ {
+  const batch=new Function('baseclass',fs.readFileSync(
+   'luci-app-pipit/htdocs/luci-static/resources/pipit/batch.js','utf8'))({extend:x=>x});
+  const state=await call('status'), previous=received.length;
+  const sections=rows.map(({type,...r},i)=>({...r,'.type':type,'.name':i?'cfg'+i:'main'}));
+  const proposed=structuredClone(sections);
+  proposed[1].key='edited-test-marker';
+  proposed[1].vlan='29';
+  const draft=batch.project({aps:[id]},proposed,sections,[]), value=JSON.stringify(draft);
+  assert(!value.includes(proposed[1].key) && !value.includes(wlan.key));
+  const helper=dir+'/pipit';
+  fs.symlinkSync(fs.realpathSync(exe.at(-1)),helper);
+  function check(args,input,expected=0) {
+   const r=cp.spawnSync(args[0],args.slice(1),{
+    input,env:{...process.env,PIPIT_SOCKET:sock},encoding:'utf8',timeout:9000});
+   assert.equal(r.status,expected);
+   for(const secret of [wlan.key,proposed[1].key])
+    assert(!r.stdout.includes(secret) && !r.stderr.includes(secret));
+   return r.stdout && JSON.parse(r.stdout);
+  }
+  const cmd=[...exe,'ctl','batch_review'], rpc=[...exe.slice(0,-1),helper,'call'];
+  const result=check(cmd,value);
+  assert.deepEqual(check([...rpc,'batch_review'],JSON.stringify({value})),result);
+  assert(check([...rpc,'action'],JSON.stringify({action:'batch_review',value})).error);
+  assert(check(cmd,JSON.stringify({...draft,rows:proposed}),1).error);
+  assert(check(cmd,'{"rows":[],"rows":[]}',1).error);
+  check(cmd,' '.repeat(14337),1);
+  fs.unlinkSync(helper);
+  const scope=batch.inspect(state,draft.selection,result);
+  assert.equal(scope.length,1);
+  assert(scope[0].selected);
+  const edit=scope[0].detail.items.find(item=>item.slot==='radio1_wlan1');
+  assert.equal(edit.current.vlan,19);
+  assert.equal(edit.after.vlan,29);
+  assert(edit.credential_changed);
+  assert.equal(received.length,previous);
+  assert.equal((await device()).apply_status,'confirmed');
+ }
  const feed=await watch();
  const initial=await feed.next();
  assert.equal(initial.type,'snapshot');
@@ -1866,6 +1906,12 @@ async function exercise(){
   const change=await take();
   assert.equal(change.readUInt16BE(16),op);
   assert.equal(change[21],2);
+  if(schedule){
+   const work=(await device()).reload_work;
+   assert(work.current);
+   assert.equal(work.steps[0].state,'sent');
+   assert(work.steps.slice(1).every(s=>s.state==='queued'));
+  }
   const response=Buffer.from('00104300000000000033dd0200000b000021000400000000','hex');
   response[12]=change[12];tls.stdin.write(response);
   if(driver==='modern'){
@@ -1876,6 +1922,11 @@ async function exercise(){
   }
   await delay(180);
   assert.equal((await device()).configured,true);
+  if(schedule){
+   const result=require('../tools/lab').observer()(await call('status')).devices[0].reload_work;
+   assert(result.steps.length>0 && result.steps.every(s=>s.state==='acknowledged'));
+   assert.deepEqual(result.channels,[]);
+  }
  }
  await windowChange(closed,1027);
  assert.deepEqual((await device()).scheduled_off,['radio1_wlan2']);

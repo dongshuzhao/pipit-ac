@@ -48,6 +48,7 @@ luci-app-pipit/htdocs/luci-static/resources/pipit/ap-catalog/icons/wall-one.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/ap-catalog/icons/wall-sheet.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/ap-catalog/icons/wall-two.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/ap-generic.svg
+luci-app-pipit/htdocs/luci-static/resources/pipit/batch.js
 luci-app-pipit/htdocs/luci-static/resources/pipit/catalog.js
 luci-app-pipit/htdocs/luci-static/resources/pipit/dashboard.css
 luci-app-pipit/htdocs/luci-static/resources/pipit/fit-switch.svg
@@ -73,6 +74,7 @@ pipit-ac/licenses/NOTICE.txt
 pipit-ac/runtime-licenses/GCC-exception-3.1.txt
 pipit-ac/runtime-licenses/liblzma-0BSD.txt
 pipit-ac/src/ap-groups.hpp
+pipit-ac/src/batch.hpp
 pipit-ac/src/capabilities.hpp
 pipit-ac/src/control.hpp
 pipit-ac/src/controller.hpp
@@ -142,6 +144,7 @@ screenshots/edit-wireless.png
 screenshots/overview.png
 screenshots/radio-override.png
 screenshots/wireless-networks.png
+tests/batch.hpp
 tests/churn.hpp
 tests/ethernet.hpp
 tests/grouping.hpp

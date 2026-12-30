@@ -69,6 +69,7 @@ const E = (...args) => {
 };
 const policy = new Function('baseclass','_',fs.readFileSync(file.replace('view/pipit.js','pipit/policy.js'),'utf8'))({extend:v=>v},s=>s);
 const resourceRoot = 'luci-app-pipit/htdocs/luci-static/resources/';
+const batch = new Function('baseclass',fs.readFileSync(resourceRoot+'pipit/batch.js','utf8'))({extend:v=>v});
 const journal = new Function('baseclass','_',fs.readFileSync(resourceRoot+'pipit/journal.js','utf8'))({extend:v=>v},s=>s);
 const catalogRaw = JSON.parse(fs.readFileSync(resourceRoot + 'pipit/ap-catalog/catalog.json', 'utf8'));
 const loadCatalogModule = get => new Function('baseclass','request','L',
@@ -162,7 +163,7 @@ const form = { Map: class {
 	checkDepends(){}
 	async render(){ this.node=E('div'); await this.reset(); return this.node; }
 	async reset(){ this.node.children=[await this.s.renderOptions(null,'main')]; }
-	async save(cb){ cb(); saves++; await this.reset(); }
+	async save(cb){ cb(); saves++; await this.reset(); savedHook?.(); }
 }};
 let modal, modalTitle, closes = 0, call, actionCalls = 0, admin = true, statusOverride;
 const dialogPanes = ()=>[...modal.walk()].filter(n=>n.role==='tabpanel');
@@ -229,6 +230,15 @@ const data = {discovery_only:false, devices: [{identity: 'AP1', profiles: [], st
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
 let actionError,notification,previewOverride,eventRequest;
 let portRequest,groupRequest;
+let batchRequest, pendingEdits=[], savedHook;
+const batchCalls=[];
+function batchResponse(data,selection,plans) {
+	const rows=data.devices.filter(a=>a.status==='adopted');
+	return {delivery:'none',instance:data.instance,revision:data.reload_revision,inventory:rows.length,
+		blocked:plans.some(p=>p.state==='blocked'),plans,unaffected:[],
+		targets:rows.map((a,i)=>({identity:a.identity,session:a.session,group:a.ap_group,plan:i%plans.length,
+			selected:!!(selection.all || selection.aps?.includes(a.identity) || selection.group===a.ap_group)}))};
+}
 const portCalls=[];
 const eventCalls=[];
 const rpc = {declare(spec) {
@@ -237,6 +247,10 @@ const rpc = {declare(spec) {
 			networkReads++;
 			if (localNetwork instanceof Error) throw localNetwork;
 			return localNetwork;
+		}
+		if (spec.object === 'uci' && spec.method==='changes') {
+			assert.deepEqual(args,['pipit']);
+			return {changes:pendingEdits};
 		}
 		if (spec.object === 'uci') { configReads++; return config; }
 		if (spec.object === 'network.interface') {
@@ -256,6 +270,13 @@ const rpc = {declare(spec) {
 			assert.deepEqual(spec.params,['limit','cursor']);
 			assert(spec.reject);
 			return eventRequest(...args);
+		}
+		if (spec.method==='batch_review') {
+			assert.equal(spec.object,'pipit');
+			assert.deepEqual(spec.params,['value']);
+			assert(spec.reject);
+			batchCalls.push(JSON.parse(args[0]));
+			return batchRequest(batchCalls.at(-1));
 		}
 		if (spec.method==='port_preview') {
 			assert.equal(spec.object,'pipit');
@@ -283,8 +304,8 @@ const schedule = (fn, delay) => {
 };
 let dialogLanguage = new Map();
 const mockDocument={createTextNode: s => s, createDocumentFragment: () => E('fragment')};
-const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','journal','view','rpc','ui','form','E','document','Node','_','poll','dom','L','URL',
-	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,journal,{extend: v => v}, rpc,
+const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','journal','batch','view','rpc','ui','form','E','document','Node','_','poll','dom','L','URL',
+	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,journal,batch,{extend: v => v}, rpc,
 	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modalTitle=title; modal = children[0]; }, hideModal(){closes++;}, addNotification(_,msg){notification=msg.textContent;}},
 	form, E, mockDocument, Element, s => dialogLanguage.get(s) ?? s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }},
@@ -1307,6 +1328,8 @@ async function testRoaming(monitor) {
 	assert.deepEqual(acl['luci-app-pipit'].read.ubus.pipit,['status','associations','events']);
 	assert.deepEqual(acl['luci-app-pipit'].write.ubus.pipit,['action','port_preview']);
 	assert.deepEqual(acl['pipit-settings'].read.uci,['pipit']);
+	assert.deepEqual(acl['pipit-settings'].write.ubus.pipit,['batch_review']);
+	assert(!acl['pipit-settings'].read.ubus);
 	const product = id => catalogRaw.products.find(p => p.id===id);
 	const index = catalog.createIndex(catalogRaw);
 	assert.equal(index.products.size,246);
@@ -2295,8 +2318,20 @@ async function testRoaming(monitor) {
 	assert(modal.button('Edit existing override'));
 	modal.button('Dismiss').click();
 	tab('wireless').click();
+	Object.assign(statusOverride,{ap_groups:[],instance:'batch',reload_revision:0});
+	for (const ap of statusOverride.devices) Object.assign(ap,{ap_group:'default',session:1});
+	batchRequest=({selection})=>batchResponse(statusOverride,selection,[{
+		state:'skipped',reason:'probe',items:[],warnings:[]}]);
+	const fromFooter=async()=>{
+		await view.handleSaveApply(null,'0');
+		assert.equal(modalTitle,'Batch configuration review');
+		await modal.button('Compare changes').click();
+		assert(modal.button('Save & Apply'), notification || 'Missing apply');
+		assert(!JSON.stringify(batchCalls).match(/fixture-only|allow_mac|deny_mac|"key"/));
+		await modal.button('Save & Apply').click();
+	};
 	invalid='grace';
-	await view.handleSaveApply(null,'0');
+	await fromFooter();
 	assert.equal(applies,0);
 	assert(!panel('controller').hidden);
 
@@ -2307,7 +2342,7 @@ async function testRoaming(monitor) {
 	delete config.main.grace;
 	assert.equal(saves,0);
 	assert.equal(applies,0);
-	await view.handleSaveApply(null,'0');
+	await fromFooter();
 	assert.equal(applies,1);
 	assert.equal(saves,1);
 	assert.equal(config.cfg1.slot,'radio1_wlan1');
@@ -2654,8 +2689,264 @@ async function testRoaming(monitor) {
 	await testJournal();
 	await testAPSetup();
 	await testAPGroups();
+	await testBatchReview();
 	console.log('LuCI mock render and actions passed');
 })();
+
+async function testBatchReview() {
+	for (const key of Object.keys(config)) delete config[key];
+	const ssid='Test <Service>', privateValue='private-draft-marker';
+	config.main={'.name':'main','.type':'controller',enabled:'1',interface:'lo'};
+	config.w={'.name':'w','.type':'wlan',profile:'default',slot:'radio1_wlan1',ssid,
+		vlan:'3',key:privateValue,allow_mac:['02:00:00:00:00:09']};
+	const ap=(i,name,ap_group='default')=>({identity:'02:00:00:00:00:0'+i,name,status:'adopted',
+		ap_group,session:i,driver:'modern',profiles:['default'],networks:[],radios:[],stations:[],
+		connected:i!==3,configured:i!==3,model:'Test',hardware:'1.0',firmware:'Example'});
+	const base={instance:'test',reload_revision:4,discovery_only:false,events:[],profiles:['default'],
+		ap_groups:[{id:'g1',name:'First floor'},{id:'g2',name:'Empty'}],
+		devices:[ap(1,'Hall','g1'),ap(2,'Living Room'),ap(3,'Studio')]};
+	const before={ssid,vlan:3,profile:'default',enabled:true,active:true,auth:2,cipher:2,security:1,
+		rekey:'30',hidden:0,isolate:'0',max_sta:0};
+	const wlan={kind:'wlan',slot:'radio1_wlan1',current:before,
+		after:{...before,vlan:19,window:[1,540,1080]},state:'ready',remove:true,set:true};
+	const radio={radio:1,channel:'6',mode:'4',bandwidth:'1',power:'3'};
+	const plans=[
+		{state:'ready',items:[wlan,{kind:'radio',radio:1,current:radio,after:radio,state:'unchanged'},
+			{kind:'port',state:'skipped',reason:'no_map',current:null,after:null}],warnings:[]},
+		{state:'ready',items:[wlan,{kind:'radio',state:'ready',radio:1,current:radio,after:{...radio,channel:'11'}}],warnings:[]},
+		{state:'skipped',reason:'offline',items:[{...wlan,state:'skipped',reason:'offline'}],warnings:[]}
+	];
+	const reply=({selection})=>batchResponse(statusOverride,selection,plans);
+	const fresh=()=>structuredClone(base);
+	const initial=[saves,applies,actionCalls,portCalls.length];
+	const tr=key=>dialogLanguage.get(key) || key;
+	const button=key=>modal.button(tr(key));
+	const compare=()=>button('Compare changes').click();
+	const confirm=()=>button('Save & Apply');
+	const choose=value=>{
+		const el=modal.querySelector('select');
+		el.value=value;
+		el.onchange();
+	};
+	const render=async()=>{
+		const tree=await view.render();
+		const live=polls.at(-1);
+		const list=[...tree.walk()].find(n=>n.id==='pipit-panel-aps');
+		return {list,open:()=>list.button(tr('Review changes')).click(),poll:async(next)=>{
+			statusOverride=next; await live.fn();
+		}};
+	};
+	batchRequest=reply;
+	statusOverride=fresh();
+	admin=true;
+	const app=await render();
+	const rows=view.editor.lists.rows();
+	rows.wlan[0].vlan='19';
+	rows.wlan[0].key='edited-draft-marker';
+	const checkGroup=async()=>{
+		app.open();
+		choose('g2');
+		assert(button('Compare changes').disabled);
+		choose('g1');
+		await compare();
+		assert.equal(modalTitle,'Batch configuration review');
+		assert(confirm() && !confirm().disabled,notification);
+		assert.deepEqual(batchCalls.at(-1).selection,{group:'g1'});
+	};
+	await checkGroup();
+	const content=modal.textContent;
+	for (const part of ['Selected APs 1','Also affected 2','Hall','Living Room','Studio','First floor',
+		'VLAN 3','VLAN 19','Monday 09:00–18:00 UTC','Channel 11','AP','Unchanged','Ready','Skipped',
+		'Jack mapping','No active managed session','Save & Apply is global','Unknown']) assert(content.includes(part),part);
+	assert(!content.includes(privateValue) && !content.includes('edited-draft-marker'));
+	const projection=batchCalls.at(-1);
+	assert(projection.rows[1].credential_changed);
+	assert(!/key"|allow_mac|deny_mac|private-draft-marker|edited-draft-marker|00:09/.test(JSON.stringify(projection)));
+	const outside=reply(projection);
+	assert(!batch.inspect(statusOverride,projection.selection,{...outside,targets:outside.targets.slice(1)}));
+	assert(!batch.inspect(statusOverride,projection.selection,{...outside,targets:outside.targets.slice(0,2)}));
+	assert(!batch.inspect(statusOverride,projection.selection,{...outside,delivery:'sent'}));
+	const changed=fresh();
+	changed.devices.reverse();
+	changed.devices[0].stations.push({mac:'fixture',name:'Another'});
+	await app.poll(changed);
+	assert.equal(modal.textContent,content);
+	button('Change selection').click();
+	choose('some');
+	assert(button('Compare changes').disabled);
+	const boxes=modal.querySelectorAll('input');
+	boxes[0].checked=true; boxes[0].onchange();
+	boxes[1].checked=true; boxes[1].onchange();
+	await compare();
+	assert.deepEqual(batchCalls.at(-1).selection.aps,changed.devices.slice(0,2).map(a=>a.identity));
+	assert(modal.textContent.includes('Also affected 1'));
+	for (const edit of [
+		d=>d.devices[1].ap_group='g1',d=>d.devices[1].session++,d=>d.devices[1].profiles.push('extra'),
+		d=>d.devices[1].identity='replacement',d=>d.devices[1].connected=false,
+		d=>d.devices[1].capabilities={source:'join',radios:[]},d=>d.devices[1].networks.push({slot:'radio2_wlan1',ssid:'New'}),
+		d=>d.devices[1].ethernet_ports={join:1},d=>d.reload_revision++,d=>d.instance='restart'
+	]) {
+		await app.poll(fresh());
+		await checkGroup();
+		const apply=confirm(), next=fresh();
+		edit(next);
+		await app.poll(next);
+		assert(!confirm() && button('Review again'));
+		await apply.click();
+	}
+	await app.poll(fresh());
+	await checkGroup();
+	admin=false;
+	await confirm().click();
+	admin=true;
+	assert(!confirm() && button('Review again'));
+	await checkGroup();
+	// No intervening status poll. The last check itself must reject a move.
+	statusOverride=fresh();
+	statusOverride.devices[1].ap_group='g1';
+	await confirm().click();
+	assert(!confirm() && button('Review again'));
+	await app.poll(fresh());
+	await checkGroup();
+	rows.wlan[0].vlan='20';
+	await confirm().click();
+	assert(!confirm());
+	rows.wlan[0].vlan='19';
+	await checkGroup();
+	config.w.key='changed-elsewhere';
+	await confirm().click();
+	assert(!confirm());
+	config.w.key=privateValue;
+	await checkGroup();
+	batchRequest=draft=>({...reply(draft),revision:8});
+	await confirm().click();
+	assert(!confirm());
+	batchRequest=draft=>batchResponse(statusOverride,draft.selection,[plans[0],
+		{state:'blocked',reason:'busy',warnings:[],items:[{...wlan,state:'blocked',reason:'busy'}]},plans[2]]);
+	app.open();
+	choose('g1');
+	await compare();
+	assert(confirm().disabled && modal.textContent.includes('AP busy'));
+	await confirm().click();
+	// A delayed comparison after a session change cannot reopen the dialog.
+	let respond;
+	batchRequest=draft=>new Promise(resolve=>{respond=()=>resolve(reply(draft));});
+	app.open();
+	const pending=compare();
+	await new Promise(resolve=>setImmediate(resolve));
+	assert(respond);
+	const other=fresh();
+	other.devices[0].session++;
+	await app.poll(other);
+	respond();
+	await pending;
+	assert(!confirm());
+	await app.poll(fresh());
+	batchRequest=draft=>batchResponse(statusOverride,draft.selection,[plans[0],
+		{state:'blocked',reason:'preview_only',warnings:[],items:[{
+			kind:'port',state:'blocked',reason:'preview_only',jack:1,
+			current:{mode:'default'},after:{mode:'access',vlan:101}
+		}]},plans[2]]);
+	app.open();
+	choose('g1');
+	await compare();
+	assert(confirm().disabled && modal.textContent.includes('Default LAN') &&
+		modal.textContent.includes('Access VLAN 101') && modal.textContent.includes('Port changes are preview only.'));
+	button('Close').click();
+	const many=fresh();
+	for (let i=4;i<=10;i++) many.devices.push({...ap(i,'Spare '+i),identity:'fixture-'+i});
+	await app.poll(many);
+	batchRequest=reply;
+	await checkGroup();
+	assert(!modal.textContent.includes('Spare 10') && button('Previous').disabled);
+	button('Next').click();
+	assert(modal.textContent.includes('Spare 10') && button('Next').disabled);
+	button('Previous').click();
+	assert(modal.textContent.includes('Hall') && !modal.textContent.includes('Spare 10'));
+	button('Close').click();
+	assert.deepEqual([saves,applies,actionCalls,portCalls.length],initial);
+	await app.poll(fresh());
+	await checkGroup();
+	savedHook=()=>{statusOverride=fresh(); statusOverride.devices[1].session++;};
+	await confirm().click();
+	savedHook=null;
+	assert.equal(applies,initial[1]);
+	assert.equal(saves,initial[0]+1);
+	assert.match(notification,/staged but were not applied/);
+	await app.poll(fresh());
+	pendingEdits=[['set','w','key','edited-draft-marker']];
+	await checkGroup();
+	assert(batchCalls.at(-1).rows[1].credential_changed);
+	await confirm().click();
+	assert.equal(applies,initial[1]+1,notification);
+	assert.equal(saves,initial[0]+2);
+	assert.equal(actionCalls,initial[2]);
+	pendingEdits=[];
+	await checkGroup();
+	savedHook=()=>{config.w.key='concurrent-private-edit';};
+	await confirm().click();
+	savedHook=null;
+	assert.equal(applies,initial[1]+1);
+	assert.match(notification,/staged but were not applied/);
+	assert(!JSON.stringify(batchCalls).includes('concurrent-private-edit'));
+	const report=fresh();
+	report.devices[0].reload_work={current:true,reason:'',steps:[{op:'delete',state:'acknowledged'},
+		{op:'set',state:'failed'},{op:'wireless',state:'skipped'}]};
+	report.devices[1].reload_work={current:true,reason:'',steps:[{op:'wireless',state:'sent'}]};
+	report.devices[2].reload_work={current:false,reason:'offline',steps:[]};
+	await app.poll(report);
+	app.list.button('Last reload results').click();
+	for (const key of ['Sent','Acknowledged','Skipped','Failed']) assert(modal.textContent.includes(key));
+	assert(!modal.textContent.includes('independently verified'));
+	const reported=structuredClone(report);
+	reported.devices[1].reload_work={current:true,reason:'',steps:[{op:'wireless',state:'acknowledged'}],
+		channels:[{radio:1,match:true},{radio:2,match:false}]};
+	await app.poll(reported);
+	assert(button('Refresh'));
+	button('Refresh').click();
+	assert(modal.textContent.includes('Failed') && modal.textContent.includes('Channel independently verified'));
+	assert(modal.textContent.includes('Reported channel differs'));
+	const reads=[batchCalls.length,saves,applies,actionCalls,configReads];
+	admin=false;
+	const reader=await render();
+	assert(!reader.list.button('Review changes'));
+	reader.list.button('Last reload results').click();
+	assert(modal.textContent.includes('Failed'));
+	await view.handleSaveApply(null,'0');
+	assert.deepEqual([batchCalls.length,saves,applies,actionCalls,configReads],reads);
+	for (const lang of ['zh_Hans','zh_Hant']) {
+		admin=true;
+		const po=fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
+		dialogLanguage=new Map([...po.matchAll(/^msgid "(.+)"\nmsgstr "(.+)"$/gm)].map(m=>[m[1],m[2]]));
+		const translated=await render();
+		translated.open();
+		choose('g1');
+		await compare();
+		assert(confirm() && modal.textContent.includes(tr('Also affected')));
+		assert(!modal.textContent.includes('edited-draft-marker'));
+		button('Close').click();
+		translated.list.button(tr('Last reload results')).click();
+		assert(modal.textContent.includes(tr('Failed')));
+		button('Close').click();
+		dialogLanguage.clear();
+	}
+	// Empty inventory may use the ordinary footer. The first adoption
+	// during Save must invalidate that path before global Apply.
+	statusOverride={...fresh(),devices:[]};
+	await render();
+	const initialApplies=applies, calls=batchCalls.length;
+	await view.handleSaveApply(null,'0');
+	assert.equal(applies,initialApplies+1,notification);
+	savedHook=()=>{statusOverride=fresh();};
+	await view.handleSaveApply(null,'0');
+	savedHook=null;
+	assert.equal(applies,initialApplies+1);
+	assert.match(notification,/staged but were not applied/);
+	assert.equal(batchCalls.length,calls);
+	await view.handleSaveApply(null,'0');
+	assert.equal(modalTitle,'Batch configuration review');
+	button('Close').click();
+}
 
 async function testAPGroups() {
 	const acl=JSON.parse(fs.readFileSync('luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json'))['luci-app-pipit'];
