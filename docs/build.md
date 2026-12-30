@@ -2,14 +2,14 @@
 
 ## Native Linux
 
-Use a C++17 toolchain, Make, OpenSSL 3 with DTLS and liblzma development files. nlohmann/json is vendored. Node.js, the OpenSSL command line and xz are test dependencies only.
+Use a C++17 toolchain, Make, OpenSSL 3 with DTLS and liblzma development files. nlohmann/json is vendored. Node.js, the OpenSSL command line, xz and `timeout` are test dependencies only.
 
 ```sh
 make -j1
-make test
+make -j1 test
 ```
 
-The test target runs the LuCI mock, lab collector tests, OpenWrt service checks and three IPv4 controller simulations plus IPv6 Probe. For hardware testing, follow the [testing guide](testing.md). Use an isolated development host with UDP 5246 free on both loopback families. Device binding may require additional privileges. For a longer retry test set PIPIT_TEST_TIMEOUT=1.
+The test target runs the [in-memory roaming scenario](testing.md#multi-client-wired-roaming), LuCI mock, lab collector tests, OpenWrt service checks and three IPv4 controller simulations plus IPv6 Probe. Run `make -j1 test-roaming` for the three-AP scenario alone. For hardware testing, follow the [testing guide](testing.md). Use an isolated development host with UDP 5246 free on both loopback families. Device binding may require additional privileges. For a longer retry test set PIPIT_TEST_TIMEOUT=1.
 
 To run a standalone discovery listener on loopback, create an empty private directory and supply the JSON configuration directly.
 

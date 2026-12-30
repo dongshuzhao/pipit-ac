@@ -154,6 +154,8 @@ tests/metrics.cpp
 tests/native.js
 tests/openwrt-init.sh
 tests/recovery.cpp
+tests/roaming.hpp
+tests/roaming.js
 tests/view.js
 tools/OpenSSL-LICENSE.txt
 tools/audit-apks.sh

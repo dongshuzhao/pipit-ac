@@ -203,7 +203,7 @@ Include the [LuCI discovery and list checks](testing.md#luci-discovery-and-list-
 | M01 | On a compatible Modern AP provision distinct names on each band, then a shared name. | Independently verify both bands, security and resolved radio slots. Record per-band client results and merged LuCI display. | U |
 | M02 | On supported hardware test mixed mode with WPA2 and SAE clients separately. | Record actual negotiated security per client. A capability flag or successful connection alone cannot prove SAE. | U |
 | M03 | Apply a permitted channel override on one test radio. Remove the last override and rejoin. | Measure actual channel independently before, during and after. Compare inherited defaults and other radio behavior. | U |
-| M04 | With two isolated APs move C1 between them on one WLAN. | One current owner, correct AP and slot, no stale departure removing the new binding. Record interruption separately from movement detection. | U |
+| M04 | Rehearse [overlapping client moves](testing.md#multi-client-wired-roaming) offline. On two isolated APs move C1 between them on one WLAN. | One current owner per client, correct AP and slot. Check counts and any late source reports against the new binding. Measure interruption independently. Simulation alone leaves M04 untested. | U |
 
 ## Trial log and failure handoff
 

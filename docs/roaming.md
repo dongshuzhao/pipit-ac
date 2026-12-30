@@ -2,6 +2,8 @@
 
 Pipit can observe association changes, roaming triggers and radio neighbor measurements. The offline lab tools can inspect stock settings, [rehearse per-BSS changes](#rehearse-a-switch-change) and [check an exact synthetic restore](#rehearse-exact-change-and-restore). Pipit still needs end-to-end implementation of 802.11k, 802.11v and 802.11r and [independent hardware evidence](testing.md#wired-roaming-validation) for all three. Keep these claims separate for each AP revision, WLAN, band and client.
 
+Run the [multi-client simulation](testing.md#multi-client-wired-roaming) to compare overlapping BTM decisions with the controller's actual association history. A proposal or acceptance alone leaves AP ownership and load counts unchanged.
+
 ## Evidence matrix
 
 This is a summary of static firmware inspection, the stock Smart Roaming page and the [Pipit protocol inventory](elements.csv). The last two columns describe evidence still needed. None of the listed radio exchanges or outcomes has been verified with Pipit.

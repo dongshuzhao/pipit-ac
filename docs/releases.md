@@ -17,7 +17,7 @@ A version tag push uploads artifacts and publishes a release only when the tag m
 | Job | Checks and artifacts |
 | --- | --- |
 | Source | Require matching controller and LuCI versions. Compare the index and normalized source archive, check notices and private paths, and scan with Gitleaks. |
-| Linux | Build stripped musl static executables on native x86-64 and ARM64 runners. Run the LuCI mock and Probe, Legacy and Modern simulations on each. |
+| Linux | Build stripped musl static executables on native x86-64 and ARM64 runners. Run the [in-memory roaming scenario](testing.md#multi-client-wired-roaming), LuCI mock and Probe, Legacy and Modern simulations on each. |
 | OpenWrt | Build with checksum-pinned SDKs for [ARM64 qualcommax/ipq60xx](https://downloads.openwrt.org/releases/25.12.2/targets/qualcommax/ipq60xx/) and [MIPS ath79/nand](https://downloads.openwrt.org/releases/25.12.7/targets/ath79/nand/). Check package architecture, ELF linkage and the compiled LuCI catalogs. |
 | Release | Collect the source archive, two Linux archives and three sets of four APKs. Generate SHA256SUMS and GitHub release notes. |
 

@@ -320,6 +320,8 @@ The `multicast` summary separates untagged frames, one visible tag and stacked t
 
 ## Wired roaming validation
 
+Start with the [three-AP simulation](#multi-client-wired-roaming) to check the controller's handling of overlapping client decisions and moves. Record physical E41–E44 results separately.
+
 ### Check a candidate pair
 
 Run `make -j1 test` for two-AP loopback, LuCI and sanitized snapshot checks. Run `make -j1 test-recovery` for missing slot acknowledgements, schedule boundaries and reconnects. Expect two radios on a single AP to need a peer. Mismatched SSIDs, VLANs or security must stay out of candidate groups. Check that a pending replacement removes a previous match and that only successful completion can restore it.
@@ -746,9 +748,29 @@ The AP model treats setting an existing slot and deleting an absent slot as idem
 
 The schedule fixture drives UTC minute values directly. It covers a busy Sunday opening, rollover into Monday, the exclusive 06:00 end, forward and backward jumps, admission on both bands and a deferred opening whose window expires. It leaves the host clock unchanged.
 
+### Multi-client wired roaming
+
+Run `make -j1 test-roaming` from a [full Linux checkout](build.md#native-linux). It also runs in `make -j1 test` and both Linux CI jobs. The fixture uses in-memory sessions, a fresh temporary directory and a 60-second execution limit. It requires no APs, packet captures or live sender.
+
+[The script](../tests/roaming.js) supplies seven clients on three Ethernet FIT APs. A and C use the standard TL-XAP3000GI-PoE V1.0 1.0.13 Build 20211209 Rel.59759 profile. B uses 易展 V2.0 1.0.3 Build 20230209 Rel.37843. The [native fixture](../tests/roaming.hpp) completes the Modern provisioning queues and checks one confirmed WLAN group across three different slots. The profiles supply exact build metadata. AP Join flags, effective radio settings and client capabilities have no physical confirmation.
+
+Times are logical seconds. Serving signals enter through station reports. Neighbor signals, channel hints, load percentages, capacity limits, admission and client responses are invented. The [signal](#roaming) and [balancing](#multi-ap-balancing) rules are local test policy, never observed R5010 defaults.
+
+| Time | Input and expected result | Clients on A / B / C |
+| --- | --- | --- |
+| 0–122 | Seven joins. High load on C blocks the first proposal. A late sample is too old. Fresh estimates with lower load allow a proposal from A to C. | 3 / 2 / 2 |
+| 123–127 | Four overlapping synthetic BTM requests receive separate answers. Three clients accept and one explicitly refuses. A report for an unassigned slot on B cannot displace the current owner. | 3 / 2 / 2 |
+| 128 | A separate target report confirms A to C. Peak occupancy falls from 75% to 60%. | 2 / 2 / 3 |
+| 129–131 | Another confirms B to A. A different client now qualifies for A to B. A delayed departure and stale signal from the first source leave the proposal and all bindings intact. | 3 / 1 / 3 |
+| 132–134 | A legacy client independently joins B from C. The proposal for A to B disappears. Late reports from the old owners change nothing. | 3 / 2 / 2 |
+
+Expect **three confirmed moves**. Two accepting clients join their proposed targets. The refusing client and the remaining accepting client stay on their sources. Only station reports enter the controller. The fixture checks one binding per client, generations, signals, old and new slots, AP counts, watch notifications and journal order after each batch. Each new plan reads the current counts, never projected occupancy.
+
+The [BTM rehearsal](roaming.md#what-ends-an-ac-request-after-refusal) keeps a separate pending callback per client. The scenario stops short of timeout processing. A pending request can still retry on these builds. No air exchange, voluntary stop, continued traffic, FT or client compatibility is established. For M04 and E42 on authorized hardware, compare actual target association and source service independently with the response for each client.
+
 ### Multi-AP balancing
 
-Run `node tools/lab.js balance-plan < trial.json`. Use one service and one participating radio per AP. The `radios` array contains AP address, current client count, capacity and load percentage. Each client extends the roaming fixture with a distinct synthetic client address, single-link confirmation and seconds since the last action. Candidate RSSI must come from separate evidence. Both planners skip repeated destination addresses within one observation window. Ties use stable device identifiers internally and results still refer to input positions. For repeated trials carry forward the simulated move and update each client's cooldown. No real AP is contacted.
+Run `node tools/lab.js balance-plan < trial.json`. Use one service and one participating radio per AP. The `radios` array contains AP address, current client count, capacity and load percentage. Each client extends the roaming fixture with a distinct synthetic client address, single-link confirmation and seconds since the last action. Candidate RSSI must come from separate evidence. Both planners skip repeated destination addresses within one observation window. Ties use stable device identifiers internally and results still refer to input positions. For repeated trials track each client's cooldown separately and change occupancy only after a confirmed association change. No real AP is contacted.
 
 ```json
 {

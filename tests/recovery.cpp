@@ -1684,13 +1684,19 @@ void journalHistory(const string &path) {
        << wire.size() << " (string capacity " << wire.capacity() << "), recent "
        << recent.dump().size() << " bytes" << endl;
 }
+#include "roaming.hpp"
 } // namespace
 
 int main(int argc, char **argv) {
   try {
-    require(argc == 2 || (argc == 3 && string(argv[2]) == "churn"), "temporary directory required");
+    require(argc == 2 || (argc == 3 && (string(argv[2]) == "churn" || string(argv[2]) == "roaming")),
+            "temporary directory required");
     string path = string(argv[1]) + "/fixture.json";
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
+    if (argc == 3 && string(argv[2]) == "roaming") {
+      roamingTimeline(path);
+      return 0;
+    }
     if (argc == 3) {
       journalHistory(path);
       neighborBounds();

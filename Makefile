@@ -16,7 +16,7 @@ static:
 	mkdir -p $(dir $(BIN))
 	$(MAKE) LDFLAGS="$(LDFLAGS) -static -s -Wl,-Map,$(BIN)-static.map" BIN=$(BIN)-static LDLIBS="$(STATIC_LIBS)"
 
-test: $(BIN)
+test: $(BIN) test-roaming
 	node tests/view.js
 	node tests/lab.js
 	sh tests/openwrt-init.sh
@@ -29,15 +29,19 @@ test: $(BIN)
 source:
 	tools/source.sh
 
-# Optional fault matrix, independent of the regular packaged-binary tests.
-.PHONY: test-recovery test-churn
-$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/memory-peer.hpp $(wildcard $(SRC)/*.hpp)
+# In-memory roaming scenario and optional recovery and churn matrices.
+.PHONY: test-recovery test-churn test-roaming
+$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/memory-peer.hpp tests/roaming.hpp $(wildcard $(SRC)/*.hpp)
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) -I$(SRC) -I$(SRC)/vendor -std=c++17 $(CXXFLAGS) -O0 -ffunction-sections -fdata-sections $< -o $@ $(LDFLAGS) -Wl,--gc-sections $(LDLIBS)
 
 test-recovery test-churn: $(BIN)-recovery
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
 	  timeout -k 5s 120s $(RUNNER) $< "$$dir" $(if $(filter test-churn,$@),churn)
+
+test-roaming: $(BIN)-recovery
+	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	  timeout -k 5s 60s node tests/roaming.js $(RUNNER) $< "$$dir"
 
 # Optional Linux status workload. Each scale uses a fresh process.
 .PHONY: test-metrics
