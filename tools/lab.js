@@ -443,6 +443,15 @@ function roamingControl(input, target) {
     summary.target={build:target,layout:xap?'21_octets_and_tail':'20_octets_and_words',
       strategyCode,ifEligible:strategyCode===1?'ac_handoff':strategyCode===2?'check_bss_state':null,
       stationCheck:xap?stationCheck(summary):null,report:null};
+    if (target===wifi5Build) {
+      // Only the AP1200GI rehearsal consumes this subset. An isolated
+      // request cannot supply the effective settings of either radio.
+      const enabled=code=>code===null?null:code===1;
+      const settings=(i,band)=>({triggers:range(b[i],0,3),
+        signalRemoval:enabled(band.removeRssiSwitchCode),rateRemoval:enabled(band.removeRateSwitchCode)});
+      summary.target.requested={kEnabled:enabled(summary.switchCodes.k),vEnabled:enabled(summary.switchCodes.v),
+        band24:settings(3,summary.band24),band5:settings(10,summary.band5)};
+    }
   }
   return summary;
 }

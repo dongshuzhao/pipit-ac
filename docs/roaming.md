@@ -49,7 +49,7 @@ R5010's serializer writes 21 individual bytes then copies a 15-byte block. Its d
 | Body offsets | Summary |
 | --- | --- |
 | 0–2 | R5010 k, v and r requests in order. Off is 0 and on is 1. Other values remain unknown. |
-| 3–9 and 10–16 | 2.4 and 5 GHz respectively. Omit trigger type, then read signed trigger RSSI, removal switch code, signed removal RSSI, trigger rate, removal switch code and removal rate. Keep −95 to −60 dBm, 1–40% trigger and 1–20% removal. |
+| 3–9 and 10–16 | 2.4 and 5 GHz respectively. Only the AP1200GI target reports the trigger masks at 3 and 10. Each band continues with signed trigger RSSI, removal switch code, signed removal RSSI, trigger rate, removal switch code and removal rate. Keep −95 to −60 dBm, 1–40% trigger and 1–20% removal. |
 | 17–19 | Check interval (1–10 seconds), signal difference (5–15 dB), exclusion (0–10 seconds). |
 | 20 | Omitted by default. With a [reviewed XAP target](#control-and-report-readiness) retain only strategy codes 1 and 2. |
 | 21–35 | Omit the opaque tail. No mapping to the separate probe reporting controls is assumed. |
@@ -66,7 +66,7 @@ Use an optional AP build name to compare the same R5010 control with a **specifi
 | `xap1807gc-v1-20211202` | The settings callback, station eligibility check and reporting branch agree with the XAP1800GI. |
 | `xap3000gi-v1-20211209` | The ARM implementation uses the same strategy field, state checks and branch outcomes. |
 | `xap3000gi-v2-20230209` | The 易展 build follows the same path in wired AP mode. Edition alone says nothing about runtime state. |
-| `ap1200gi-v3-20200812` | The reader consumes 20 octets and four big-endian words. The apply path uses the first 20 octets and prepares separate settings for the two bands. No link from byte 20 to an XAP strategy was found. |
+| `ap1200gi-v3-20200812` | The reader consumes 20 octets and four big-endian words. The apply path uses the first 20 octets. `target.requested` carries the [mask and switch comparison](#compare-ap1200gi-trigger-settings) inputs for both radios. No link from byte 20 to an XAP strategy was found. |
 
 ```sh
 node tools/lab.js roam-control r5010 xap1800gi-v1-20211202 < inner.tlv
@@ -120,7 +120,7 @@ The sender here is **TL-R5010PE-EN V1.0, 1.0.5 Build 250528 Rel.58934n**. The re
 
 Three details prevent safe reconstruction from a settings summary.
 
-- **Inactive values.** For both bands the controller retains numeric signal and rate fields even when their criterion is inactive. Offsets 3 and 10 carry membership masks with bit 0 for signal and bit 1 for rate. Both can be present. On the reviewed valid-list update path, R5010 ORs the submitted bits into the copied masks. Removing a criterion in the saved list can therefore leave a bit set in memory. Precedence is unresolved. When the effective mode is high performance (code 1), the builder substitutes one common trigger RSSI at offsets 4 and 11. Even identical wire values cannot recover the two underlying thresholds or identify the mode.
+- **Inactive values.** For both bands the controller retains numeric signal and rate fields even when their criterion is inactive. Offsets 3 and 10 carry membership masks with bit 0 for signal and bit 1 for rate. Both can be present. On the reviewed valid-list update path, R5010 ORs the submitted bits into the copied masks. Removing a criterion leaves its bit set on this path. See the [startup and update comparison](#can-r5010-clear-the-trigger-masks) for the controller behavior. When the effective mode is high performance (code 1), the builder substitutes one common trigger RSSI at offsets 4 and 11. Even identical wire values cannot recover the two underlying thresholds or identify the mode.
 - **Strategy.** Offset 20 comes from a separately locked runtime value. The image initializes it to 2 and contains a separate update routine. Its use at runtime remains unverified. Do not use 2 as a fallback. A saved section, a planner strategy or a network mode cannot establish this byte. The two reads during construction also do not establish one atomic snapshot.
 - **Local representation.** All four XAP converters store named fields for 0–20, including both bands and strategy. They map switches to on/off and the selectors to lists. The reverse conversion clears a 36-byte destination and fills only 0–20. A noncanonical switch or mask can normalize and an arbitrary tail cannot round-trip. On XAP1800GI the generic configuration store supports cached writes and a commit path. A temporary file path alone cannot establish lifetime across reboot. Neither path provides an independent copy of the incoming control.
 
@@ -1432,6 +1432,29 @@ For signal, add 95 to the sample and floor at zero. Add 95 to the threshold and 
 
 **Inference for E42.** With enough prior spacing, a request can be queued before the three BTM visits finish. A recent request starting from zero spacing cannot reach 20 in three ordinary visits. With removal off, a later qualifying check can still solicit a report after expiry if holdoffs permit. A received report needs separate processing before it can reuse the list. Without one, three more unblocked visits after admission can reach collection and clear the list anyway. A pending BTM count can then remain unchanged. The actual spacing at 89 delivery, request submission, client response, effective routing flags and any new AC choice need separate evidence. Silence cannot establish cancellation.
 
+### Can R5010 clear the trigger masks?
+
+**R5010 cannot reliably disable these triggers on both bands.** The ordinary settings edit cannot clear an existing bit in the running controller. A fresh controller can build a zero-mask request. Even then, R5010 has no verified independent readback of the two radio copies. Keep live steering disabled.
+
+This is static firmware evidence for **TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n** and wired FIT **TL-AP1200GI-PoE V3.0 1.0.4 Build 20200812 Rel.43255** only. On both bands signal contributes 1 and rate contributes 2. Separately verify that k and v stay enabled and both weak-client removal switches stay off.
+
+| Checkpoint | Effect of clearing both criteria on one band |
+| --- | --- |
+| Stock settings form | The two enabled checkboxes can both be unchecked. The form collects an empty list and the membership validator accepts it. An omitted field supplies no edit. |
+| Saved section | The pre-save hook drops edits with unchanged membership. For a changed list the settings service deletes the old option and writes back only a nonempty value. An explicit empty list can therefore remove a previously populated option. Omission preserves the old membership. The hook can also turn off a previously enabled removal switch for a now inactive criterion. The saved-settings reader fills an absent list with an empty table. |
+| Callback | With no edits left the callback returns early. Otherwise it overlays recognized edits on the old section, including the unchanged band's list. Missing lists become empty tables. The bundled JSON encoder emits an empty object for such a table. Commit precedes submission to the controller. |
+| Running update | The `ac_roam` setter copies the current 34-byte record. It ORs up to two members per list into the existing mask (record offsets 14 and 21). An empty object, an empty array or no field at the setter adds nothing. A saved change from both criteria to signal alone can therefore leave 3 in memory. The two network mode updates preserve the masks. |
+| Fresh process | The shared record starts zeroed. The initializer reads optional lists into two zeroed slots per band and ORs the mapped members into that record after successful parsing of both settings sections. Confirmed absence gives zero on this path. A missing observation, failed load or an in-process reread cannot establish a fresh zero baseline. Factory settings and safe recovery remain unverified. |
+| Request | If the record compares equal, or only the separate probe fields differ, this setter skips the 87 broadcast. Another qualifying change can send the old mask again. The builder reads current memory for 87 offsets 3 and 10. High performance substitutes a signal threshold without clearing either mask. The separate mode query returns only the mode. A diagnostic formatter reads the controller record, with no verified path back from the radios. |
+
+**Delivery and readback.** The AP's Join Request writer sets [bit 25](#join-flags-and-control-delivery) of outer 50. Verify the controller's actual recipient state, delivery and ordering separately. The AP startup routine initializes its local record with zero masks, k and v enabled and both removal switches off. This does not establish the current radio state.
+
+The AP reader parses 20 octets and four words. The handler copies fields 0–19 into its local record, then prepares two 18-byte radio configurations. Both take k and v from 87 offsets 0 and 1. The 2.4 GHz copy takes the trigger mask and signal and rate removal switches from 3, 5 and 8. The 5 GHz copy takes them from 10, 12 and 15. Both put them at radio offsets 3, 5 and 8. Each successful radio handler **replaces** the mask, including zero, and updates k and v for the BSSes it visits. Check the effective BSS gates separately.
+
+The first unconfirmed step after an observed AP apply is **installation on each radio**. Each needs its own allocated configuration. The caller ignores both results and the 87 registration has no return builder or serializer. A local settings display, a repeated request and a configuration acknowledgement cannot establish either effective copy. A later statistics update can also resend the cached settings through the same writer.
+
+**Limit of suppression.** Effective zero skips both periodic trigger branches. The later dispatch of an already admitted request rechecks measurement eligibility without rereading the mask. A separate local event path can also call the Beacon Measurement Request helper on either radio. Its upstream trigger in ordinary wired FIT operation remains unverified. Do not assume all solicitation sources are disabled. Copying the mask leaves the BTM countdown and fresh report marker intact. A report in flight can still reach the [fresh report decision](#fresh-report-handling-on-both-radios).
+
 ### Can R5010 keep a fresh report from restarting BTM?
 
 **No reliable stop is established.** On the same wired **TL-AP1200GI-PoE V3.0 1.0.4 Build 20200812 Rel.43255**, two effective settings together divert this report from the local BTM sender. **TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n** has a path to request both. It has no verified independent readback of either radio's pair, and the AC can make another selection. Refusal does not control these decisions. This is static firmware evidence. Leave live steering disabled.
@@ -1546,6 +1569,53 @@ Append `measure_submitted`, `measure_buffer_failed` or `dispatch_blocked` immedi
 For the no-new-report control, replace the last two events with three `no_report` events. Each represents one confirmed later countdown visit without a new trigger or fresh marker. Expect `collection` of `due`, BTM still at 2 and retention unknown. Supply `row_copied` or `row_skipped` for confirmed clearing, or `row_missed` only for a confirmed bypass of row processing. A cleared list cannot be reused in this history. To check the same collection after a local restart, append two `no_report` events to the full example. BTM stays at 3 while the measurement count reaches 0.
 
 `received88` and `received89` still require independent observations. A new 89 ends the history. To check after expiry, insert two more `pass` events and the disabled `policy` from the original example before `measure`. Compare `roamHold` of 0 and 1.
+
+### Compare AP1200GI trigger settings
+
+For this exact build, `roam-control r5010 ap1200gi-v3-20200812` returns `target.requested` for one isolated 87. Only masks 0–3 and switch codes 0–1 are classified. Use the shape below for synthetic `roam-btm` inputs. Never use the requested fields as radio observations.
+
+```sh
+node tools/lab.js roam-btm r5010 ap1200gi-v3-20200812 <<'EOF'
+{
+  "control": {
+    "path":"update",
+    "saved":{"band24":3,"band5":2},
+    "edit":{"band24":0,"band5":0},
+    "running":{"band24":3,"band5":2},
+    "requested":{"kEnabled":true,"vEnabled":true,
+      "band24":{"triggers":3,"signalRemoval":false,"rateRemoval":false},
+      "band5":{"triggers":2,"signalRemoval":false,"rateRemoval":false}},
+    "effective":{
+      "band24":{"triggers":3,"kEnabled":true,"vEnabled":true,"signalRemoval":false,"rateRemoval":false}
+    }
+  }
+}
+EOF
+```
+
+Read `control` independently of the BTM stage. Both `savedAfter` values are 0. The predicted `runningAfter` values stay 3 and 2. The separately supplied request agrees on both masks. No transmission is predicted. The 2.4 GHz sample confirms a mismatch with the goal. The 5 GHz radio remains unknown.
+
+- Use `update` for a successful save with the merged section reaching the setter. `saved` and `running` are independent prior masks. Use 0 for confirmed empty membership, 1 for signal, 2 for rate and 3 for both. In `edit`, 0 explicitly clears the saved list and `"omit"` preserves it. A missing or null entry means unknown. Use `save_only` when the setter was confirmed skipped.
+- For a successful fresh load use `startup` with only `saved` as the controller input. Set both saved masks to 0 for confirmed absence. Compare a separate zero request with one verified radio, then both. With no controller history supply just `requested` or `effective`, or both.
+- `maskMatchesPrediction` compares the request mask with the controller prediction. `radioMatchesRequest` compares the five fields per radio. `radioMatchesGoal` checks a zero mask, k and v enabled and both removal switches off. A known conflict makes `bothRadiosMatchGoal` false. True requires every field on both bands. Otherwise it stays null. These checks cannot establish BSS capability or service.
+
+**Report in flight.** Add the following synthetic fields inside the top-level object of the [AP1200GI request example](#rehearse-an-ap1200gi-request), replacing its `events`. For this visit `control.effective` supplies only the selected radio's `triggers` and `kEnabled`. Omit those inputs from `measure`. Keep the initial BTM gates and the later report and policy observations independent.
+
+```json
+{
+  "control":{"effective":{
+    "band24":{"triggers":0,"kEnabled":true,"vEnabled":true,"signalRemoval":false,"rateRemoval":false},
+    "band5":{"triggers":0,"kEnabled":true,"vEnabled":true,"signalRemoval":false,"rateRemoval":false}
+  }},
+  "events":["submitted",{"event":"action8","status":1},"pass",
+    {"event":"measure","ready":true,"kickHold":0,"retained":true,"remaining":3,"phase":1,"interval":2},
+    {"event":"report","fit":true,"apUpload":false,"retained":true,
+     "stationBtm":true,"vEnabled":true,"radioBtm":true,"bssInRange":true},
+    "submitted"]
+}
+```
+
+Try radio 1 and 2. At `measure` expect `no_trigger`, no new measurement sender and both counters at 2. The independently supplied report and local submission reload BTM to 3. Replace the final two events with `"no_report"` to keep BTM at 2. Stop at `measure` and remove the selected radio sample to check an unknown decision. No observation of a client response, new AC selection, movement or continued service follows from these predictions.
 
 ## Passive management-frame analyzer
 

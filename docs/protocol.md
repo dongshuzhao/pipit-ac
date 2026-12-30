@@ -64,7 +64,7 @@ For compatibility previews, `devices[].networks[]` also includes the configured 
 | 82 | Station statistics | Decode RSSI, negotiated rate, retry, loss, throughput and traffic deltas. |
 | 84 | AP statistics | Read interval counters and per-radio and per-WLAN measurements from events and echoes. |
 | 85 | Stock statistics control | The [AP1200GI report path](roaming.md#fresh-report-handling-on-both-radios) checks the third switch. No independent confirmation of radio state. |
-| 87 | Stock roaming settings | [R5010 offline decoder and per-BSS simulation](roaming.md#wired-xap-configuration-path). [AP1200GI measurement triggers](roaming.md#when-can-ap1200gi-solicit-another-measurement) use the two per-band masks. [Preservation and readback limits](roaming.md#can-a-switch-change-be-reversed) block live configuration. |
+| 87 | Stock roaming settings | [R5010 offline decoder and per-BSS simulation](roaming.md#wired-xap-configuration-path). R5010 [updates trigger masks](roaming.md#can-r5010-clear-the-trigger-masks) by OR. AP1200GI V3 copies offsets 3 and 10 separately to its radios without returning effective values. [Preservation and readback limits](roaming.md#can-a-switch-change-be-reversed) block live configuration. |
 | 88 | Station roaming trigger | Summarize AP event rows and neighbor counts without associating clients. |
 | 89 | AC candidate selection | [Offline inspection](roaming.md#inspect-a-stock-candidate-list) and synthetic wired BTM rehearsals for [XAP](roaming.md#rehearse-a-btm-request) and [AP1200GI V3](roaming.md#rehearse-an-ap1200gi-request). No encoder or result reply. |
 | 93 | RRM neighbor measurements | Summarize AP event rows and RSSI samples separately. |

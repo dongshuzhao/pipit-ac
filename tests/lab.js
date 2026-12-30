@@ -283,11 +283,27 @@ function buildControls(control,expected) {
         ifEligible:wifi5?null:codes.get(code)??null,
         stationCheck:wifi5?null:{first:'rrm_or_probe_upload',second24:'switch_set',second5:'switch_set'},
         report:null};
+      if (wifi5) target.requested={kEnabled:true,vEnabled:false,
+        band24:{triggers:null,signalRemoval:true,rateRemoval:false},
+        band5:{triggers:null,signalRemoval:false,rateRemoval:true}};
       assert.deepEqual(roamingControl(input,build),{...expected,target});
       assert.deepEqual(roamingControl(input),expected);
       assert.deepEqual(roamingControl(input.fill(1,25),build),{...expected,target});
     }
   }
+  const edited=Buffer.from(control);
+  for (const mask of [0,1,2,3]) {
+    edited[7]=mask;
+    edited[14]=3-mask;
+    const {requested}=roamingControl(edited,wifi5Build).target;
+    assert.deepEqual([requested.band24.triggers,requested.band5.triggers],[mask,3-mask]);
+    assert.equal(roamingControl(edited,xapBuilds[0]).target.requested,undefined);
+    assert.deepEqual(roamingControl(edited),expected);
+  }
+  for (const offset of [4,5,7,9,12,14,16,19]) edited[offset]=4;
+  const unknown={triggers:null,signalRemoval:null,rateRemoval:null};
+  assert.deepEqual(roamingControl(edited,wifi5Build).target.requested,
+    {kEnabled:null,vEnabled:null,band24:unknown,band5:unknown});
   // These are requirements on the AP, never evidence of a station,
   // the active probe-upload state, an actual report or a radio action.
   const check=(k,v,lowRssi,lowRate,highRssi,highRate,r=0)=>{

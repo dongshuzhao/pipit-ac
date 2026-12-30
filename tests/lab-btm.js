@@ -1,10 +1,134 @@
 // SPDX-License-Identifier: GPL-3.0-only
 'use strict';
 const assert=require('node:assert/strict');
+const {roamingControl}=require('../tools/lab');
 const {btmPath,btmRefusal,replayBtm,limit}=require('../tools/lab-btm');
 const ap1200='ap1200gi-v3-20200812';
 const encode=p=>Buffer.from(JSON.stringify(p));
 const bad={status:'unsupported'};
+
+function ap1200ControlTests(run,row,secret,xaps) {
+  // One synthetic 87, including a tail which must not reach the rehearsal.
+  const input=Buffer.alloc(40);
+  input.set([0,87,0,36,1,1,0,3,-75,0,-80,20,0,10,2,-76,0,-82,21,0,8,2,8,0]);
+  input.write(secret,24);
+  const requested=roamingControl(input,ap1200).target.requested;
+  const active={triggers:3,signalRemoval:false,rateRemoval:false};
+  assert.deepEqual(requested,{kEnabled:true,vEnabled:true,band24:active,band5:{...active,triggers:2}});
+  const both=(band24,band5=band24)=>({band24,band5});
+  const update={path:'update',saved:both(3,2),edit:both(0),running:both(3,2),requested};
+  const compare=control=>replayBtm(encode({control}),ap1200).control;
+  const missing={savedAfter:null,runningAfter:null,requestedMask:null,effectiveMask:null,
+    maskMatchesPrediction:null,radioMatchesRequest:null,radioMatchesGoal:null};
+  assert.deepEqual(compare({}),{...both(missing),bothRadiosMatchGoal:null});
+  const retained=n=>({...missing,savedAfter:0,runningAfter:n,requestedMask:n,maskMatchesPrediction:true});
+  assert.deepEqual(compare(update),{...both(retained(3),retained(2)),bothRadiosMatchGoal:null});
+  const masks=c=>{
+    const {band24:a,band5:b}=compare(c);
+    return [a.savedAfter,a.runningAfter,b.savedAfter,b.runningAfter];
+  };
+  // The merged logical section also submits an unchanged band's saved list.
+  assert.deepEqual(masks({...update,edit:both(1,'omit')}),[1,3,2,2]);
+  assert.deepEqual(masks({...update,edit:both('omit',1),running:both(0,2)}),[3,3,1,3]);
+  assert.deepEqual(masks({...update,edit:both('omit',0),running:both(0)}),[3,3,0,0]);
+  assert.deepEqual(masks({...update,path:'save_only',edit:both(0,1)}),[0,3,1,2]);
+  assert.deepEqual(masks({...update,running:both(0)}),[0,0,0,0]);
+  assert.deepEqual(masks({...update,running:{band24:0}}),[0,0,0,null]);
+  assert.deepEqual(masks({...update,edit:{band5:0}}),[null,null,0,2]);
+  assert.deepEqual(masks({path:'startup',saved:both(0,1)}),[0,0,1,1]);
+  assert.deepEqual(masks({path:'startup',saved:{band5:0}}),[null,null,0,0]);
+  // Independent expected results for each initial mask and list membership.
+  const unions=[[0,1,2,3],[1,1,3,3],[2,3,2,3],[3,3,3,3]];
+  for (const [prior,results] of unions.entries()) {
+    for (const [edit,expected] of results.entries()) {
+      const c={path:'update',running:both(prior,3-prior),edit:both(edit,3-edit)};
+      assert.deepEqual(masks(c),[edit,expected,3-edit,unions[3-prior][3-edit]]);
+    }
+  }
+  input[7]=input[14]=0;
+  const zero=roamingControl(input,ap1200).target.requested;
+  const off={...active,triggers:0,kEnabled:true,vEnabled:true};
+  const fresh={path:'startup',saved:both(0),requested:zero,effective:both(off)};
+  const match={savedAfter:0,runningAfter:0,requestedMask:0,effectiveMask:0,
+    maskMatchesPrediction:true,radioMatchesRequest:true,radioMatchesGoal:true};
+  assert.deepEqual(compare(fresh),{...both(match),bothRadiosMatchGoal:true});
+  assert.equal(compare({...update,requested:zero}).band24.maskMatchesPrediction,false);
+  assert.deepEqual(compare({...fresh,effective:{band24:off}}),{band24:match,band5:{...match,
+    effectiveMask:null,radioMatchesRequest:null,radioMatchesGoal:null},bothRadiosMatchGoal:null});
+  for (const key of ['kEnabled','vEnabled','signalRemoval','rateRemoval']) {
+    for (const value of [!off[key],null]) {
+      const result=compare({...fresh,effective:both(off,{...off,[key]:value})});
+      assert.deepEqual(result.band24,match);
+      assert.deepEqual([result.band5.radioMatchesRequest,result.band5.radioMatchesGoal,
+        result.bothRadiosMatchGoal],Array(3).fill(value===null?null:false));
+    }
+  }
+
+  const before=['submitted',{event:'action8',status:1},'pass'];
+  const visit={event:'measure',ready:true,kickHold:0,retained:true,remaining:0,age:19,phase:1,
+    interval:2,rssi:-76,threshold:-75,lowSignal:2,required:3,bssInRange:true,bssRrm:true,
+    stationRrm:true,room:true,reference:100,percent:20,tx:15,rx:0,lowTx:2};
+  const report={event:'report',fit:true,apUpload:false,retained:true,stationBtm:true,
+    vEnabled:true,radioBtm:true,bssInRange:true};
+  const policy={event:'policy',signalRemoval:false,rateRemoval:false};
+  const held={...visit,remaining:3};
+  for (const radio of [1,2]) {
+    const name=radio===1?'band24':'band5';
+    const replay=(control,...events)=>replayBtm(encode({...row,radio,control,events:[...before,...events]}),ap1200);
+    const stale={...fresh,effective:{...fresh.effective,[name]:{...off,triggers:1}}};
+    const old=replay(stale,visit);
+    assert.equal(old.control[name].radioMatchesRequest,false);
+    assert.equal(old.control.bothRadiosMatchGoal,false);
+    assert.equal(old.measurement.decision,'queued');
+    const noK={...fresh,effective:{[name]:{...off,triggers:1,kEnabled:false}}};
+    assert.equal(replay(noK,{...visit,rssiUpload:false}).measurement.decision,'gated');
+    assert.equal(replay({...fresh,effective:{[name]:{triggers:1}}},visit).measurement.decision,null);
+    assert.equal(replay({...fresh,effective:{[name]:{...off,triggers:2}}},visit).measurement.decision,
+      radio===1?'no_trigger':'queued');
+    // Neither a predicted mask nor a decoded request fills the radio gap.
+    const other=radio===1?{band5:off}:{band24:off};
+    const gap=replay({...fresh,effective:other},visit);
+    assert.deepEqual([gap.stage,gap.measurement.decision,gap.countdown],['unknown',null,null]);
+    assert.equal(replay(update,visit).measurement.decision,null);
+    assert.equal(replay({...update,effective:both(off)},visit).measurement.decision,'no_trigger');
+    assert.equal(replay(fresh,visit).countdown,1);
+    const expired=replay(fresh,visit,'pass',policy);
+    assert.deepEqual([expired.stage,expired.countdown],['removal_disabled',0]);
+    const waiting=replay(fresh,held);
+    assert.deepEqual([waiting.measurement.decision,waiting.measurement.sender,
+      waiting.measurement.remaining,waiting.countdown],['no_trigger',null,2,2]);
+    const quiet=replay(fresh,held,'no_report');
+    assert.deepEqual([quiet.report,quiet.measurement.remaining,quiet.countdown],[undefined,1,2]);
+    const local=replay(fresh,held,report,'submitted');
+    assert.deepEqual([local.report.route,local.report.countdownBefore,local.report.localSender,
+      local.countdown,local.measurement.remaining],['local',2,'submitted',3,1]);
+    assert.deepEqual([local.report.received88,local.report.received89,local.observedRequest,
+      local.matchedResponse,local.targetReassociation,local.serviceContinuity],Array(6).fill(null));
+    assert.equal(replay(fresh,held,{...report,apUpload:true}).stage,'upload_path');
+    assert.equal(replay(fresh,held,{...report,vEnabled:null}).stage,'unknown');
+    assert.deepEqual(replay(fresh,held,'measure_submitted'),bad);
+    assert.deepEqual(replay(fresh,{...visit,triggers:0}),bad);
+    assert.deepEqual(replay(fresh,{...visit,kEnabled:true}),bad);
+  }
+  const example={...row,control:fresh,events:[...before,held,report,'submitted']};
+  const args=['roam-btm','r5010',ap1200];
+  const cli=run(args,encode(example));
+  assert.equal(cli.status,0);
+  assert.deepEqual(JSON.parse(cli.stdout),replayBtm(encode(example),ap1200));
+  assert(!cli.stdout.includes(secret));
+  for (const build of [...xaps,'xap1800gi-v1-20220704',ap1200+'-other'])
+    assert.deepEqual(replayBtm(encode({control:fresh}),build),bad);
+  for (const control of [[],{path:'other'},{...fresh,edit:both(0)},{...fresh,running:both(3)},
+    {saved:both(1)},{...update,edit:both('')},{...update,running:both(-1)},
+    {...fresh,requested:{...zero,band5:{triggers:4}}},{...fresh,effective:{band24:{kEnabled:1}}},
+    {...fresh,effective:{band5:{station:secret}}},{...fresh,requested:{tail:secret}}]) {
+    assert.deepEqual(replayBtm(encode({control}),ap1200),bad);
+  }
+  const rejected=run(args,encode({...example,control:{...fresh,requested:{tail:secret}}}));
+  assert.equal(rejected.status,2);
+  assert.deepEqual(JSON.parse(rejected.stdout),bad);
+  assert.equal(rejected.stderr,'');
+}
 
 function ap1200MeasurementTests(steps,pending,radio,off,secret) {
   const refusal={event:'action8',status:1};
@@ -254,6 +378,7 @@ function ap1200Tests(run,secret,xaps) {
     context:'fresh_ac',rowDelivered:true,stationReady:true,configReady:true,
     stationBtm:true,vEnabled:true,radioBtm:true,bssInRange:true,exclusionEnabled:false};
   const replay=patch=>replayBtm(encode({...row,...patch}),ap1200);
+  ap1200ControlTests(run,row,secret,xaps);
   const off={event:'policy',signalRemoval:false,rateRemoval:false};
   const candidates=[{operatingClass:115,phy:9,preference:128},{operatingClass:81,phy:7,preference:128},
     {operatingClass:125,phy:9,preference:128}];

@@ -47,9 +47,57 @@ function ap1200Branch(state,five) {
 const upTo=n=>x=>Number.isInteger(x) && x>=0 && x<=n;
 const signed=x=>Number.isInteger(x) && x>=-128 && x<=127;
 const rate=upTo(65535);
+const triggerMask=upTo(3);
+const bothBands=check=>({band24:check,band5:check});
+const bandSettings={triggers:triggerMask,signalRemoval:flag,rateRemoval:flag};
+const switches={kEnabled:flag,vEnabled:flag};
+const radioSettings={...switches,...bandSettings};
+const masks=x=>fields(x,bothBands(triggerMask));
+
+// Successful R5010 settings paths. Empty membership (0), an omitted edit
+// and an unknown input are different. The last two snapshots are independent
+// of the prediction, and can also be compared without a settings history.
+function validControl(c) {
+  if (!fields(c,{
+    path:x=>['startup','update','save_only'].includes(x),
+    saved:masks,running:masks,edit:x=>fields(x,bothBands(v=>v==='omit' || triggerMask(v))),
+    requested:x=>fields(x,{...switches,...bothBands(b=>fields(b,bandSettings))}),
+    effective:x=>fields(x,bothBands(b=>fields(b,radioSettings)))
+  })) return false;
+  if (!c.path && c.saved!=null) return false;
+  if (!c.path || c.path==='startup') return c.running==null && c.edit==null;
+  return true;
+}
+
+function compareControl(c) {
+  // A known contradiction is decisive. Agreement needs all five fields.
+  const all=values=>values.includes(false)?false:values.includes(null)?null:true;
+  const same=(a,b)=>a==null || b==null ? null : a===b;
+  const compare=(a,b)=>all(Object.keys(radioSettings).map(key=>same(a?.[key],b?.[key])));
+  const goal={kEnabled:true,vEnabled:true,triggers:0,signalRemoval:false,rateRemoval:false};
+  const {kEnabled,vEnabled}=c.requested ?? {};
+  const band=name=>{
+    const edit=c.edit?.[name], prior=c.running?.[name];
+    const savedAfter=(c.path==='startup' || edit==='omit' ? c.saved?.[name] : edit) ?? null;
+    // A fresh process starts with zero masks. The setter ORs membership
+    // from the merged section into a copy of the running configuration.
+    let runningAfter=null;
+    if (c.path==='startup') runningAfter=savedAfter;
+    else if (c.path==='save_only') runningAfter=prior ?? null;
+    else if (prior!=null && savedAfter!=null) runningAfter=prior|savedAfter;
+    const requested={kEnabled,vEnabled,...c.requested?.[name]};
+    const effective=c.effective?.[name];
+    return {savedAfter,runningAfter,requestedMask:requested.triggers ?? null,
+      effectiveMask:effective?.triggers ?? null,maskMatchesPrediction:same(runningAfter,requested.triggers),
+      radioMatchesRequest:compare(effective,requested),radioMatchesGoal:compare(effective,goal)};
+  };
+  const band24=band('band24'),band5=band('band5');
+  return {band24,band5,bothRadiosMatchGoal:all([band24.radioMatchesGoal,band5.radioMatchesGoal])};
+}
+
 const measureFields={
   event:x=>x==='measure',ready:flag,kickHold:upTo(7200),roamHold:upTo(1800),
-  retained:flag,remaining:upTo(4),age:upTo(20),phase:byte,interval:byte,triggers:upTo(3),
+  retained:flag,remaining:upTo(4),age:upTo(20),phase:byte,interval:byte,triggers:triggerMask,
   rssi:signed,threshold:signed,lowSignal:byte,required:byte,
   reference:rate,percent:byte,tx:rate,rx:rate,lowTx:upTo(3),lowRx:upTo(3),
   bssInRange:flag,kEnabled:flag,bssRrm:flag,stationRrm:flag,attempts:byte,
@@ -192,13 +240,17 @@ function ap1200Report(out,e,five) {
 // checks. It is independent of the XAP service's submission/timer sequence.
 function replayAp1200(p,bad) {
   if (!fields(p,{...rowFields,rowDelivered:flag,stationReady:flag,configReady:flag,
-    ...ap1200Gates,exclusionEnabled:flag,
+    ...ap1200Gates,exclusionEnabled:flag,control:validControl,
     events:x=>Array.isArray(x) && x.length<=16 && x.every(ap1200Event)
   })) return bad;
   const out={status:'simulated',stage:'unknown',storedCandidates:null,projectedRequest:null,
     exclusionOnReturn:null,sender:null,countdown:null,action8:null,policyCheck:null,
     responseMarker:null,finishWouldMarkSuccess:null,observedRequest:null,matchedResponse:null,
     targetReassociation:null,serviceContinuity:null};
+  if (p.control) {
+    if (p.events?.some(e=>e.event==='measure' && (e.triggers!=null || e.kEnabled!=null))) return bad;
+    out.control=compareControl(p.control);
+  }
   const stop=stage=>({...out,stage});
   if (!p.channels) return out;
   if (!p.channels.length) return stop('no_selection');
@@ -236,7 +288,10 @@ function replayAp1200(p,bad) {
     const tracking=available || out.stage==='no_candidates' ||
       (out.stage==='removal_disabled' && out.policyCheck==='report');
     if (e.event==='measure' && available && !m && !out.report) {
-      ap1200Measure(out,e,five);
+      // Only a snapshot at this visit can supply these two inputs. The
+      // earlier 89 and later report and policy checks keep their own gates.
+      const radio=p.control?.effective?.[five?'band5':'band24'];
+      ap1200Measure(out,p.control?{...e,triggers:radio?.triggers,kEnabled:radio?.kEnabled}:e,five);
     } else if (measureSenders.includes(e) && m?.decision==='queued' &&
         p.events[i-1]?.event==='measure') {
       m.sender=e;
