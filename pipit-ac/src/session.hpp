@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "capabilities.hpp"
+#include "ethernet.hpp"
 #include "dtls.hpp"
 #include "neighbors.hpp"
 #include <chrono>
@@ -131,6 +131,9 @@ struct Session {
   J joinReport, statistics;
   // A descriptor change also retires the previous Join's profile comparison.
   std::optional<PortReport> joinPorts;
+  // Reserved for independent, verified observations only. No current
+  // firmware decoder or configuration input can populate this baseline.
+  unique_ptr<const ethernet::Baseline> portBaseline;
   RoamingJoin roamingJoin;
   NeighborReports neighbors;
   long statisticsAt = 0;

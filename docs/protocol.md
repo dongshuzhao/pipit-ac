@@ -54,6 +54,20 @@ The latest complete Join Request (control type 3) replaces the session’s optio
 
 For compatibility previews, `devices[].networks[]` also includes the configured numeric `auth` alongside `security`. For PSK (1), auth 1 selects WPA, 2 selects WPA2 and 3 selects automatic mode. Mixed PSK/SAE (4) uses auth 3. These are configuration codes, separate from an AP driver’s WPA mode and AKM mask. No key is included.
 
+### Ethernet access VLAN preview
+
+The ordinary TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n selection uses subtype 48 for one front jack (one 32-bit value) and subtype 67 for two to four (four 16-bit slots). These are record shapes. A count alone cannot identify the jack order or authorize a write. The [planner](../pipit-ac/src/ethernet.hpp) compares logical values only. It has no wire encoder or sender.
+
+| Exact FIT image | R5010 path to check | Current limit |
+| --- | --- | --- |
+| TL-XAP3000GI-PoE V1.0 1.0.13 Build 20211209 Rel.59759 | 48 | One declared port. Jack mapping, roles and readback unverified. |
+| TL-XAP3000GI-PoE 易展版 V2.0 1.0.3 Build 20230209 Rel.37843 | 48 | Same declared count. Requires independent evidence for this build. |
+| TL-AP306I-PoE V3.0 1.0.6 Build 20200813 Rel.54798 | 67 | Two declared ports. The normal switch path can skip programming when the AC advertises IPTV. Mapping, unused slots, clearing and readback also remain unverified. |
+
+On AP306I the planner checks bit 23 of the first word of outer element 50 in Pipit's generated **Join Response**. The current Legacy response sets it. A missing or ambiguous value also blocks review. Toggling a bit in the AP's **Join Request** cannot change this decision. The test leaves the response template unchanged. No related build inherits a layout.
+
+Each draft targets one AP. A current adopted session, consistent direct Join count, exact profile, independently verified mapping and complete observations are required together. The baseline belongs to the same controller instance, AP, session and build. A new Join or descriptor change retires it. Pipit limits its age to 30 seconds of monotonic time as a local preview policy. Each mapped slot must have a known mode and, for an access binding, a valid VLAN ID. Every other slot needs explicit evidence that it can be preserved. No slot is filled by guessing a value. Default LAN requires independent clearing support when removing an access binding. There is no verified physical baseline source yet.
+
 ## Wire behavior
 
 | Vendor elements | Meaning | Handling |

@@ -893,6 +893,13 @@ function capture(le, frames) {
   return summarize(dir + '/test');
 }
 try {
+  const draft={ap:'example-panel',mode:'access'};
+  assert.deepEqual(JSON.parse(run(['port-example','json']).stdout),
+    [{type:'ethernet_port',...draft,jack:1,vlan:100}]);
+  assert.deepEqual(JSON.parse(run(['port-example','uci']).stdout),
+    {values:{first:{'.type':'ethernet_port',...draft,jack:'1',vlan:'100'}}});
+  assert.equal(run(['port-example',secret]).status,1);
+  assert.equal(run(['port-example','json',secret]).status,1);
   testPreflight();
   testSharedScope();
   require("./lab-air")(dir,run);

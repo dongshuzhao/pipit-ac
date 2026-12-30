@@ -1124,6 +1124,12 @@ function roamingResult(input, model) {
 
 async function main([cmd, arg, option, ...extra]) {
   if (extra.length) throw Error();
+  // Emit intent only. The C++ planner owns the independent example map.
+  if (cmd==='port-example' && ['json','uci'].includes(arg) && !option) {
+    const type='ethernet_port', ap='example-panel', mode='access';
+    return console.log(JSON.stringify(arg==='json' ? [{type,ap,jack:1,mode,vlan:100}] :
+      {values:{first:{'.type':type,ap,jack:'1',mode,vlan:'100'}}}));
+  }
   if (cmd==='roam-profiles')
     return console.log(JSON.stringify(require('./lab-profiles').describe(arg,option),null,2));
   const knownController=['r488','r5010'].includes(arg);
@@ -1201,7 +1207,7 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD, shared or reconcile) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD, shared or reconcile) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | port-example (json or uci) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

@@ -11,6 +11,7 @@
 'require pipit.journal as journal';
 
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
+const portPreviewCall = rpc.declare({object:'pipit',method:'port_preview',params:['identity','value'],reject:true});
 const stoppedService = message=>/no such file or directory|connection refused/i.test(message);
 function actionFailure(error) {
 	const message = /^Cannot persist(?: |$)/.test(error.message) ? _('Could not save controller state. Check free space and write permissions, then retry.') :
@@ -843,7 +844,149 @@ function showDetails(ap, initial, events) {
 	});
 }
 
-function ethernetInventory(ap, passive) {
+// The controller owns the map and the baseline. LuCI keeps only a local
+// selection and sends sparse UCI-shaped intent to the read-only planner.
+function portMap(result, sample, count) {
+	const setting = s=>s?.mode==='default' ? s.vlan==null :
+		s?.mode==='access' && Number.isInteger(s.vlan) && !!policy.vlanId(s.vlan);
+	const seen = new Set(), slots = new Set();
+	return result?.state==='preview' && result.synthetic===sample && result.delivery==='none' &&
+		Array.isArray(result.ports) && result.ports.length===count && count>=1 && count<=4 &&
+		result.subtype===(count===1 ? 48 : 67) &&
+		Array.isArray(result.changes) && result.changes.length<=count &&
+		result.ports.every(p=>{
+			if (!Number.isInteger(p?.jack) || p.jack<1 || p.jack>4 || seen.has(p.jack)) return false;
+			if (!Number.isInteger(p.slot) || p.slot<1 || p.slot>(count===1 ? 1 : 4) || slots.has(p.slot)) return false;
+			seen.add(p.jack);
+			slots.add(p.slot);
+			return typeof p.access==='boolean' && typeof p.clear==='boolean' &&
+				setting(p.current) && setting(p.after) && result.changes.includes(p.jack)===
+				(p.current.mode!==p.after.mode || p.current.vlan!==p.after.vlan);
+		});
+}
+
+function portEditor(initial, target, hints, current) {
+	const access = _('Access VLAN'), lan = _('Default LAN');
+	const label = jack=>'LAN '+jack;
+	const describe = s=>s.mode==='access' ? access+' '+s.vlan : lan;
+	const same = (a,b)=>a.mode===b.mode && a.vlan===b.vlan;
+	const summary = E('div',{'aria-live':'polite'}), result = E('div',{'aria-live':'polite'});
+	const preview = button(_('Preview changes'),review,'cbi-button-action');
+	const inputs = [];
+	let generation = 0;
+	const rows = initial.ports.map(p=>{
+		const name = label(p.jack), before = p.current, tagged = before.mode==='access';
+		const mode = select([['default',lan],['access',access]],before.mode);
+		const canSwitch = tagged ? p.clear : p.access;
+		mode.setAttribute('aria-label',name+', '+_('Mode'));
+		// A widget's first suggestion must never supply a missing baseline ID.
+		const input = {p,mode,selected:tagged};
+		const vlan = p.access && vlanSelector(before.vlan,hints,{onchange:()=>{
+			if (mode.value==='access') input.selected=true;
+			changed();
+		}});
+		if (vlan) {
+			vlan.node.setAttribute('aria-label',name+', '+_('VLAN ID'));
+			vlan.node.addEventListener('input',changed);
+		}
+		const value = E('div',{},[vlan ? vlan.node : text(before.vlan)]);
+		const dash = E('span',{},[text('—')]);
+		function show() {
+			value.hidden = mode.value!=='access';
+			dash.hidden = !value.hidden;
+		}
+		mode.onchange = ()=>{ show(); changed(); };
+		show();
+		input.vlan = vlan;
+		inputs.push(input);
+		return [name,canSwitch ? mode : (tagged ? access : lan),E('div',{},[value,dash])];
+	});
+	function read() {
+		const values = {}, pending = [], expected = [];
+		for (const {p,mode,vlan,selected} of inputs) {
+			const after = {mode:mode.value};
+			if (after.mode==='access') {
+				const vid = selected && (vlan ? vlan.getValue() : p.current.vlan);
+				if (!vid) return {error:vlan && vlan.pending() ? _('Press Enter to confirm the VLAN ID.') : _('Use 1–4094.')};
+				after.vlan = Number(vid);
+			}
+			expected.push(after);
+			if (same(p.current,after)) continue;
+			const row = {'.type':'ethernet_port',ap:target,jack:String(p.jack),mode:after.mode};
+			if (after.mode==='access') row.vlan = String(after.vlan);
+			values['port'+p.jack] = row;
+			pending.push(label(p.jack)+', '+describe(p.current)+' → '+describe(after));
+		}
+		return {values,pending,expected};
+	}
+	function changed() {
+		++generation;
+		dom.content(result,[]);
+		const draft = read();
+		preview.disabled = !!draft.error || !draft.pending.length;
+		dom.content(summary,draft.error ? text(draft.error) : draft.pending.length ?
+			[E('h5',{},[text(_('Pending changes'))]),lines(draft.pending)] : text(_('No pending changes.')));
+	}
+	async function review() {
+		const draft = read();
+		if (preview.disabled || !current() || draft.error || !draft.pending.length) return;
+		const ticket = ++generation;
+		preview.disabled = true;
+		dom.content(result,[]);
+		try {
+			const plan = await portPreviewCall(target,JSON.stringify({values:draft.values}));
+			if (!current() || ticket!==generation) return;
+			// A delayed answer for a different map cannot confirm this draft.
+			if (!portMap(plan,initial.synthetic,inputs.length) || plan.subtype!==initial.subtype ||
+				!plan.ports.every((p,i)=>{
+					const old = inputs[i].p;
+					return p.jack===old.jack && p.slot===old.slot && p.access===old.access &&
+						p.clear===old.clear && same(p.current,old.current) && same(p.after,draft.expected[i]);
+				})) throw Error();
+			dom.content(result,table([_('Port'),_('Current'),_('Preview')],
+				plan.ports.map(p=>[label(p.jack),describe(p.current),describe(p.after)]),_('Ethernet ports')));
+		} catch {
+			if (current() && ticket===generation)
+				dom.content(result,text(_('Preview unavailable. Recheck the port inventory and settings.')));
+		} finally {
+			if (current() && ticket===generation) preview.disabled=false;
+		}
+	}
+	changed();
+	const titles = [_('Port'),_('Mode'),_('VLAN ID')];
+	const controls = table(titles,rows,_('Ethernet ports'));
+	controls.querySelectorAll('td').forEach((cell,i)=>cell.setAttribute('data-title',titles[i%titles.length]));
+	controls.classList.add('pipit-port-map');
+	return E('div',{},[
+		E('p',{},[text(_('Preview only. Nothing is sent to the AP or saved. Check that the uplink carries the VLAN.'))]),
+		controls,summary,E('div',{class:'pipit-toolbar'},[preview]),result
+	]);
+}
+
+function portExample(hints, current) {
+	const panel = E('div');
+	const box = E('details',{},[
+		E('summary',{},[text(_('Try an offline example'))]),
+		E('p',{},[text(_('These two sample jacks and their settings are fictional and separate from this AP.'))]),panel
+	]);
+	let generation = 0;
+	box.addEventListener('toggle',async()=>{
+		const ticket = ++generation, valid = ()=>current() && box.open && ticket===generation;
+		dom.content(panel,[]);
+		if (!valid()) return;
+		try {
+			const plan = await portPreviewCall('example-panel','[]');
+			if (!valid()) return;
+			if (!portMap(plan,true,2) || plan.changes.length) throw Error();
+			dom.content(panel,portEditor(plan,'example-panel',hints(),valid));
+		} catch {
+			if (valid()) dom.content(panel,text(_('The offline example is unavailable.')));
+		}
+	});
+	return box;
+}
+
+function ethernetInventory(ap, passive, verified) {
 	const ports = ap && !ap.awaiting_discovery ? ap.ethernet_ports : null;
 	const join = passive === false && ap?.connected === true && ap.status === 'adopted' ? ports?.join : null;
 	const mismatch = ports?.profile_conflict === true;
@@ -868,7 +1011,7 @@ function ethernetInventory(ap, passive) {
 		pane.append(table([_('Evidence'),_('Front ports')],values.map((v,i) =>
 			[sources[i],value(v)]),_('Ethernet ports')));
 	}
-	note(_('Jack mapping, supported modes, current mode and VLAN are unknown.'));
+	if (!verified) note(_('Jack mapping, supported modes, current mode and VLAN are unknown.'));
 	return pane;
 }
 
@@ -1011,22 +1154,41 @@ function manage(ap, data, refresh, openRadio, moveAssignments, ports) {
 	}
 	// Only refresh this read-only pane. Keep the other controls and their
 	// unsaved values mounted, even when a confirmed zero removes the tab.
-	const tabs = E('div'), inventory = E('div');
+	const tabs = E('div'), inventory = E('div'), workspace = E('div');
+	const ethernet = E('div',{},[inventory,workspace]);
 	const binding = [ap.model,ap.hardware,ap.firmware];
 	let active = failedHandshake(ap) || ap.provision_failure ? 'diagnostics' : 'general';
-	let visible;
+	let visible, portContext;
 	function refreshPorts() {
 		const status = ports.current;
 		const matches = status?.devices.filter(d=>d.identity===id) || [];
 		const latest = matches.length===1 && data.instance===status.instance &&
 			['model','hardware','firmware'].every((k,i)=>matches[0][k]===binding[i]) ? matches[0] : null;
-		const next = ethernetInventory(latest,status?.discovery_only);
+		const p = latest?.ethernet_ports;
+		const live = status?.discovery_only===false && latest?.connected===true &&
+			latest.status==='adopted' && !latest.awaiting_discovery && Number.isInteger(p?.join) &&
+			p.join>=1 && p.join<=4 && !p.conflict && !p.profile_conflict && !p.unsupported &&
+			[p.discovery,p.firmware].every(v=>v==null || v===p.join);
+		const base = latest?.port_preview;
+		const verified = live && p.source==='join' && p.count===p.join && p.firmware===p.join &&
+			p.conflict===false && p.profile_conflict===false && p.unsupported===false && p.inferred===false &&
+			status.instance && latest.session && portMap(base,false,p.join) && !base.changes.length;
+		const next = ethernetInventory(latest,status?.discovery_only,verified);
 		if (next && next.textContent!==inventory.textContent)
 			preserve(inventory,()=>dom.content(inventory,next));
+		// Keep draft widgets mounted on harmless polls. Discard both the
+		// draft and outstanding results on rejoin or changed evidence.
+		const key = live ? JSON.stringify([latest.session,p,base]) : null;
+		if (portContext?.key!==key) {
+			const context = portContext = {key};
+			const current = ()=>portContext===context && ports.dialog?.root===details && details.isConnected;
+			dom.content(workspace,verified ? portEditor(base,id,ports.hints(),current) :
+				live && !base ? portExample(ports.hints,current) : []);
+		}
 		if (visible===!!next) return;
 		visible = !!next;
 		const items = panes.slice();
-		if (visible) items.splice(portIndex,0,['ethernet',_('Ethernet ports'),inventory]);
+		if (visible) items.splice(portIndex,0,['ethernet',_('Ethernet ports'),ethernet]);
 		else if (active==='ethernet') active='diagnostics';
 		const focused = document.activeElement;
 		const restoreFocus = focused && tabs.contains(focused);
@@ -2239,9 +2401,9 @@ function roaming(admin,log) {
 	}};
 }
 
-function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments) {
+function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments, hints=()=>({})) {
 	let reference = null, catalogRequest;
-	const ports = {update(data) {
+	const ports = {hints,update(data) {
 		this.current = data.error || data.stale ? null : data;
 		if (this.dialog?.root.isConnected) this.dialog.update();
 		else this.dialog = null;
@@ -3268,7 +3430,7 @@ async function settings(getStatus, go, refresh, renderStatus) {
 			throw e;
 		} finally { saving = node.inert = lists.radio.inert = lists.wireless.inert = false; }
 	}
-	return {node,lists,save,
+	return {node,lists,save,vlanHints:()=>vlanHints,
 		disabled:()=>base.find(r=>r['.name']==='main')?.enabled==='0',
 		async reset() { if (!saving) { await m.reset(); load(); } },
 		async refreshDevice() {
@@ -3390,7 +3552,7 @@ return view.extend({
 		}
 		const openRadio = editor ? id=>editor.openRadio(id) : null;
 		const openNetwork = editor ? ssid=>{ go('wireless'); editor.lists.findNetwork(ssid); } : null;
-		entries = monitoring(refresh, admin, go, openRadio, openNetwork, editor?.lists.moveAssignments);
+		entries = monitoring(refresh, admin, go, openRadio, openNetwork, editor?.lists.moveAssignments,editor?.vlanHints);
 		plan = planner(openRadio);
 		for (const item of Object.values(entries)) item.update(current);
 		plan.update(current);

@@ -23,6 +23,8 @@ UCI is a configuration source. With `--uci`, the Linux entry point reads section
 
 Keep protocol logic independent of LuCI and UCI. A future platform port can replace Linux device binding, the event loop, process execution and service adapters while retaining the message codecs. The current executable targets Linux.
 
+The [Ethernet preview](openwrt.md#headless-preview-inputs) is isolated from service configuration and provisioning. A dedicated `port_preview` method accepts a target and a bounded intent document. The CLI can also read a local file or the optional UCI draft package. Both formats share the same C++ validator and logical planner. Example bindings exist only in the requesting process. Real targets require independent session evidence held by the controller. There is no command serializer, saved port state or queue entry for either path.
+
 ## Station ownership
 
 A join identifies an AP session, radio, slot and client MAC. The controller resolves the actual slot after profile merging. A move replaces the previous binding. A departure for another endpoint cannot retire it. Statistics and IP reports supply observations without independently establishing a binding.

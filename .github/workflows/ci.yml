@@ -68,6 +68,7 @@ jobs:
             make -j1 static
             tools/package-static.sh
             make -j1 test-roaming
+            build/pipit-ac-recovery --ports
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
               make -j1 test-recovery test-churn test-metrics
             fi
@@ -76,7 +77,8 @@ jobs:
         run: |
           tar -xzf dist/*-musl-static.tar.gz -C "$RUNNER_TEMP"
           cmp build/pipit-ac-static "$RUNNER_TEMP/pipit-ac-static"
-          node tests/view.js
+          node tests/view.js "$RUNNER_TEMP/pipit-ac-static"
+          node tests/ports.js "$RUNNER_TEMP/pipit-ac-static"
           node tests/lab.js
           sh tests/openwrt-init.sh
           for mode in probe legacy modern; do

@@ -210,6 +210,30 @@ Run `make -j1 test` for synthetic device attribute 4, profile matching, repeated
 
 During an authorized E01 run, compare `ethernet_ports` in separate discovery and Probe snapshots with the exact firmware profile and the visible front jacks. Record disagreement, absence and zero separately. Check that a new Join replaces the count and session loss removes it when those events occur. A physical count alone cannot verify protocol indexes or forwarding. Leave jack mapping and VLAN behavior untested.
 
+### Ethernet access VLAN preview
+
+Run `make -j1 test-ports` in the source checkout. The following two inputs exercise the same C++ planner offline, with no daemon or OpenWrt service. The lab tool emits only the intent. The executable supplies a fixed synthetic baseline.
+
+```sh
+node tools/lab.js port-example json | build/pipit-ac ctl port_preview example-panel
+node tools/lab.js port-example uci  | build/pipit-ac ctl port_preview example-panel
+```
+
+Expect identical results with `state` set to `preview`, `synthetic` true and `delivery` set to `none`. The two-jack example follows the four-slot path (67). Jack 1 maps to slot 2 and changes from Default LAN to access VLAN 100. Jack 2 stays on VLAN 20 in slot 1. Slots 3 and 4 are preserved. Only jack 1 appears in `changes`. Pipe `[]` to the same command to see the unchanged original map. Previewing never commits an edit.
+
+For a one-jack example with a verified access role but no verified clear operation, run
+
+```sh
+printf '%s\n' '[{"type":"ethernet_port","ap":"example-one","jack":1,"mode":"access","vlan":4094}]' | build/pipit-ac ctl port_preview example-one
+printf '%s\n' '[{"type":"ethernet_port","ap":"example-one","jack":1,"mode":"default"}]' | build/pipit-ac ctl port_preview example-one
+```
+
+The first returns a subtype 48 comparison. The second returns `blocked` with reason `clear_unverified` and no partial map. The `example-four` fixture also exercises a read-only third jack. Tests reject duplicate or reserved jacks, invalid IDs, missing or stale observations, changed bindings, unverified unused slots and attempts to supply evidence in a draft. The [exact build limits](protocol.md#ethernet-access-vlan-preview) remain independent of the invented examples.
+
+Use `node tests/view.js build/pipit-ac` to exercise the [LuCI workflow](openwrt.md#ethernet-access-vlan-preview) through the compiled RPC adapter. Check both Chinese catalogs, default and access modes, manual IDs without hints, pending edits across tabs and delayed replies. Check the stacked fields on a narrow screen and dropdown visibility in light and dark themes.
+
+In a separately authorized E01 session, compare the model, revision, build, Join count and physical front jacks. Record the missing jack-to-slot mapping, observed roles, current configuration and any ambiguity separately for each build. Expect a read-only inventory on all current APs. No preview can validate an uplink tag, forwarding or isolation.
+
 ### Discovery and radio profile fixtures
 
 Run `make -j1 test` for generated element 81 reports, the controller preview and LuCI checks. The [model comparison](compatibility.md#protocol-findings-by-model) covers two XAP3000GI editions, XAP1800GI V1, XAP1807GC V1 and AP1200GI V3. For AP1200GI expect a client limit warning of 100 against 32 on 2.4 GHz and a radio warning of 128 against 50 on 5 GHz. An absent feature stays unknown. Check that the additional TX scale is separate. The element 118 advisory requires a matching build and disappears on a conflicting AP report or a different revision.

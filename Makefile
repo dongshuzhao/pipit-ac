@@ -16,8 +16,8 @@ static:
 	mkdir -p $(dir $(BIN))
 	$(MAKE) LDFLAGS="$(LDFLAGS) -static -s -Wl,-Map,$(BIN)-static.map" BIN=$(BIN)-static LDLIBS="$(STATIC_LIBS)"
 
-test: $(BIN) test-roaming
-	node tests/view.js
+test: $(BIN) test-roaming test-ports
+	node tests/view.js $(RUNNER) $(BIN)
 	node tests/lab.js
 	sh tests/openwrt-init.sh
 	@set -e; for mode in probe legacy modern; do \
@@ -30,10 +30,14 @@ source:
 	tools/source.sh
 
 # In-memory roaming scenario and optional recovery and churn matrices.
-.PHONY: test-recovery test-churn test-roaming
-$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/memory-peer.hpp tests/roaming.hpp $(wildcard $(SRC)/*.hpp)
+.PHONY: test-recovery test-churn test-roaming test-ports
+$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/ethernet.hpp tests/memory-peer.hpp tests/roaming.hpp $(wildcard $(SRC)/*.hpp)
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) -I$(SRC) -I$(SRC)/vendor -std=c++17 $(CXXFLAGS) -O0 -ffunction-sections -fdata-sections $< -o $@ $(LDFLAGS) -Wl,--gc-sections $(LDLIBS)
+
+test-ports: $(BIN)-recovery $(BIN)
+	timeout -k 5s 30s $(RUNNER) $< --ports
+	timeout -k 5s 60s node tests/ports.js $(RUNNER) $(BIN)
 
 test-recovery test-churn: $(BIN)-recovery
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \

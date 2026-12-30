@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "capabilities.hpp"
+#include "ethernet.hpp"
 #include "events.hpp"
 #include "history.hpp"
 #include "journal.hpp"
@@ -91,6 +92,13 @@ struct AP : APSettings {
       hint = firmwarePorts(info, join, discovery, mismatch);
     return ethernetPorts(join ? session->joinPorts->value() : J(),
                          fresh ? discoveryPorts.value() : J(), hint, mismatch);
+  }
+  J portPreview(const string &id, const string &instance, long now, bool passive,
+                const string &draft) const {
+    const bool current = adopted && !passive && currentSession(now);
+    const ethernet::Binding target{id, instance, current ? epoch : 0, portProfile(info)};
+    return ethernet::preview(target, portInventory(now, passive),
+                             current ? session->portBaseline.get() : nullptr, now, draft);
   }
   Nets associationNets(const Config &cfg, const string &id) const {
     if (!online() || !session->configured || driver == "probe")
@@ -446,6 +454,11 @@ struct Controller {
     for (auto &[id, a] : aps) {
       J d = a.info;
       d["ethernet_ports"] = a.portInventory(sampled, cfg.discoveryOnly);
+      d.erase("port_preview");
+      if (a.session && a.session->portBaseline) {
+        const auto baseline = a.portPreview(id, instance, sampled, cfg.discoveryOnly, "[]");
+        if (baseline.at("state") == "preview") d["port_preview"] = baseline;
+      }
       d.erase("roaming_join");
       if (a.online() && a.session->roamingJoin.present) {
         const auto &flags = a.session->roamingJoin;
@@ -908,6 +921,10 @@ struct Controller {
     string id = val(r, "identity"), v = val(r, "value");
     if (op == "status")
       return status(nullptr, 0, wall);
+    if (op == "port_preview") {
+      require(aps.count(id), "Unknown AP");
+      return aps.at(id).portPreview(id, instance, nowSec(), cfg.discoveryOnly, v);
+    }
     if (op == "preview") {
       require(aps.count(id), "Unknown AP");
       auto &a = aps.at(id);
@@ -1274,6 +1291,7 @@ struct Controller {
         s.neighbors = {};
         s.multiLinkRequests.clear();
         s.roamingJoin = readRoamingJoin(m);
+        s.portBaseline.reset();
         s.joinReport = readCapabilities(m, 16, a.invalidReports, s.joinPorts.emplace());
       }
       if (t == 11) {
@@ -1432,8 +1450,10 @@ struct Controller {
         a.closeSession("replaced");
       if (a.session)
         for (auto key : {"model", "hardware", "firmware"})
-          if (val(a.info, key) != val(d, key))
+          if (val(a.info, key) != val(d, key)) {
             a.session->joinPorts.reset();
+            a.session->portBaseline.reset();
+          }
       a.discoveryReport = readCapabilities(m, 21, a.invalidReports, a.discoveryPorts);
       a.info = d;
       a.rememberAddress(remote, now);

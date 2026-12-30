@@ -68,29 +68,34 @@ struct PortReport {
   }
 };
 
-// Never borrow a count from a related build or from the display catalog.
-J firmwarePorts(const J &info, const J *join, const J *discovery, bool &mismatch) {
-  struct Profile {
-    const char *model, *hardware, *build;
-    unsigned product, count;
-  };
-  static const Profile profiles[] = {
-      {"TL-AP306I-PoE", "3.0", "1.0.6 Build 20200813 Rel.54798", 50732547, 2},
-      {"TL-XAP3000GI-PoE", "1.0", "1.0.13 Build 20211209 Rel.59759", 1943370824, 1},
-      {"TL-XAP3000GI-PoE 易展版", "2.0", "1.0.3 Build 20230209 Rel.37843", 1998006637, 1}};
-  for (const auto &p : profiles) {
-    if (val(info, "model") != p.model || val(info, "hardware") != p.hardware ||
-        val(info, "firmware") != p.build)
-      continue;
-    for (auto caps : {join, discovery})
-      if (caps && !caps->is_null() &&
-          (caps->at("model_id") != p.product || caps->at("hardware") != p.hardware)) {
-        mismatch = true;
-        return nullptr;
-      }
-    return p.count;
-  }
+// Exact image evidence. The R5010 path alone cannot certify an AP jack map.
+struct PortProfile {
+  const char *model, *hardware, *build;
+  unsigned product, count, subtype;
+  bool checkIptv;
+};
+const PortProfile *portProfile(const J &info) {
+  static const PortProfile profiles[] = {
+      {"TL-AP306I-PoE", "3.0", "1.0.6 Build 20200813 Rel.54798", 50732547, 2, 67, true},
+      {"TL-XAP3000GI-PoE", "1.0", "1.0.13 Build 20211209 Rel.59759", 1943370824, 1, 48, false},
+      {"TL-XAP3000GI-PoE 易展版", "2.0", "1.0.3 Build 20230209 Rel.37843", 1998006637, 1, 48, false}};
+  for (const auto &p : profiles)
+    if (val(info, "model") == p.model && val(info, "hardware") == p.hardware &&
+        val(info, "firmware") == p.build)
+      return &p;
   return nullptr;
+}
+
+J firmwarePorts(const J &info, const J *join, const J *discovery, bool &mismatch) {
+  const auto *p = portProfile(info);
+  if (!p) return nullptr;
+  for (auto caps : {join, discovery})
+    if (caps && !caps->is_null() &&
+        (caps->at("model_id") != p->product || caps->at("hardware") != p->hardware)) {
+      mismatch = true;
+      return nullptr;
+    }
+  return p->count;
 }
 
 J ethernetPorts(J join, J discovery, J firmware, bool mismatch) {

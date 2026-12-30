@@ -2451,3 +2451,45 @@ msgstr "面板端口数量"
 
 msgid "Jack mapping, supported modes, current mode and VLAN are unknown."
 msgstr "插孔对应关系、支持的模式、当前模式和 VLAN 均未知。"
+
+msgid "Access VLAN"
+msgstr "接入 VLAN"
+
+msgid "Default LAN"
+msgstr "默认局域网"
+
+msgid "Preview changes"
+msgstr "预览更改"
+
+msgid "Mode"
+msgstr "模式"
+
+msgid "VLAN ID"
+msgstr "VLAN ID"
+
+msgid "Pending changes"
+msgstr "待处理的更改"
+
+msgid "No pending changes."
+msgstr "没有待处理的更改。"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Current"
+msgstr "当前设置"
+
+msgid "Preview unavailable. Recheck the port inventory and settings."
+msgstr "无法预览。请重新检查端口信息和设置。"
+
+msgid "Preview only. Nothing is sent to the AP or saved. Check that the uplink carries the VLAN."
+msgstr "仅供预览，不会保存设置或发送到 AP。请确认上联端口允许该 VLAN 通过。"
+
+msgid "Try an offline example"
+msgstr "试用离线示例"
+
+msgid "These two sample jacks and their settings are fictional and separate from this AP."
+msgstr "下方两个插孔及其设置均为虚构示例，与此 AP 无关。"
+
+msgid "The offline example is unavailable."
+msgstr "离线示例不可用。"

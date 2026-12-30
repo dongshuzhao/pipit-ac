@@ -32,7 +32,7 @@ string readAll(int fd, size_t max = 1 << 22) {
   }
   return s;
 }
-J execJson(vector<string> args) {
+string execOutput(vector<string> args, size_t limit = 1 << 22) {
   int ends[2];
   check(pipe2(ends, O_CLOEXEC));
   FD reader(ends[0]);
@@ -51,7 +51,7 @@ J execJson(vector<string> args) {
   int rc = 0;
   string output;
   try {
-    output = readAll(reader);
+    output = readAll(reader, limit);
   } catch (...) {
     kill(pid, SIGKILL);
     waitpid(pid, &rc, 0);
@@ -61,12 +61,12 @@ J execJson(vector<string> args) {
     if (errno != EINTR)
       throw runtime_error("Child failed");
   require(rc == 0, args[0] + " failed");
-  return J::parse(output);
+  return output;
 }
 Config readConfig(string file, bool validate = false) {
   if (!file.empty())
     return Config(J::parse(ifstream(file)));
-  J r = execJson({"ubus", "call", "uci", "get", R"({"config":"pipit"})"});
+  J r = J::parse(execOutput({"ubus", "call", "uci", "get", R"({"config":"pipit"})"}));
   auto &rows = r.at("values");
   // The OpenWrt service resolves netifd networks before launching the daemon.
   for (auto &row : rows) {
@@ -111,6 +111,7 @@ int client(vector<string> args, string path, bool rpc) {
     return output({{"status", J::object()},
             {"associations", J::object()},
             {"events", {{"limit", 0}, {"cursor", ""}}},
+            {"port_preview", {{"identity", ""}, {"value", ""}}},
             {"action", {{"action", ""}, {"identity", ""}, {"value", ""}}}});
   J r;
   if (args[0] == "call") {
@@ -118,6 +119,23 @@ int client(vector<string> args, string path, bool rpc) {
     if (args.at(1) == "events" && r.is_object()) r.erase("ubus_rpc_session");
     r["method"] = args.at(1) == "action" ? val(r, "action") : args.at(1);
     require(args[1] != "action" || val(r, "method") != "events", "Use the events method");
+    require(args[1] != "action" || val(r, "method") != "port_preview", "Use the port_preview method");
+  } else if (args[0] == "port_preview") {
+    require(!rpc, "CLI only");
+    string draft;
+    if (args.size() == 2)
+      draft = readAll(STDIN_FILENO, ethernet::draftLimit);
+    else if (args.size() == 4 && args[2] == "--config") {
+      FD file(open(args[3].c_str(), O_RDONLY | O_CLOEXEC));
+      draft = readAll(file, ethernet::draftLimit);
+    } else if (args.size() == 3 && args[2] == "--uci") {
+      // Optional, separate input only. Never load, save or apply these
+      // sections as part of the controller's service configuration.
+      draft = execOutput({"ubus", "call", "uci", "get", R"({"config":"pipit_preview"})"},
+                         ethernet::draftLimit);
+    } else
+      throw runtime_error("Usage: pipit-ctl port_preview AP [--config FILE | --uci]");
+    r = {{"method", "port_preview"}, {"identity", args[1]}, {"value", move(draft)}};
   } else if (args[0] == "events") {
     require(args.size() <= 3, "Usage: pipit-ctl events [LIMIT [CURSOR]]");
     r = {{"method", "events"}};
@@ -126,6 +144,10 @@ int client(vector<string> args, string path, bool rpc) {
   } else {
     args.resize(3);
     r = {{"method", args[0]}, {"identity", args[1]}, {"value", args[2]}};
+  }
+  if (val(r, "method") == "port_preview") {
+    const auto id = val(r, "identity");
+    if (ethernet::isExample(id)) return output(ethernet::example(id, val(r, "value")));
   }
   FD fd(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
   auto a = local(path);

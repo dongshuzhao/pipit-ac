@@ -950,13 +950,29 @@ async function exercise(){
  // A changed descriptor retires both the count and the old product ID.
  // A subsequent Join can contradict the fresh firmware hint independently.
  {
-  const [model,revision,firmware,,count]=portProfiles[driver==='modern'?1:0];
+  const [model,revision,firmware,product,count]=portProfiles[driver==='modern'?1:0];
   discover(build(firmware),model,revision);await delay(100);
   const fresh=(await device()).ethernet_ports;
   assert(fresh.join===null && fresh.firmware===count && !fresh.profile_conflict);
   await sendJoin(report());
   const mismatch=(await device()).ethernet_ports;
   assert(mismatch.profile_conflict && mismatch.firmware===null);
+  const draft=JSON.stringify([{type:'ethernet_port',ap:id,jack:1,mode:'access',vlan:100}]);
+  assert.equal((await call('port_preview',draft)).reason,'check_inventory');
+  const correct=portReport([count]);
+  correct[16]=revision;
+  correct.writeUInt32BE(product,18);
+  for(const flags of [clearJoin,joinBits(1<<23,0)]) {
+   await sendJoin(Buffer.concat([correct,flags]));
+   const before=readState();
+   assert.equal((await device()).port_preview,undefined);
+   assert.deepEqual(await call('port_preview',draft),{state:'blocked',synthetic:false,delivery:'none',
+    reason:driver==='modern'?'unverified_mapping':'join_response_iptv'});
+   assert.equal((await call('port_preview',draft,'example-panel')).error,'Unknown AP');
+   assert.equal(readState(),before);
+   await delay(60);
+   assert.equal(received.length,pos,'port preview produced an AP message');
+  }
  }
  discover(build('changed'));await delay(100);
  assert.equal((await device()).ethernet_ports.count,null);

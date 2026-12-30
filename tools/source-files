@@ -76,6 +76,7 @@ pipit-ac/src/capabilities.hpp
 pipit-ac/src/control.hpp
 pipit-ac/src/controller.hpp
 pipit-ac/src/dtls.hpp
+pipit-ac/src/ethernet.hpp
 pipit-ac/src/events.hpp
 pipit-ac/src/history.hpp
 pipit-ac/src/journal.hpp
@@ -141,6 +142,7 @@ screenshots/overview.png
 screenshots/radio-override.png
 screenshots/wireless-networks.png
 tests/churn.hpp
+tests/ethernet.hpp
 tests/lab-air.js
 tests/lab-btm.js
 tests/lab-ft.js
@@ -153,6 +155,7 @@ tests/memory-peer.hpp
 tests/metrics.cpp
 tests/native.js
 tests/openwrt-init.sh
+tests/ports.js
 tests/recovery.cpp
 tests/roaming.hpp
 tests/roaming.js

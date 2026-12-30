@@ -1685,10 +1685,15 @@ void journalHistory(const string &path) {
        << recent.dump().size() << " bytes" << endl;
 }
 #include "roaming.hpp"
+#include "ethernet.hpp"
 } // namespace
 
 int main(int argc, char **argv) {
   try {
+    if (argc == 2 && string(argv[1]) == "--ports") {
+      ethernetPreflight();
+      return 0;
+    }
     require(argc == 2 || (argc == 3 && (string(argv[2]) == "churn" || string(argv[2]) == "roaming")),
             "temporary directory required");
     string path = string(argv[1]) + "/fixture.json";

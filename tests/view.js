@@ -228,6 +228,8 @@ const data = {discovery_only:false, devices: [{identity: 'AP1', profiles: [], st
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
 let actionError,notification,previewOverride,eventRequest;
+let portRequest;
+const portCalls=[];
 const eventCalls=[];
 const rpc = {declare(spec) {
 	return async (...args) => {
@@ -254,6 +256,13 @@ const rpc = {declare(spec) {
 			assert.deepEqual(spec.params,['limit','cursor']);
 			assert(spec.reject);
 			return eventRequest(...args);
+		}
+		if (spec.method==='port_preview') {
+			assert.equal(spec.object,'pipit');
+			assert.deepEqual(spec.params,['identity','value']);
+			assert(spec.reject);
+			portCalls.push(args);
+			return portRequest(...args);
 		}
 		actionCalls++;
 		call = args;
@@ -313,6 +322,133 @@ function roamingPanel(pane) {
 		details.toggle();
 	}
 	return {details,hint,row,simple,inspect};
+}
+
+async function testPortEditor(ap,live) {
+	// The example is a separate local action. In make test and CI route
+	// it through the actual C++ rpcd adapter, without starting a daemon.
+	const [exe,...args]=process.argv.slice(2);
+	const lan={mode:'default'}, access=vlan=>({mode:'access',vlan});
+	const fixture={state:'preview',synthetic:true,delivery:'none',subtype:67,changes:[],
+		preserved_slots:[3,4],ports:[
+			{jack:1,slot:2,current:lan,after:lan,access:true,clear:false},
+			{jack:2,slot:1,current:access(20),after:access(20),access:true,clear:true}]};
+	const reply=(identity,value)=>{
+		assert.equal(identity,'example-panel');
+		if (exe) {
+			const r=require('node:child_process').spawnSync(exe,[...args,'ctl','call','port_preview'],{
+				encoding:'utf8',input:JSON.stringify({identity,value}),timeout:5000,
+				env:{...process.env,PIPIT_SOCKET:'/dev/null/offline'}});
+			assert.equal(r.status,0);
+			return JSON.parse(r.stdout);
+		}
+		if (value==='[]') return fixture;
+		return {...fixture,changes:[1,2],ports:[
+			{...fixture.ports[0],after:access(321)},{...fixture.ports[1],after:lan}]};
+	};
+	const before=[actionCalls,saves,applies,networkReads,JSON.stringify(config)];
+	assert.equal(portCalls.length,0);
+	portRequest=reply;
+	dialogTabs()[2].click();
+	const pane=()=>dialogPanes()[2];
+	const box=pane().querySelector('details');
+	assert(box && !box.open && !pane().querySelector('select'));
+	box.open=true;
+	await box.toggle();
+	assert.deepEqual(portCalls,[['example-panel','[]']]);
+	const [one,two]=box.querySelectorAll('select');
+	const [first,second]=[...box.walk()].filter(n=>n.combo).map(n=>n.combo);
+	assert.equal(one.value,'default');
+	assert.equal(two.value,'access');
+	assert.equal(second.getValue(),'20');
+	assert.equal(first.node.parentNode.hidden,true);
+	assert.equal(first.choices['0'],undefined);
+	assert(first.choices['100'].textContent.includes('br-lab'));
+	const button=box.button('Preview changes');
+	assert(button.disabled && box.textContent.includes('No pending changes.'));
+	first.value='100'; // A suggestion selected by the widget alone supplies no intent.
+	one.value='access';
+	one.onchange();
+	assert(button.disabled && !first.node.parentNode.hidden);
+	first.manual.value='0';
+	first.node.input();
+	assert(button.disabled && box.textContent.includes('Use 1–4094.'));
+	first.manual.value='321';
+	first.node.input();
+	assert(button.disabled && box.textContent.includes('Press Enter'));
+	first.select('321');
+	assert(!button.disabled && box.textContent.includes('LAN 1, Default LAN → Access VLAN 321'));
+	// An inactive, incomplete custom ID must not leak into a Default LAN row.
+	second.manual.value='4095';
+	second.node.input();
+	assert(button.disabled);
+	two.value='default';
+	two.onchange();
+	assert(!button.disabled && second.node.parentNode.hidden);
+	dialogTabs()[0].click();
+	await live.fn();
+	dialogTabs()[2].click();
+	assert(pane().contains(box) && one.value==='access' && first.getValue()==='321');
+	await button.click();
+	assert.equal(portCalls.length,2);
+	const values=JSON.parse(portCalls.at(-1)[1]).values;
+	const row={'.type':'ethernet_port',ap:'example-panel'};
+	assert.deepEqual(values,{port1:{...row,jack:'1',mode:'access',vlan:'321'},
+		port2:{...row,jack:'2',mode:'default'}});
+	assert.equal(box.querySelectorAll('table').length,2);
+	assert.deepEqual(box.querySelectorAll('tbody').at(-1).children.map(r=>r.children.map(c=>c.textContent)),
+		[['LAN 1','Default LAN','Access VLAN 321'],['LAN 2','Access VLAN 20','Default LAN']]);
+	portRequest=()=>({...fixture,synthetic:false});
+	await button.click();
+	assert(box.textContent.includes('Preview unavailable') && box.querySelectorAll('table').length===1);
+	portRequest=()=>({state:'blocked',reason:'private'});
+	await button.click();
+	assert(box.textContent.includes('Preview unavailable') && !box.textContent.includes('private'));
+	let complete;
+	portRequest=()=>new Promise(resolve=>{complete=resolve;});
+	const delayed=button.click();
+	one.value='default';
+	one.onchange();
+	two.value='access';
+	two.onchange();
+	second.manual.value='';
+	second.select('20');
+	assert(button.disabled && box.textContent.includes('No pending changes.'));
+	complete(fixture);
+	await delayed;
+	assert(!box.textContent.includes('Preview unavailable') && box.querySelectorAll('table').length===1);
+	// A stale load cannot bring back a discarded example.
+	box.open=false;
+	await box.toggle();
+	box.open=true;
+	const loading=box.toggle();
+	ap.ethernet_ports={join:2,discovery:1,conflict:true};
+	await live.fn();
+	complete(fixture);
+	await loading;
+	assert(!pane().contains(box) && !pane().querySelector('select'));
+	assert(pane().textContent.includes('disagree'));
+	// Never install an example as a baseline for this AP.
+	ap.ethernet_ports={join:2,firmware:2,count:2,source:'join'};
+	ap.port_preview=fixture;
+	await live.fn();
+	assert(!pane().querySelector('select') && !pane().querySelector('details'));
+	delete ap.port_preview;
+	ap.ethernet_ports={join:2};
+	await live.fn();
+	portRequest=reply;
+	const reopened=pane().querySelector('details');
+	reopened.open=true;
+	await reopened.toggle();
+	assert(reopened.querySelector('select'));
+	const prior=ap.session;
+	ap.session=73;
+	await live.fn();
+	assert(!pane().contains(reopened) && !pane().querySelector('select'));
+	if (prior===undefined) delete ap.session;
+	else ap.session=prior;
+	await live.fn();
+	assert.deepEqual([actionCalls,saves,applies,networkReads,JSON.stringify(config)],before);
 }
 
 async function testPreview(tab,pane,live) {
@@ -1149,7 +1285,7 @@ async function testRoaming(monitor) {
 	assert(!acl['luci-app-pipit'].read.uci);
 	assert(!acl['luci-app-pipit'].read.ubus.pipit.includes('action'));
 	assert.deepEqual(acl['luci-app-pipit'].read.ubus.pipit,['status','associations','events']);
-	assert.deepEqual(acl['luci-app-pipit'].write.ubus.pipit,['action']);
+	assert.deepEqual(acl['luci-app-pipit'].write.ubus.pipit,['action','port_preview']);
 	assert.deepEqual(acl['pipit-settings'].read.uci,['pipit']);
 	const product = id => catalogRaw.products.find(p => p.id===id);
 	const index = catalog.createIndex(catalogRaw);
@@ -1258,6 +1394,7 @@ async function testRoaming(monitor) {
 	assert.equal(configReads,0);
 	assert.equal(networkReads,0);
 	assert(!monitor.button('Manage'));
+	assert.equal(portCalls.length,0);
 	assert(monitor.textContent.includes('Client allowlist active'));
 	assert(monitor.textContent.includes('Temporary blocks'));
 	assert(!monitor.button('Remove temporary block'));
@@ -1665,6 +1802,8 @@ async function testRoaming(monitor) {
 	assert(modal.contains(portMode));
 	assert.equal(portMode.value,'probe');
 	assert.deepEqual(portActions(),beforePorts);
+	await testPortEditor(diagnosticAP,polls.at(-1));
+	assert.deepEqual(portActions(),beforePorts);
 	for (const lang of ['zh_Hans','zh_Hant']) {
 		const po=fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
 		dialogLanguage=new Map([...po.matchAll(/^msgid "(.+)"\nmsgstr "(.+)"$/gm)].map(m=>[m[1],m[2]]));
@@ -1672,6 +1811,12 @@ async function testRoaming(monitor) {
 		assert.equal(dialogTabs()[2].textContent,dialogLanguage.get('Ethernet ports'));
 		assert(dialogPanes()[2].textContent.includes(dialogLanguage.get('Current Join')));
 		assert.equal(dialogPanes()[2].querySelectorAll('td')[1].textContent,'2');
+		const example=dialogPanes()[2].querySelector('details');
+		example.open=true;
+		await example.toggle();
+		assert(example.button(dialogLanguage.get('Preview changes')).disabled);
+		for (const key of ['Mode','VLAN ID','Default LAN','Access VLAN','Try an offline example'])
+			assert(example.textContent.includes(dialogLanguage.get(key)));
 		for (const message of ['Malformed report','Duplicate report','Reports disagree about the AP model or hardware revision.'])
 			assert(dialogLanguage.get(message));
 		dialogLanguage.clear();

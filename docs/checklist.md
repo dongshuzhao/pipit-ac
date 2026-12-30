@@ -168,6 +168,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E38 | Compare Join and discovery reports with the model label and full firmware version. | Check revisions, missing bands, per-radio limits, mixed-mode warnings and conflicts. Exercise the [local roaming preview](testing.md#e22--roaming-baseline). Check simple guidance first, then open diagnostics and compare exact and related builds separately. Expect no changes to UCI or the AP. | |
 | E39 | On an isolated dual-stack device compare IPv4-only and IPv6-enabled operation. | Verify listeners, firewall scope, chosen source address and join. Record unsupported discovery paths explicitly. | |
 | E40 | Rehearse a replacement draft and compare a separate balancing trial with observed moves. | Check changed session rejection and rollback file isolation. Verify candidate measurements and capacity before any manual action. | |
+| E45 | Run the [offline Ethernet preview](testing.md#ethernet-access-vlan-preview) with JSON and UCI. Compare the same example in LuCI. | Record the complete logical map and changed jacks only. Verify omitted and unused slots survive, a blocked clear yields no partial result and delivery stays off. Check expiry, replacement and the AP306I response flag separately. Keep physical inventory under E01. | |
 
 ### First stable release
 

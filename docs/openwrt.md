@@ -136,6 +136,8 @@ Pipit uses a new service, configuration namespace and state directory. Stop and 
 
 ## Privacy and permissions
 
+The read-only `port_preview` method is reserved for administrators alongside **Manage**. It grants no UCI permissions. LuCI sends pending choices directly to the comparison and never loads the optional CLI draft package.
+
 For monitoring, grant only read access to the rpcd group `luci-app-pipit`. It includes station addresses, SSIDs, aliases, events and wireless traffic reports. It grants no UCI access. Administrators need read and write access to both `luci-app-pipit` and `pipit-settings`. Even read access to `pipit-settings` exposes wireless keys. Check other grants including wildcard and generic UCI access before delegating monitoring.
 
 The packaged service restricts the configuration file to mode 0600 and its state directory to 0700. System upgrade backups can contain Wi-Fi keys, the controller private key, AP identities and client aliases. Store backups encrypted with restricted access. Keep diagnostic databases, status snapshots and event exports out of public reports.
@@ -193,6 +195,36 @@ Wireless networks, Radio overrides and Controller share a draft. **Save** in the
 - A profile reserves its slots before AP filtering, including disabled entries. Across profiles the controller can move collisions during merging. LuCI checks known overlapping targets to avoid that relocation. Unknown devices and future profile changes can introduce conflicts. Resolve flagged assignments before saving. A fresh UCI comparison detects intervening edits but cannot lock other writers.
 - Radio overrides inherit individual fields from the shared rule and then the controller template. Explicit Off overrides On. Only Modern sends these settings. The planner uses online Modern APs, configured channels and reported client counts. The planner assigns the busiest radios first, adding one unit per radio plus one per client. When weights tie and every selected channel has a fresh load sample, it prefers the lower peak reported load. Otherwise it breaks ties by configured channel, then pool order. Measurements require a matching join report and a radio sample less than 120 seconds old. It performs no RF scan or regulatory check and writes no settings.
 - English is the source language. LuCI selects the installed translation for its current language. The SDK builds Simplified Chinese (`luci-i18n-pipit-zh-cn`) and Traditional Chinese (`luci-i18n-pipit-zh-tw`) separately.
+
+## Ethernet access VLAN preview
+
+Under **Access points → Manage → Ethernet ports**, the AP inventory stays read-only on every currently reviewed build. A count cannot establish physical jack order, current VLANs or support for changing them. With an undisputed positive Join count, expand **Try an offline example** to use two fictional jacks. The example always uses the same independent sample, regardless of the selected AP.
+
+Choose **Access VLAN** and select a local suggestion or enter 1–4094 and press Enter. Suggestions come from the same optional network information as the wireless editor. Only the number enters the draft. The uplink and switch path must carry that VLAN independently. **Default LAN** has no VLAN ID. It is distinct from access VLAN 1. Returning a bound jack to Default LAN requires verified clearing support.
+
+Review the pending changes and choose **Preview changes** to compare the complete current and proposed maps. Reverting a row removes its edit. Switching tabs keeps the draft. A changed session or inventory, expired status or closing the dialog discards it. These controls have no Apply action and never stage UCI changes.
+
+### Headless preview inputs
+
+`pipit-ctl port_preview TARGET` reads a dedicated draft on stdin. In a source checkout use `build/pipit-ac ctl port_preview TARGET`. With `--config FILE`, read the draft directly from a file. For example, the complete standalone draft for one edit is
+
+```json
+[{"type":"ethernet_port","ap":"example-panel","jack":1,"mode":"access","vlan":100}]
+```
+
+For an existing isolated UCI draft, `pipit-ctl port_preview example-panel --uci` reads the optional `pipit_preview` package through `uci.get`. The equivalent section is
+
+```uci
+config ethernet_port 'first'
+        option ap 'example-panel'
+        option jack '1'
+        option mode 'access'
+        option vlan '100'
+```
+
+The package is separate from the daemon's `pipit` configuration. Pipit never creates or writes it. For [offline testing](testing.md#ethernet-access-vlan-preview), pipe the exported UCI `values` object from the lab example into the CLI. No OpenWrt service is needed for either stdin format.
+
+Supply up to four unique front jacks on a single target in at most 8 KiB. Omit unchanged jacks. For `default`, omit `vlan`. An empty array requests the original map. The three reserved `example-*` names select fixed synthetic fixtures and bypass the daemon. A managed AP identity uses only the controller's current local evidence. Inspect `state` and `reason` for a blocked preview. A successful comparison returns `ports`, `changes` and `preserved_slots`. Neither path sends a device command.
 
 ## Roaming
 
