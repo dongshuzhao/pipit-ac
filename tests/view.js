@@ -2,6 +2,15 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const file = 'luci-app-pipit/htdocs/luci-static/resources/view/pipit.js';
+// Check authored UI strings (including translations, attributes and CSS)
+// without normalizing user-supplied names on render or search.
+const middleDot=String.fromCodePoint(0xb7);
+for (const path of fs.readFileSync('tools/source-files','utf8').split('\n')) {
+	if (!path.startsWith('luci-app-pipit/') || !/\.(js|css|json|svg|po|uc|htm)$/.test(path)) continue;
+	const source=fs.readFileSync(path,'utf8');
+	assert(!source.includes(middleDot) &&
+		!/(?:\\u(?:00b7|\{0*b7\})|\\x(?:c2\\x)?b7|\\0{0,4}b7\b|&(?:middot|#(?:x0*b7|0*183));|%c2%b7)/i.test(source),path);
+}
 class Element {
 	constructor(tag, attrs, children = []) {
 		this.tag = tag;
@@ -99,7 +108,7 @@ assert.equal(policy.vlanId('0023'),'23');
 assert.equal(policy.vlanId('010',true),'10');
 assert.equal(policy.vlanId('008',true),'8');
 for (const id of [1,'4094']) assert.equal(policy.vlanId(id),String(id));
-for (const id of [null,undefined,[],['1'],'','-1','1.0','1e2','0x1','4095','1 · LAN'])
+for (const id of [null,undefined,[],['1'],'','-1','1.0','1e2','0x1','4095','1 (LAN)'])
 	assert.equal(policy.vlanId(id,true),null);
 assert.deepEqual(policy.vlanHints(null),{});
 assert.deepEqual(policy.vlanHints([bridge('br0','010'),bridge('br0','008'),dot1q('ten','010')]),{});
@@ -361,21 +370,21 @@ async function testPreview(tab,pane,live) {
 	assert.match(aps().textContent,/Build listed, setup unknown/);
 	assert(!/Old|New|IgnoreProbe|joinkey/.test(aps().textContent));
 	assert.deepEqual(headings(),['802.11k']);
-	assert.match(aps().textContent,/11k · Unknown/);
+	assert.match(aps().textContent,/11k \(Unknown\)/);
 	assert.deepEqual(rows().map(r=>r.at(-1)),['Neighbor Report bit','Neighbor Report bit','RRM setting only','Unknown','Neighbor Report bit']);
 	flip(1);
 	flip(0);
 	assert(hint('k').hidden && hint('r').hidden);
 	assert.match(hint('v').textContent,/Study, Side.*main Wi-Fi network/);
 	assert.deepEqual(headings(),['802.11v']);
-	assert.match(aps().textContent,/11v · Unknown/);
-	assert(!aps().textContent.includes('11k · Unknown'));
+	assert.match(aps().textContent,/11v \(Unknown\)/);
+	assert(!aps().textContent.includes('11k (Unknown)'));
 	assert.equal(rows()[0].at(-1),'Main BSS required');
 	assert.equal(rows()[2].at(-1),'Per-WLAN scope unknown');
 	flip(2);
 	flip(1);
 	assert(hint('k').hidden && hint('v').hidden);
-	assert.match(hint('r').textContent,/Study · Guest \(5 GHz\).*WPA3.*Hall.*ignores fast handoff.*Side · Live \(2.4 GHz\).*WPA1/);
+	assert.match(hint('r').textContent,/Study \(Guest, 5 GHz\).*WPA3.*Hall.*ignores fast handoff.*Side \(Live, 2.4 GHz\).*WPA1/);
 	assert(!/IgnoreProbe|Office|Old|New/.test(hint('r').textContent));
 	assert.deepEqual(headings(),['802.11r']);
 	assert.deepEqual(rows().map(r=>r.at(-1)),['Verify FT suite','Forced off if SAE is active','No effect','Unknown','Forced off for WPA1 only']);
@@ -440,7 +449,7 @@ async function testPreview(tab,pane,live) {
 	assert.match(hint('r').textContent,/compatible Wi-Fi security/);
 	a.networks=[{...liveWlan,auth:null}];
 	await live.fn();
-	assert.match(hint('r').textContent,/Study · Live.*Check the Wi-Fi security mode/);
+	assert.match(hint('r').textContent,/Study \(Live, 2.4 GHz\).*Check the Wi-Fi security mode/);
 	statusOverride.devices=[b];
 	b.provision_status='confirmed';
 	await live.fn();
@@ -467,8 +476,8 @@ async function testPreview(tab,pane,live) {
 	assert.equal(pane.querySelector('h3').textContent,'Roaming');
 	inspect(true);
 	assert.deepEqual(pairs().querySelector('tbody').children.map(tr=>tr.children.map(n=>n.textContent)),[
-		['1','Hall · 2.4 GHz · Slot 1','Live','19','Living Room · 5 GHz · Slot 3'],
-		['2','Living Room · 5 GHz · Slot 3','Live','19','Hall · 2.4 GHz · Slot 1']]);
+		['1','Hall (2.4 GHz, Slot 1)','Live','19','Living Room (5 GHz, Slot 3)'],
+		['2','Living Room (5 GHz, Slot 3)','Live','19','Hall (2.4 GHz, Slot 1)']]);
 	assert.deepEqual(aps().querySelector('thead').querySelectorAll('th').map(n=>n.textContent),
 		['#','Access point','What to check','Join flags (50)','Firmware comparison','Hardware tests']);
 	flip(1);
@@ -505,7 +514,7 @@ async function testPreview(tab,pane,live) {
 	statusOverride.roaming_preflight={state:'need_peer',groups:[],issues:[
 		{...ends[1],reason:'scheduled_off'},{...ends[0],reason:'no_peer'}]};
 	await live.fn();
-	assert.match(both.textContent,/Living Room · 5 GHz · Slot 3.*Off by schedule/);
+	assert.match(both.textContent,/Living Room \(5 GHz, Slot 3\).*Off by schedule/);
 	assert(!both.textContent.includes('↔'));
 	assert.equal(rows().length,1);
 	living.networks=[high];
@@ -593,7 +602,7 @@ async function testRoaming(monitor) {
 	const support = rows('AP compatibility');
 	assert.equal(support.length,2);
 	assert.match(support[0][2],/ignores both enable and disable/);
-	assert.match(support[0][3],/18 · Bit clear25 · Bit set53 · Bit set/);
+	assert.match(support[0][3],/18 \(Bit clear\)25 \(Bit set\)53 \(Bit set\)/);
 	assert.equal(support[1][3],'Unknown');
 	assert.equal(support[0][5],'Untested');
 	assert.equal(support[1][5],'Unknown');
@@ -677,7 +686,7 @@ async function testRoaming(monitor) {
 	simple();
 	assert.match(hint('other').textContent,/Guest.*Office 0.*↔.*Office 1.*Matching configuration only/);
 	assert.match(hint('v').textContent,/Office 0 and 11 more/);
-	assert.match(hint('r').textContent,/Office 0 · Guest .*and 11 more/);
+	assert.match(hint('r').textContent,/Office 0 \(Guest, .*and 11 more/);
 	assert(!pane.textContent.includes('Office 11'));
 	const more=pane.button('View all in diagnostics');
 	assert(!more.hidden);
@@ -701,7 +710,7 @@ async function testRoaming(monitor) {
 	assert.equal(statusReads,readsBefore);
 	await live.fn();
 	assert.equal(rows('Two-AP WLAN check').length,1);
-	assert.match(rows('Two-AP WLAN check')[0].at(-1),/Office 0 · 2.4 GHz · Slot 1/);
+	assert.match(rows('Two-AP WLAN check')[0].at(-1),/Office 0 \(2.4 GHz, Slot 1\)/);
 	assert.equal(rows('Roaming triggers (88)').length,1);
 	assert.equal(polls.length,1);
 	assert.equal(profileRequests,1);
@@ -876,7 +885,7 @@ async function testRoaming(monitor) {
 	assert.equal(tab('overview')['aria-selected'],'true');
 	assert.equal(panel('controller').hidden,true);
 	assert.equal(panel('overview').firstChild.class,'cbi-section pipit-overview');
-	assert(!panel('controller').textContent.includes('Configured ·'));
+	assert(!panel('controller').textContent.includes('Configured'));
 	assert.deepEqual(optionsByName.interface.keylist,['eth0','br-lan','br-guest']);
 	const bindingRow=key=>[...panel('controller').walk()].find(el=>el['data-name']===key);
 	const boundDevice=()=>bindingRow('_resolved_device').firstChild.firstChild;
@@ -972,7 +981,7 @@ async function testRoaming(monitor) {
 	dialogTabs()[2].click();
 	assert(!dialogPanes()[2].hidden && dialogPanes()[2].textContent.includes('AP traffic history'));
 	assert(modal.textContent.includes('Provisioning stopped') && modal.textContent.includes('Wireless settings'));
-	assert(modal.textContent.includes('Association requests declined this session · 2'));
+	assert(modal.textContent.includes('Association requests declined this session 2'));
 	assert(modal.textContent.includes('Reported channel') && modal.textContent.includes('Different'));
 	currentAP.radios=originalRadios;
 	currentAP.configured=priorConfigured;
@@ -1097,7 +1106,7 @@ async function testRoaming(monitor) {
 	const caution = 'Modern wireless template (element 118)';
 	assert(modal.textContent.includes(caution));
 	assert.deepEqual(radioTables()[0].slice(3,5),[
-		['TX range','1–10 · Default 10','1–10'],['Additional TX range','3–17 · Default 17','—']]);
+		['TX range','1–10, Default 10','1–10'],['Additional TX range','3–17, Default 17','—']]);
 	assert.deepEqual(radioTables()[1],[['Features','2.4 GHz','5 GHz'],['802.11ac','—','Yes']]);
 	assert(modal.textContent.includes('units are unverified'));
 	tree.button('Manage').click();
@@ -1167,8 +1176,10 @@ async function testRoaming(monitor) {
 	data.devices[0].provision_status='confirmed';
 	data.devices[0].apply_status='failed';
 	await polls.at(-1).fn();
-	assert(panel('aps').textContent.includes('modern · confirmed'));
-	assert(!panel('aps').textContent.includes('modern · failed'));
+	const applied=panel('aps').querySelector('tbody').firstChild.children.at(-2);
+	assert.equal(applied.firstChild.firstChild,'modern');
+	assert.equal(applied.querySelector('small').textContent,'confirmed');
+	assert(!applied.textContent.includes('failed'));
 	data.devices[0].observed_radios=[{radio:2,state:2,cause:3}];
 	tree.button('Manage').click();
 	assert(modal.button('Reapply configuration'));
@@ -1200,7 +1211,8 @@ async function testRoaming(monitor) {
 	assert.equal(call[0], 'led');
 	assert.equal(modal.button('Check vendor firmware'), undefined);
 	assert(JSON.stringify(modal).includes('Reported firmware'));
-	assert(modal.textContent.includes('DTLSv1.2 · ECDHE-RSA-AES256-GCM-SHA384'));
+	const negotiated=modal.querySelectorAll('td').find(n=>n.firstChild?.firstChild==='DTLSv1.2');
+	assert.equal(negotiated.querySelector('small').textContent,'ECDHE-RSA-AES256-GCM-SHA384');
 	assert(JSON.stringify(modal).includes('1.2.3 Lab'));
 	assert(JSON.stringify(modal).includes('3.0'));
 	const names = [...tree.walk()].filter(e=>e.role==="tabpanel").map(e=>e['data-tab']);
@@ -1303,6 +1315,12 @@ async function testRoaming(monitor) {
 	clientQuery.oninput();
 	assert.equal(panel('clients').querySelector('h3').textContent,'Clients');
 	assert(panel('clients').button('30 / 60'));
+	const addressCell=()=>panel('clients').querySelector('tbody').firstChild.children[3];
+	assert.equal(addressCell().textContent,'2001:db8::ac');
+	statusOverride.devices[0].stations[0].ip='192.0.2.73';
+	await live.fn();
+	assert.equal(addressCell().firstChild.firstChild,'192.0.2.73');
+	assert.equal(addressCell().querySelector('small').textContent,'2001:db8::ac');
 	clientQuery.value='';
 	clientQuery.oninput();
 	panel('clients').button('30 / 60').click();
@@ -1314,7 +1332,7 @@ async function testRoaming(monitor) {
 	statusOverride.devices[0].stations[0].evidence='sample';
 	await live.fn();
 	assert(!panel('clients').button('5 GHz candidate'));
-	assert(panel('clients').textContent.includes('Observed moves · 1'));
+	assert(panel('clients').textContent.includes('Observed moves (1)'));
 	assert(panel('clients').textContent.includes('50 / 100'));
 	for (const rate of [99,77,55]) assert(!panel('clients').textContent.includes(rate+' / '+rate*2));
 	tab('overview').click();
@@ -1364,14 +1382,14 @@ async function testRoaming(monitor) {
 	assert.equal(card.firstChild.class,'pipit-ap-heading');
 	assert.equal(card.firstChild.firstChild.class,'pipit-device-icon');
 	assert.equal(card.querySelector('.pipit-ap-name').textContent,'Lobby');
-	assert.equal(card.querySelector('.pipit-ap-state').textContent,'Online · Clients 5');
-	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Offline · No live data');
+	assert.equal(card.querySelector('.pipit-ap-state').textContent,'Online, Clients 5');
+	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Offline, No live data');
 	const addresses=()=>panel('overview').querySelectorAll('.pipit-ap-card').map(n=>n.querySelector('.pipit-ap-ip')?.textContent);
 	assert.deepEqual(addresses(),['192.0.2.11','Last IP 192.0.2.12',undefined]);
 	statusOverride.devices[1].awaiting_discovery=true;
 	delete statusOverride.devices[1].source_ip;
 	await live.fn();
-	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Waiting for AP discovery · No live data');
+	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Waiting for AP discovery, No live data');
 	delete statusOverride.devices[1].awaiting_discovery;
 	statusOverride.devices[1].source_ip='192.0.2.12';
 	statusOverride.devices[0].source_ip='192.0.2.111';
@@ -1395,7 +1413,7 @@ async function testRoaming(monitor) {
 	statusOverride = {error:'No such file or directory'};
 	await live.fn();
 	assert(tree.textContent.includes('Controller disabled'));
-	assert(!tree.textContent.includes('Access points · 0'));
+	assert.equal(panel('aps').querySelector('h3').textContent,'Access points');
 	assert(!tree.textContent.includes('Technical details'));
 	assert(!panel('overview').textContent.includes('Lobby'));
 	assert.equal(matrix(),undefined);
@@ -1472,16 +1490,17 @@ async function testRoaming(monitor) {
 	const vlan = ()=>get('VLAN').combo;
 	assert.equal(networkReads,1);
 	assert.equal(vlan().getValue(),'0');
-	assert.equal(vlan().choices['0'],'0 · Untagged');
+	assert.equal(vlan().choices['0'],'0 (Untagged)');
 	assert.deepEqual(Object.keys(vlan().choices),['0','7','12','100','4094']);
-	assert.equal(vlan().choices['12'].textContent,'12 · guest (br-guest)');
-	assert.equal(vlan().choices['100'].textContent,'100 · lab (br-lab.100) / br-lan.100');
-	assert.equal(vlan().choices['7'].textContent,'7 · <b>lab</b>');
+	assert.equal(vlan().choices['12'].textContent,'12 guest (br-guest)');
+	assert.equal(vlan().choices['100'].textContent,'100 lab (br-lab.100) / br-lan.100');
+	assert.equal(vlan().choices['100'].querySelector('small').textContent,'lab (br-lab.100) / br-lan.100');
+	assert.equal(vlan().choices['7'].textContent,'7 <b>lab</b>');
 	assert.equal(vlan().choices['7'].querySelectorAll('b').length,0);
 	vlan().select(undefined);
 	keep();
 	assert(get('VLAN').focused && !dialogPanes()[2].hidden);
-	for (const invalid of ['-1','4095','3.5','100 · Lab']) {
+	for (const invalid of ['-1','4095','3.5','100 Lab']) {
 		vlan().manual.value=invalid;
 		assert.equal(vlan().manual.input(),'Use 0–4094.');
 		keep();
@@ -1520,7 +1539,7 @@ async function testRoaming(monitor) {
 	add('one');
 	data.devices[0].stations=stations;
 	for (const label of ['Allow only these clients','Decline new associations'])
-		assert.deepEqual(get(label).list.choices,{'02:00:00:00:00:ab':'02:00:00:00:00:ab · Laptop · 192.0.2.11'});
+		assert.deepEqual(get(label).list.choices,{'02:00:00:00:00:ab':'02:00:00:00:00:ab (Laptop, 192.0.2.11)'});
 	get('Weekly schedule (UTC)').checked=true;
 	modal.onchange();
 	const days=get('Start days').querySelectorAll('input');
@@ -1946,20 +1965,20 @@ async function testRoaming(monitor) {
 		const fallback = await Promise.race([view.render(),new Promise((_,reject)=>
 			setImmediate(()=>reject(new Error('Optional VLAN discovery blocked editing'))))]);
 		fallback.button('Add wireless network').click();
-		assert.deepEqual(vlan().choices,{0:'0 · Untagged'});
+		assert.deepEqual(vlan().choices,{0:'0 (Untagged)'});
 		get('Network name (SSID)').value='External';
 		get('Passphrase').value='fixture-only';
 		vlan().select('4094');
 		if (localNetwork===late) {
 			deliver({vlan:bridge('br0','123')});
 			await polls.at(-1).fn();
-			assert.deepEqual(vlan().choices,{0:'0 · Untagged'});
+			assert.deepEqual(vlan().choices,{0:'0 (Untagged)'});
 		}
 		keep();
 		assert.equal(view.editor.lists.rows().wlan.at(-1).vlan,'4094');
 		if (localNetwork===late) {
 			fallback.button('Add wireless network').click();
-			assert.equal(vlan().choices['123'].textContent,'123 · br0.123');
+			assert.equal(vlan().choices['123'].textContent,'123 br0.123');
 			modal.button('Dismiss').click();
 		}
 	}
@@ -1973,6 +1992,9 @@ async function testAPSetup() {
 		driver:'modern',profiles:[],stations:[],networks:[],apply_slots:{}});
 	const status=(devices,passive=false)=>({devices,discovery_only:passive,events:[],profiles:[],countries:[]});
 	const inventory=Array.from({length:12},(_,i)=>ap(i,false));
+	const literal='Studio '+middleDot+' West';
+	inventory[0].name=literal;
+	inventory[0].networks=[{slot:'radio1_wlan1',ssid:'Guest '+middleDot+' WLAN'}];
 	const peers=Array.from({length:11},(_,i)=>ap(20+i,true));
 	config.main.enabled='0';
 	for (admin of [true,false]) {
@@ -1985,6 +2007,8 @@ async function testAPSetup() {
 		const add=home.button('Add new AP'), review=node=>node.button('Review pending APs');
 		const settings=node=>node.button('Open controller settings');
 		const filter=list.querySelector('select'), search=list.querySelector('input');
+		assert.equal(search['aria-label'],'Search Access points');
+		assert.equal(filter['aria-label'],'Filter Access points');
 		const rows=()=>list.querySelector('tbody').children;
 		assert.equal(live.interval,10);
 		assert.equal(polls.length,start+1);
@@ -2001,6 +2025,10 @@ async function testAPSetup() {
 		};
 		assert(!home.hidden && !add.hidden && review(home).hidden);
 		assert.match(home.textContent,/Waiting for access points/);
+		const notice=[...home.walk()].find(n=>n.role==='status' && n.firstChild?.tag==='strong');
+		assert.equal(notice.role,'status');
+		assert.equal(notice.firstChild.textContent,'Controller running');
+		assert.equal(notice.children[1].textContent,'0 APs online, 0 clients, 0 discovery requests');
 		add.click();
 		assert.equal(modalTitle,'Add new AP');
 		const guide=modal, steps=guide.querySelector('ol').children;
@@ -2011,13 +2039,15 @@ async function testAPSetup() {
 		const img=steps[0].querySelector('img');
 		assert.equal(img.src,'/luci-static/resources/pipit/fit-switch.svg');
 		assert.match(img.alt,/set to FIT/);
-		assert.deepEqual([img.width,img.height],[224,96]);
+		assert.deepEqual([img.width,img.height],[168,72]);
+		assert.equal(img.parentNode.class,'pipit-fit-switch');
 		assert(!guide.button('Adopt AP') && review(guide).hidden);
 		assert(guide.button('Close').hasAttribute('data-modal-cancel'));
 		assert.equal(!!settings(guide),admin);
 		const closeCount=closes;
 		const first=review(guide);
-		await poll(status([peers[0]]));
+		await poll({...status([peers[0]]),counters:{discovery_requests:1}});
+		assert.equal(notice.children[1].textContent,'0 APs online, 0 clients, 1 discovery request');
 		assert.equal(modal,guide);
 		assert(!home.hidden && !review(home).hidden && !first.hidden);
 		assert.match(guide.textContent,/One AP is waiting for review/);
@@ -2040,9 +2070,17 @@ async function testAPSetup() {
 		// on discovery. Only an explicit shortcut opens page one of Pending.
 		const badge=E('span',{class:'badge'},['1']);
 		tab('aps').append(badge);
+		await poll(status([{...inventory[0],connected:true,stations:[{name:literal}]}]));
+		assert.equal(notice.children[1].textContent,'1 AP online, 1 client, 0 discovery requests');
 		await poll(status(inventory));
 		assert(review(home).hidden && !list.hidden && !home.textContent.includes('waiting for review'));
 		filter.value='offline';filter.onchange();
+		assert(home.textContent.includes(literal));
+		assert(home.textContent.includes(inventory[0].networks[0].ssid));
+		search.value=literal;search.oninput();
+		assert.equal(rows().length,1);
+		assert(rows()[0].textContent.includes(literal));
+		assert.equal(list.querySelector('h3').textContent,'Access points');
 		search.value='Fixture';search.oninput();
 		list.button('Next').click();
 		assert.equal(rows().length,2);
@@ -2130,11 +2168,24 @@ async function testAPSetup() {
 	assert(fs.readFileSync('tools/source-files','utf8').split('\n').includes(fileName));
 	assert.match(svg,/role="img" aria-labelledby="switch-title switch-detail"/);
 	assert.match(svg,/<title id="switch-title">.*set to FIT<\/title>/);
-	assert.match(svg,/<desc id="switch-detail">.*aligns with FIT/);
-	assert.match(svg,/<text .*?>FIT<\/text>[\s\S]*<text .*?>FAT<\/text>/);
-	assert.match(svg,/viewBox="0 0 224 96"/);
+	assert.match(svg,/<desc id="switch-detail">.*under FIT/);
+	assert.match(svg,/viewBox="0 0 168 72"/);
+	assert.match(svg,/text-anchor="middle"/);
+	const labels=[...svg.matchAll(/<text x="(\d+)" y="(\d+)">(FIT|FAT)<\/text>/g)];
+	assert.deepEqual(labels.map(m=>m[3]),['FIT','FAT']);
+	const rectangles=[...svg.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"[^>]*>/g)];
+	assert.equal(rectangles.length,2);
+	const [rail,slider]=rectangles;
+	assert.match(rail[0],/fill="none" stroke="currentColor"/);
+	assert.match(slider[0],/fill="currentColor"/);
+	assert(labels.every(m=>Number(m[2])<Number(rail[2])));
+	assert.equal(Number(slider[1])+Number(slider[3])/2,Number(labels[0][1]));
+	assert(Number(slider[1])+Number(slider[3])<Number(labels[1][1]));
+	assert(!/<(?:path|filter|linearGradient|radialGradient|pattern|style)\b|#[0-9a-f]{3,8}/i.test(svg));
 	const css=fs.readFileSync(resourceRoot+'pipit/dashboard.css','utf8');
-	assert.match(css,/\.pipit-setup-steps img\s*\{[^}]*max-inline-size:\s*100%;[^}]*block-size:\s*auto;/);
+	assert.match(css,/\.pipit-fit-switch\s*\{[^}]*inline-size:\s*min\(100%, 168px\);/);
+	assert.match(css,/\.pipit-fit-switch img\s*\{[^}]*inline-size:\s*100%;[^}]*block-size:\s*auto;/);
+	assert.match(css,/\.pipit-fit-switch\s*\{[^}]*background:\s*currentColor;[^}]*mask:\s*url\("fit-switch.svg"\)/);
 	assert.match(css,/\.pipit-setup-actions \.cbi-button\s*\{[^}]*white-space:\s*normal;/);
 	assert(!/\b(?:href|on\w+)=|url\(|<(?:script|image|foreignObject|use)\b/i.test(svg));
 }
@@ -2265,6 +2316,10 @@ async function testJournal() {
 	assert.deepEqual(sequences(),[3]);
 	field('Event category','between');
 	assert.deepEqual(sequences(),[2]);
+	const context=[...pane.querySelector('tbody').walk()].filter(e=>e.hasAttribute('data-event-label'));
+	assert.deepEqual(context.map(e=>e['data-event-label']),['Access point','Client']);
+	assert.equal(context[0].querySelector('small').textContent,'2.4 GHz WLAN 1 to 5 GHz WLAN 1');
+	assert.equal(context[1].textContent,'Phone');
 	pane.button('Details').click();
 	assert.match(modal.textContent,/Previous access pointHall/);
 	assert.match(modal.textContent,/does not confirm fast roaming/);

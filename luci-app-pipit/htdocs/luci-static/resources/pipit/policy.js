@@ -96,10 +96,10 @@ function allocation(rows, w, radio, devices) {
 	const choices = Array.from({length:limit}, (_,i) => 'radio'+radio+'_wlan'+(i+1));
 	const slot = fixed || choices.find(k => !used.has(k));
 	let error;
-	if (!limit) error = label + ' · ' + _('Unavailable on') + ' ' + limiting;
-	else if (!slot) error = label + ' · ' + _('No common free slot') + ' · ' + limiting + ' (' + limit + '/' + limit + ')';
-	else if (!choices.includes(slot)) error = slot + ' · ' + _('Unavailable on') + ' ' + limiting;
-	else if (used.has(slot)) error = slot + ' · ' + _('Already assigned') + ' · ' + used.get(slot);
+	if (!limit) error = _('Unavailable on') + ' ' + limiting + ' (' + label + ')';
+	else if (!slot) error = _('No common free slot') + ' (' + label + ', ' + limiting + ', ' + limit + '/' + limit + ')';
+	else if (!choices.includes(slot)) error = _('Unavailable on') + ' ' + limiting + ' (' + slot + ')';
+	else if (used.has(slot)) error = _('Already assigned') + ' (' + slot + ', ' + used.get(slot) + ')';
 	return {slot, error, uncertain, matched};
 }
 
@@ -145,7 +145,7 @@ function planRows(devices) {
 		else if (!a.connected) reason = _('Offline');
 		else if (legacy(a) || a.driver !== 'modern') reason = _('Driver does not apply radio overrides');
 		else if (!a.radios?.length) reason = _('No configured radios');
-		if (reason) { excluded.push(name(a)+' · '+reason); continue; }
+		if (reason) { excluded.push(name(a)+' ('+reason+')'); continue; }
 		for (const r of a.radios) {
 			if (![1,2].includes(r.radio)) continue;
 			const active = a.stations.filter(s => s.evidence !== 'left');

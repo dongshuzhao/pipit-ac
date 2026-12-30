@@ -30,11 +30,34 @@
 	margin-block-end: .75em;
 }
 
-.pipit-setup-steps img {
+.pipit-fit-switch {
 	display: block;
-	max-inline-size: 100%;
-	block-size: auto;
+	inline-size: min(100%, 168px);
 	margin-block-start: .5em;
+}
+
+.pipit-fit-switch img {
+	display: block;
+	inline-size: 100%;
+	block-size: auto;
+}
+
+/* Use the theme's text color. The image supplies the size, alt text and fallback. */
+@supports (mask: url("fit-switch.svg") center / contain no-repeat) or (-webkit-mask: url("fit-switch.svg") center / contain no-repeat) {
+	.pipit-fit-switch {
+		background: currentColor;
+		-webkit-mask: url("fit-switch.svg") center / contain no-repeat;
+		mask: url("fit-switch.svg") center / contain no-repeat;
+	}
+	.pipit-fit-switch img {
+		opacity: 0;
+	}
+	@media (forced-colors: active) {
+		.pipit-fit-switch {
+			forced-color-adjust: none;
+			color: CanvasText;
+		}
+	}
 }
 
 .pipit-setup-actions .cbi-button {
@@ -190,6 +213,7 @@
 	}
 	.pipit-events [data-event-label]::before {
 		content: attr(data-event-label);
+		margin-inline-end: .4em;
 	}
 }
 

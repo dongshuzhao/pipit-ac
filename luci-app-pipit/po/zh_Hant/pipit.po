@@ -123,14 +123,14 @@ msgstr "手動更新前，請核對裝置上的硬體版本並使用受支援的
 msgid "Request accepted"
 msgstr "請求已受理"
 
-msgid "Probe · no provisioning"
-msgstr "探測 · 不下發配置"
+msgid "Probe (no provisioning)"
+msgstr "探測（不下發配置）"
 
-msgid "Legacy · 2.4 GHz, 4 slots"
-msgstr "舊版 · 2.4 GHz，4 個插槽"
+msgid "Legacy (2.4 GHz, 4 slots)"
+msgstr "舊版（2.4 GHz，4 個插槽）"
 
-msgid "Modern · dual band"
-msgstr "現代 · 雙頻"
+msgid "Modern (dual band)"
+msgstr "現代（雙頻）"
 
 msgid "Controller mode"
 msgstr "控制器模式"
@@ -414,8 +414,8 @@ msgstr "存取點"
 msgid "Name / MAC"
 msgstr "名稱 / MAC"
 
-msgid "Band · configured channel · clients / limit"
-msgstr "頻段 · 配置頻道 · 用戶端數 / 上限"
+msgid "Band, configured channel and clients / limit"
+msgstr "頻段、設定頻道及用戶端數 / 上限"
 
 msgid "Profiles"
 msgstr "設定檔"
@@ -718,8 +718,8 @@ msgstr "設定檔"
 msgid "Selected APs must also belong to this profile."
 msgstr "所選 AP 還須屬於此設定檔。"
 
-msgid "0 · Untagged"
-msgstr "0 · 不打標籤"
+msgid "0 (Untagged)"
+msgstr "0（不打標籤）"
 
 msgid "VLAN ID (1–4094)"
 msgstr "VLAN ID（1–4094）"
@@ -736,8 +736,8 @@ msgstr "選擇 VLAN，或輸入 ID 後按 Enter 鍵。請確認 AP 上行連接�
 msgid "SSID client limit"
 msgstr "SSID 用戶端上限"
 
-msgid "0 · Device default. Legacy supports up to 16 clients."
-msgstr "0 · 裝置預設值。舊版 AP 最多支援 16 個用戶端。"
+msgid "Use 0 for the device default. Legacy supports up to 16 clients."
+msgstr "填 0 使用裝置預設值。舊版 AP 最多支援 16 個用戶端。"
 
 msgid "Stop broadcasting the network name (SSID). To connect, enter the exact name manually."
 msgstr "停止廣播網路名稱（SSID）。連線時需手動輸入正確的網路名稱。"
@@ -907,11 +907,20 @@ msgstr "無法讀取控制器狀態，請重新整理重試。"
 msgid "Controller running"
 msgstr "控制器執行中"
 
+msgid "AP online"
+msgstr "個 AP 線上"
+
 msgid "APs online"
 msgstr "個 AP 線上"
 
+msgid "client"
+msgstr "個用戶端"
+
 msgid "clients"
 msgstr "個用戶端"
+
+msgid "discovery request"
+msgstr "個發現請求"
 
 msgid "discovery requests"
 msgstr "個發現請求"
@@ -982,8 +991,8 @@ msgstr "無線拓撲"
 msgid "Lines show management relationships. Expand an AP to see networks and clients."
 msgstr "展開 AP 可檢視網路和用戶端。連線僅表示管理關係，實體上聯未知。"
 
-msgid "Green means at least one connected client. CH shows the configured channel. 0 = idle · — = unassigned · Offline = count unknown."
-msgstr "綠色表示至少有一個用戶端已連線。頻道為設定值。0 = 閒置 · — = 未分配 · 離線 = 數量未知。"
+msgid "Green means at least one client is connected. CH shows the configured channel. A zero means idle. A dash means unassigned. Offline counts are unknown."
+msgstr "綠色表示至少有一個用戶端已連線。頻道為設定值。閒置網路顯示 0，未分配的網路顯示橫線。離線時用戶端數未知。"
 
 msgid "No live data"
 msgstr "暫無即時資料"
@@ -1714,32 +1723,32 @@ msgstr "請另行確認目前版本。相關版本僅供參考。"
 msgid "Review the exact wired firmware before relying on these features."
 msgstr "請先確認此韌體版本在有線存取模式下的行為。"
 
-msgid "11k · RRM setting only. Check for a usable neighbor reply."
-msgstr "11k · 僅確認 RRM 設定途徑。請檢查鄰居報告回應是否可用。"
+msgid "Only the 11k RRM setting is known. Check for a usable neighbor reply."
+msgstr "僅確認了 11k 的 RRM 設定途徑。請檢查鄰居報告回應是否可用。"
 
-msgid "11k · Check that the neighbor reply includes the other AP."
-msgstr "11k · 請檢查鄰居報告回應是否包含另一個存取點。"
+msgid "For 11k, check that the neighbor reply includes the other AP."
+msgstr "請檢查 11k 鄰居報告回應是否包含另一個存取點。"
 
-msgid "11k · Setup unknown."
-msgstr "11k · 設定機制未知。"
+msgid "11k setup is unknown."
+msgstr "11k 的設定機制未知。"
 
-msgid "11v · Verify BTM responses on each WLAN."
-msgstr "11v · 請逐一確認各 WLAN 的 BTM 回應。"
+msgid "For 11v, verify BTM responses on each WLAN."
+msgstr "請逐一確認各 WLAN 的 11v BTM 回應。"
 
-msgid "11v · Check which BSS the AP considers primary."
-msgstr "11v · 請確認存取點將哪個 BSS 視為主要 BSS。"
+msgid "For 11v, check which BSS the AP considers primary."
+msgstr "請確認存取點在處理 11v 時將哪個 BSS 視為主要 BSS。"
 
-msgid "11v · Setup unknown."
-msgstr "11v · 設定機制未知。"
+msgid "11v setup is unknown."
+msgstr "11v 的設定機制未知。"
 
-msgid "11r · This firmware path ignores both enable and disable."
-msgstr "11r · 此韌體設定途徑會忽略啟用和停用要求。"
+msgid "This firmware path ignores both enable and disable requests for 11r."
+msgstr "此韌體設定途徑會忽略啟用和停用 11r 的要求。"
 
-msgid "11r · Any SAE mode or WPA1-only mode forces FT off. Verify the FT suite."
-msgstr "11r · 啟用 SAE 或僅使用 WPA1 時會強制關閉 FT。請確認 FT 套件。"
+msgid "Any SAE mode or WPA1-only mode forces 11r off. Verify the FT suite."
+msgstr "啟用 SAE 或僅使用 WPA1 時會強制關閉 11r。請確認 FT 套件。"
 
-msgid "11r · Setup unknown."
-msgstr "11r · 設定機制未知。"
+msgid "11r setup is unknown."
+msgstr "11r 的設定機制未知。"
 
 msgid "Probe has no managed WLANs."
 msgstr "探測模式不管理 WLAN。"
