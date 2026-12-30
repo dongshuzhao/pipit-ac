@@ -48,6 +48,38 @@ void ethernetPreflight() {
   edit([](auto &b){ b.slots[3].vlan = 10; }, "unknown_unused_slot");
   edit([](auto &b){ b.preserveUnused = false; }, "unknown_unused_slot");
 
+  // The inverse must remain legal for the same map after a session rotation.
+  // Vary the trusted evidence internally, outside the trace and draft schemas.
+  {
+    using namespace rehearsal;
+    const auto next = project(base, {{2, {Mode::Access, 100}}});
+    Reading current{base, inventory, 20};
+    current.base.slots = next.slots;
+    current.base.observed = 11;
+    ++current.base.owner.session;
+    checkRestore(current.base.owner, current, next, base);
+    auto veto = [&](auto mutate, const string &reason) {
+      auto sample = current;
+      mutate(sample);
+      try {
+        checkRestore(sample.base.owner, sample, next, base);
+      } catch (const runtime_error &e) {
+        require(e.what() == reason, "incorrect Ethernet restore veto");
+        return;
+      }
+      throw runtime_error("unsafe Ethernet restore");
+    };
+    veto([](auto &r){ r.base.owner.instance = "replacement"; }, "target_changed");
+    veto([&](auto &r){ r.base.owner.profile = &changed; }, "target_changed");
+    veto([](auto &r){ swap(r.base.jacks[0].slot, r.base.jacks[1].slot); }, "mapping_changed");
+    veto([](auto &r){ r.base.jacks[1].front = false; }, "mapping_changed");
+    veto([](auto &r){ r.base.jacks[1].access = false; }, "mapping_changed");
+    veto([](auto &r){ r.base.preserveUnused = false; }, "mapping_changed");
+    veto([](auto &r){ r.base.slots[0].vlan = 77; }, "map_conflict");
+    veto([](auto &r){ r.inventory["conflict"] = true; }, "check_inventory");
+    veto([](auto &r){ r.now = 42; }, "stale_baseline");
+  }
+
   // Three jacks still require the entire four-slot baseline.
   auto three = test;
   three.count = 3;

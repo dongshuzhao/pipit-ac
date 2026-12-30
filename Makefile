@@ -29,14 +29,17 @@ test: $(BIN) test-roaming test-ports
 source:
 	tools/source.sh
 
-# In-memory roaming scenario and optional recovery and churn matrices.
-.PHONY: test-recovery test-churn test-roaming test-ports
-$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/ethernet.hpp tests/memory-peer.hpp tests/roaming.hpp $(wildcard $(SRC)/*.hpp)
+# Offline Ethernet and roaming scenarios and optional recovery and churn matrices.
+.PHONY: test-recovery test-churn test-roaming test-ports test-port-recovery
+$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/ethernet.hpp tests/memory-peer.hpp tests/roaming.hpp tools/port-rehearsal.hpp $(wildcard $(SRC)/*.hpp)
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) -I$(SRC) -I$(SRC)/vendor -std=c++17 $(CXXFLAGS) -O0 -ffunction-sections -fdata-sections $< -o $@ $(LDFLAGS) -Wl,--gc-sections $(LDLIBS)
 
-test-ports: $(BIN)-recovery $(BIN)
+test-port-recovery: $(BIN)-recovery
 	timeout -k 5s 30s $(RUNNER) $< --ports
+	timeout -k 5s 60s node tests/port-recovery.js $(RUNNER) $<
+
+test-ports: $(BIN) test-port-recovery
 	timeout -k 5s 60s node tests/ports.js $(RUNNER) $(BIN)
 
 test-recovery test-churn: $(BIN)-recovery

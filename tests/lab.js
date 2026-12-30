@@ -900,6 +900,20 @@ try {
     {values:{first:{'.type':'ethernet_port',...draft,jack:'1',vlan:'100'}}});
   assert.equal(run(['port-example',secret]).status,1);
   assert.equal(run(['port-example','json',secret]).status,1);
+  for (const format of ['json','uci']) {
+    const blocked=JSON.parse(run(['port-rehearsal',format,'blocked']).stdout);
+    assert.equal(blocked.synthetic,true);
+    assert.deepEqual(blocked.draft,JSON.parse(run(['port-example',format]).stdout));
+    assert(!blocked.change && !blocked.restore);
+    const trace=JSON.parse(run(['port-rehearsal',format,'rejoin']).stdout);
+    assert.deepEqual(trace.before.slots,[20,'default','unused','unused']);
+    assert.equal(trace.change.reply,'lost');
+    assert(trace.before.now<trace.change.rejoin && trace.change.rejoin<trace.change.readback.observed);
+    assert.equal(trace.change.readback.session,2);
+    assert.deepEqual(trace.restore.readback.slots,trace.before.slots);
+  }
+  assert.equal(run(['port-rehearsal','json',secret]).status,1);
+  assert.equal(run(['port-rehearsal',secret,'one']).status,1);
   testPreflight();
   testSharedScope();
   require("./lab-air")(dir,run);

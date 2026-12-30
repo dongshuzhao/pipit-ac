@@ -155,6 +155,7 @@ tests/memory-peer.hpp
 tests/metrics.cpp
 tests/native.js
 tests/openwrt-init.sh
+tests/port-recovery.js
 tests/ports.js
 tests/recovery.cpp
 tests/roaming.hpp
@@ -180,6 +181,7 @@ tools/lab-sim.js
 tools/lab-xap.js
 tools/lab.js
 tools/package-static.sh
+tools/port-rehearsal.hpp
 tools/source-files
 tools/source.sh
 tools/static-licenses/musl.txt

@@ -10,6 +10,9 @@ enum class Mode { Unknown, Default, Access, Unused };
 struct Setting {
   Mode mode = Mode::Unknown;
   unsigned vlan = 0;
+  bool operator==(const Setting &other) const {
+    return mode == other.mode && vlan == other.vlan;
+  }
   bool valid() const {
     return mode == Mode::Default ? vlan == 0 :
            mode == Mode::Access && vlan >= 1 && vlan <= 4094;
@@ -23,20 +26,24 @@ struct Setting {
 using Edits = map<unsigned, Setting>;
 constexpr size_t draftLimit = 8192;
 
-// Native standalone sections use integers. UCI exports use decimal strings.
 // Bound depth and reject duplicate JSON keys before the DOM can replace them.
-Edits parse(const string &target, const string &input) {
-  require(!target.empty() && target.size() <= 32 && input.size() <= draftLimit &&
-          input.find('\0') == string::npos, "invalid_draft");
+J document(const string &input, size_t limit, int maxDepth) {
+  require(input.size() <= limit && input.find('\0') == string::npos, "invalid_draft");
   vector<set<string>> keys;
-  J rows = J::parse(input, [&](int depth, J::parse_event_t event, J &value) {
-    require(depth <= 5, "invalid_draft");
+  return J::parse(input, [&](int depth, J::parse_event_t event, J &value) {
+    require(depth <= maxDepth, "invalid_draft");
     if (event == J::parse_event_t::object_start) keys.emplace_back();
     if (event == J::parse_event_t::key)
       require(keys.back().insert(value.get<string>()).second, "duplicate_key");
     if (event == J::parse_event_t::object_end) keys.pop_back();
     return true;
   });
+}
+
+// Native standalone sections use integers. UCI exports use decimal strings.
+Edits parse(const string &target, const string &input) {
+  require(!target.empty() && target.size() <= 32, "invalid_draft");
+  const J rows = document(input, draftLimit, 5);
   const bool uci = rows.is_object();
   if (uci)
     require(rows.size() == 1 && rows.contains("values") && rows["values"].is_object(), "invalid_draft");
@@ -87,6 +94,10 @@ struct Binding {
 struct Jack {
   unsigned number, slot;
   bool front, access, clear;
+  bool operator==(const Jack &other) const {
+    return number == other.number && slot == other.slot && front == other.front &&
+           access == other.access && clear == other.clear;
+  }
 };
 struct Baseline {
   Binding owner;
@@ -153,7 +164,7 @@ J plan(const Binding &current, const J &inventory, const Baseline *base,
     const auto it = edits.find(jack.number);
     const auto &after = it == edits.end() ? before : it->second;
     require(after.valid(), "invalid_mode");
-    if (before.mode != after.mode || before.vlan != after.vlan) {
+    if (!(before == after)) {
       if (after.mode == Mode::Default) require(jack.clear, "clear_unverified");
       else require(jack.access, "access_unverified");
       changes.push_back(jack.number);
@@ -195,7 +206,7 @@ J preview(const Binding &current, const J &inventory, const Baseline *base, long
 bool isExample(const string &name) {
   return name == "example-one" || name == "example-panel" || name == "example-four";
 }
-J example(const string &name, const string &input) {
+Baseline exampleBaseline(const string &name) {
   require(isExample(name), "Unknown port example");
   static const PortProfile one{"example-one", "demo", "fixture", 0, 1, 48, false},
       panel{"example-panel", "demo", "fixture", 0, 2, 67, false},
@@ -216,7 +227,12 @@ J example(const string &name, const string &input) {
                   {3, 4, true, false, false}, {4, 3, true, true, false}};
     base.slots = {{Mode::Access, 20}, lan, {Mode::Access, 40}, lan};
   }
-  J result = preview(binding, ethernetPorts(p->count, nullptr, p->count, false), &base, 2, input);
+  return base;
+}
+J example(const string &name, const string &input) {
+  const auto base = exampleBaseline(name);
+  const auto count = base.owner.profile->count;
+  J result = preview(base.owner, ethernetPorts(count, nullptr, count, false), &base, 2, input);
   result["synthetic"] = true;
   return result;
 }

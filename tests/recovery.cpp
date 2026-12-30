@@ -3,6 +3,7 @@
 // Only churn mode uses loopback sockets. No host clock or live state changes.
 #include "memory-peer.hpp"
 #include "churn.hpp"
+#include "../tools/port-rehearsal.hpp"
 
 namespace {
 const string id = "02:00:00:00:00:01";
@@ -1690,6 +1691,10 @@ void journalHistory(const string &path) {
 
 int main(int argc, char **argv) {
   try {
+    if (argc == 2 && string(argv[1]) == "--rehearse-ports") {
+      cout << ethernet::rehearsal::readFixture(cin).dump() << endl;
+      return 0;
+    }
     if (argc == 2 && string(argv[1]) == "--ports") {
       ethernetPreflight();
       return 0;

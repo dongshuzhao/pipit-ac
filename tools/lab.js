@@ -1122,14 +1122,37 @@ function roamingResult(input, model) {
     advertisement:null,action:null,outcome:null};
 }
 
+function portDraft(format,ap,jack) {
+  const type='ethernet_port', mode='access';
+  if (format==='json') return [{type,ap,jack,mode,vlan:100}];
+  if (format==='uci') return {values:{first:{'.type':type,ap,jack:String(jack),mode,vlan:'100'}}};
+  throw Error();
+}
+
+// Explicit invented full-slot observations. The C++ runner alone decides
+// eligibility and compares them. No predicted value fills a readback.
+function portRehearsal(format,scenario) {
+  if (!['one','panel','blocked','rejoin','conflict'].includes(scenario)) throw Error();
+  const one=scenario==='one', rejoin=scenario==='rejoin';
+  const target=one?'example-one':'example-panel', join=one?1:2;
+  const draft=portDraft(format,target,one || scenario==='blocked'?1:2);
+  const read=(time,session,slots)=>({target,session,join,observed:time,now:time,slots});
+  const trace={synthetic:true,target,draft,
+    before:read(2,1,one?[10]:[20,'default','unused','unused'])};
+  if (scenario==='blocked') return trace;
+  const session=rejoin?2:1;
+  trace.change={reply:rejoin?'lost':'accepted',...(rejoin?{rejoin:3}:{}),
+    readback:read(4,session,one?[100]:[100,scenario==='conflict'?77:'default','unused','unused'])};
+  trace.restore={reply:'accepted',readback:read(6,session,one?[10]:[20,'default','unused','unused'])};
+  return trace;
+}
+
 async function main([cmd, arg, option, ...extra]) {
   if (extra.length) throw Error();
-  // Emit intent only. The C++ planner owns the independent example map.
-  if (cmd==='port-example' && ['json','uci'].includes(arg) && !option) {
-    const type='ethernet_port', ap='example-panel', mode='access';
-    return console.log(JSON.stringify(arg==='json' ? [{type,ap,jack:1,mode,vlan:100}] :
-      {values:{first:{'.type':type,ap,jack:'1',mode,vlan:'100'}}}));
-  }
+  if (cmd==='port-example' && !option)
+    return console.log(JSON.stringify(portDraft(arg,'example-panel',1)));
+  if (cmd==='port-rehearsal')
+    return console.log(JSON.stringify(portRehearsal(arg,option)));
   if (cmd==='roam-profiles')
     return console.log(JSON.stringify(require('./lab-profiles').describe(arg,option),null,2));
   const knownController=['r488','r5010'].includes(arg);
@@ -1207,7 +1230,7 @@ async function main([cmd, arg, option, ...extra]) {
   throw Error();
 }
 if (require.main === module) main(process.argv.slice(2)).catch(() => {
-  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD, shared or reconcile) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | port-example (json or uci) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
+  console.error('Usage: node tools/lab.js journal < events.json | snapshot < status.json | watch HOST [1-3600] | pcap FILE | roam-air FILE | moves FILE | simulate | reconcile-plan | balance-plan | roam-plan | roam-control r5010 [BUILD] < inner.tlv | roam-join r5010 < outer.tlv | roam-scope r5010 < status.json | roam-profiles [BUILD [OTHER]] | roam-setup r5010 XAP_BUILD < synthetic.json | roam-restore r5010 (XAP_BUILD, shared or reconcile) < synthetic.json | roam-reply XAP_BUILD < synthetic.json | roam-btm r5010 BUILD < synthetic.json | roam-station XAP_BUILD < synthetic.json | roam-prepare [BUILD] < synthetic.json | roam-trigger MODEL < inner.tlv (r488 or r5010) | roam-result MODEL < inner.tlv (r488 or r5010) | port-example (json or uci) | port-rehearsal (json or uci) (one, panel, blocked, rejoin or conflict) | iptv-plan | replace-plan [NEW_DIR] | image-check IMAGE REFERENCE < status.json');
   console.error('Check arguments, status, reference, uninterrupted event file (16 MiB) or Ethernet classic pcap (64 MiB).');
   process.exitCode = 1;
 });

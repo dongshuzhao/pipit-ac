@@ -234,6 +234,37 @@ Use `node tests/view.js build/pipit-ac` to exercise the [LuCI workflow](openwrt.
 
 In a separately authorized E01 session, compare the model, revision, build, Join count and physical front jacks. Record the missing jack-to-slot mapping, observed roles, current configuration and any ambiguity separately for each build. Expect a read-only inventory on all current APs. No preview can validate an uplink tag, forwarding or isolation.
 
+### Ethernet change and recovery rehearsal
+
+Run E46 in a full source checkout. Only the host test executable accepts these synthetic traces. The installed controller and LuCI remain read-only for real ports.
+
+```sh
+make -j1 test-port-recovery
+node tools/lab.js port-rehearsal json one     | build/pipit-ac-recovery --rehearse-ports
+node tools/lab.js port-rehearsal uci  panel   | build/pipit-ac-recovery --rehearse-ports
+node tools/lab.js port-rehearsal json blocked | build/pipit-ac-recovery --rehearse-ports
+node tools/lab.js port-rehearsal uci  rejoin  | build/pipit-ac-recovery --rehearse-ports
+node tools/lab.js port-rehearsal json conflict | build/pipit-ac-recovery --rehearse-ports
+```
+
+Both formats use the E45 planner and give the same results. Each trace allows at most one simulated change and one simulated restore. Check `state`, `phase` and the separate `change` and `restore` results. All examples report `synthetic: true`, `delivery: "none"` and unknown device verification and forwarding.
+
+| Example | Expected result |
+| --- | --- |
+| `one` | Subtype 48. Jack 1 goes from VLAN 10 to 100 and back. Expect `restored`. |
+| `panel` | Subtype 67. Jack 2 goes from VLAN 20 to 100 and back. Jack 1 stays on Default LAN. Slots 3 and 4 remain unused. Expect `restored`. |
+| `blocked` | The E45 preview for jack 1 remains valid. Returning to Default LAN would require an unverified clear. Expect `blocked` at `inverse` with `clear_unverified` and both simulations off. |
+| `rejoin` | The change reply is lost. A fresh read in session 2 matches the requested map. Only then can the inverse proceed. Another full read in session 2 confirms the original map. |
+| `conflict` | The change is acknowledged but the omitted jack also changed. Expect `unresolved` with `map_conflict` and no simulated restore. |
+
+To vary an example, edit only the invented trace (16 KiB maximum). The target selects a fixed example build, jack map and roles. The `draft` carries intent alone. Supply an independent `before` matching the complete example baseline. Each simulated step has a `reply` (`accepted`, `rejected` or `lost`) and a separate `readback`. Each read supplies the target, session, Join count, observation time, decision time and every logical slot in slot order. Integers 1–4094 mean access VLANs. The markers `default` and `unused` have no wire value. VLAN 1 remains distinct from Default LAN.
+
+Times are synthetic seconds within one day. The example starts in session 1 at second 1. Each `observed` must follow the previous decision and be at most 30 seconds old at `now`. An optional `rejoin` time between a simulated operation and its read advances the session and invalidates all older samples. The next observation must follow that time and match the new session. Recheck identity, inventory, mapping, roles and the full inverse at the change decision and again on the fresh requested map before restore.
+
+No reply substitutes for a read. An unchanged draft stops at `no_change`. An original map after the change stops at `original` without a restore. A missing, stale, partial or conflicting result leaves the outcome unresolved. After restore, only a complete match to the original gives `restored`. A complete match to the requested map means `still_changed`. There is no retry.
+
+**Remaining bench evidence.** For each exact model, revision and build under separate authorization, establish physical front-jack order, slot mapping, roles, preservation of unused slots and Default LAN clearing independently. Exclude uplink and management. Keep [AP306I V3's Join Response gate](protocol.md#ethernet-access-vlan-preview) separate from AP Join reports. Require independent full-map reads before and after a change, after restart or rejoin and after rollback, including recovery from a lost or failed reply. Verify bidirectional untagged jack traffic with the correct 802.1Q tag on the uplink, isolation from other VLANs, coexistence with tagged SSIDs, continuous management access and restoration of the original forwarding on every jack. Keep these hardware results separate from E46.
+
 ### Discovery and radio profile fixtures
 
 Run `make -j1 test` for generated element 81 reports, the controller preview and LuCI checks. The [model comparison](compatibility.md#protocol-findings-by-model) covers two XAP3000GI editions, XAP1800GI V1, XAP1807GC V1 and AP1200GI V3. For AP1200GI expect a client limit warning of 100 against 32 on 2.4 GHz and a radio warning of 128 against 50 on 5 GHz. An absent feature stays unknown. Check that the additional TX scale is separate. The element 118 advisory requires a matching build and disappears on a conflicting AP report or a different revision.
