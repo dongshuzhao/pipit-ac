@@ -45,6 +45,40 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  sanitizers:
+    name: Sanitizers (x86-64)
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BIN: build/sanitized
+      CXXFLAGS: -O0 -g1 -Wall -Wextra -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libssl-dev liblzma-dev
+      - name: Build instrumented controller and fixtures
+        run: make -j1 "$BIN" "$BIN-recovery"
+      - name: Run native, recovery and churn tests
+        run: |
+          export ASAN_OPTIONS="detect_leaks=1:log_path=$RUNNER_TEMP/pipit-san"
+          export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$RUNNER_TEMP/pipit-san"
+          make -j1 test test-recovery test-churn
+      # Some negative tests capture stderr and expect a nonzero child exit.
+      - name: Fail on sanitizer reports from any process
+        if: always()
+        run: |
+          shopt -s nullglob
+          reports=("$RUNNER_TEMP"/pipit-san.*)
+          if (( ${#reports[@]} )); then
+            cat "${reports[@]}"
+            exit 1
+          fi
+
   linux:
     needs: source
     strategy:
@@ -137,7 +171,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [source, linux, openwrt]
+    needs: [source, sanitizers, linux, openwrt]
     if: github.event_name == 'push' && github.ref_type == 'tag' && vars.PIPIT_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

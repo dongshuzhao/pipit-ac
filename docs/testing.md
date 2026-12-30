@@ -9,6 +9,19 @@
 | Analyze a saved capture | Run `node tools/lab.js pcap "$PCAP"` locally. See [capture requirements](#optional-packet-evidence). |
 | Share results | Read the [fictional example](reports/example.md) or the [stock AP observations](reports/tl-xap1800gi-poe.md), then [submit a run](#submit-a-run). |
 
+## Native sanitizers
+
+The x86-64 Linux CI job builds separate, dynamically linked test executables with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. The packaged binaries keep their usual flags. To reproduce the checks on Linux, follow the [native prerequisites](build.md#native-linux), use GCC with its sanitizer runtimes and keep UDP 5246 free on loopback.
+
+```sh
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  make -j1 BIN=build/sanitized \
+  CXXFLAGS='-O0 -g1 -Wall -Wextra -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all' \
+  test test-recovery test-churn
+```
+
+CI also collects reports from child processes so an expected command failure cannot hide a sanitizer finding. Use the ordinary [memory workload](#metric-rich-status-measurements) for memory measurements because instrumentation changes allocation sizes and timing.
+
 ## Testing with an AI assistant
 
 Open the repository or extracted lab kit at its root. If your assistant does not load [AGENTS.md](../AGENTS.md) automatically, ask it to read that file first. Choose one prompt. Supply paths and the lab SSH alias in your local environment. Keep credentials out of prompts.
@@ -594,7 +607,7 @@ Keep fault injection inside the disposable loopback fixture in `tests/native.js`
 
 ### Address rotation and session ownership
 
-Run `make -j1 test-churn` in a disposable Linux environment with IPv4 and IPv6 loopback. The test binds ephemeral AP sockets only on loopback. It feeds synthetic discovery and encrypted datagrams directly to the controller packet handler. OpenSSL drives both ends and the fixture reads controller replies from loopback. This optional manual CI target shares the recovery executable and has its own 120-second execution limit.
+Run `make -j1 test-churn` in a disposable Linux environment with IPv4 and IPv6 loopback. The test binds ephemeral AP sockets only on loopback. It feeds synthetic discovery and encrypted datagrams directly to the controller packet handler. OpenSSL drives both ends and the fixture reads controller replies from loopback. This target shares the recovery executable and has its own 120-second execution limit.
 
 - Restore three adopted boards with stale addresses. Reject an unsolicited ClientHello, ambiguous discovery including a pending board and an expired address.
 - Rotate three boards over two IPv4 endpoints and one IPv6 endpoint for six rounds. Offer both families to one board, start a cookie challenge on the alternate route, then establish on the other family. Replay first flights on the original port, another port and the alternate route. Inject delayed encrypted data from the previous occupant of a reused endpoint.
@@ -804,7 +817,7 @@ For an incident on authorized hardware, record `recent_unsaved_deletes` from a s
 
 ### Queue interruption matrix
 
-Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. This optional C++17 target runs in manual Linux CI builds. Default push and pull request tests stay unchanged. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.
+Run `make -j1 test-recovery` on Linux with the controller build dependencies and `timeout`. The [sanitizer job](#native-sanitizers) runs recovery and churn on each push and pull request. Manual runs also exercise both on the two Linux build architectures without instrumentation. Execution is limited to 120 seconds after compilation. The target creates a disposable state directory. For cross builds use the same compiler, flags and `RUNNER` as the native simulation.
 
 The fixture uses the production controller, configuration merge, DTLS session, provisioning queue, acknowledgement parser, retry logic and state serializer. It inspects outgoing commands before encryption, injects synthetic control replies and discards datagrams without opening a network socket. The controller is reconstructed from its saved file without a shutdown save. The separate native test covers process termination and UDP loopback.
 
