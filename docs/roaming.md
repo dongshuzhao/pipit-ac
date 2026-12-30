@@ -1453,7 +1453,26 @@ The AP reader parses 20 octets and four words. The handler copies fields 0–19 
 
 The first unconfirmed step after an observed AP apply is **installation on each radio**. Each needs its own allocated configuration. The caller ignores both results and the 87 registration has no return builder or serializer. A local settings display, a repeated request and a configuration acknowledgement cannot establish either effective copy. A later statistics update can also resend the cached settings through the same writer.
 
-**Limit of suppression.** Effective zero skips both periodic trigger branches. The later dispatch of an already admitted request rechecks measurement eligibility without rereading the mask. A separate local event path can also call the Beacon Measurement Request helper on either radio. Its upstream trigger in ordinary wired FIT operation remains unverified. Do not assume all solicitation sources are disabled. Copying the mask leaves the BTM countdown and fresh report marker intact. A report in flight can still reach the [fresh report decision](#fresh-report-handling-on-both-radios).
+**Limit of suppression.** Effective zero skips both periodic trigger branches. The later dispatch of an already admitted request rechecks measurement eligibility without rereading the mask. A [separate local request](#local-measurement-events-in-wired-fit-mode) has no confirmed source in ordinary wired FIT operation. Copying the mask leaves the BTM countdown and fresh report marker intact. A report in flight can still reach the [fresh report decision](#fresh-report-handling-on-both-radios).
+
+### Local measurement events in wired FIT mode
+
+**A new local solicitation after refusal remains unverified on both bands.** This static trace covers only **TL-AP1200GI-PoE V3.0 1.0.4 Build 20200812 Rel.43255**. Assume the same associated station, a retained 89 selection, independently confirmed zero trigger masks, k and v enabled and removal off. None of these establishes a local event. The radio workers check the AP's system mode. The mode initializer and change handler identify zero as FIT. This test is separate from the [report routing flag](#can-r5010-keep-a-fresh-report-from-restarting-btm), Join capabilities and element 87.
+
+The local dispatcher checks the message framing and selects a handler by event type. The numbers below are internal dispatch values only. The two radio writers pass through the event type and identify the radio and BSS. The scan of 13 direct calls to each writer found these distinctions.
+
+| Event | 2.4 GHz producer | 5 GHz producer | Dispatch and request decision |
+| --- | --- | --- | --- |
+| Signal change (170) | FIT skips both signal history notification sites in the station worker. | The FIT branch also jumps past both sites. | Requires an enabled BSS slot, active steering service and valid station and interface state. The service records direction and tests local steering eligibility and targets. Neither FIT worker reaches this producer. |
+| Activity (171) | The inactivity timer exits in FIT. A receive path clears the inactive flag. A transition with activity reporting enabled can announce **active**. | The timer exits in FIT. No corresponding receive call was found. | An enabled slot, active service and local record allow the activity update. Active returns before the request decision. Inactive needs a stored direction. With unchanged station flags its eligibility check rejects the pair of flags required for the measurement branch. |
+| Direct request (173) | No producer identified. | No producer identified. | The handler can call the request helper for the supplied radio and BSS. **The first missing link is an ordinary FIT producer of this event.** |
+| FIT collection (174) | Separate collection path. | Separate collection path. | Dispatches to collection. It cannot stand in for the direct event. |
+
+**If the direct event independently reaches the handler**, the service looks up or creates a local station record. Failure or a nonzero steering state stops here. State zero admits the helper call. A stored radio list and the BTM countdown do not give this state. On return the caller writes local state 4 and attempts to register a timer even if the handoff failed. A separate diagnostic caller also provides no evidence of ordinary event production.
+
+Both radio dispatchers need delivery to the appropriate interface and radio context. Each passes the measurement request to the same sender as [periodic dispatch](#when-can-ap1200gi-solicit-another-measurement) without testing the periodic mask or BTM countdown here. Each sender needs its own station lookup and management buffer. It attempts dialog token storage before management submission. The state write proves neither submission nor delivery.
+
+**E42 inference.** Even with a verified zero mask, a later request could be periodic work admitted earlier. A report already in flight can reach the [fresh report decision](#fresh-report-handling-on-both-radios) without a new solicitation. Neither observation establishes a new local producer. A callable handler cannot establish a retry after refusal or guarantee a voluntary stop. [Compare the paths offline](#replay-a-local-measurement-event) and leave live steering disabled.
 
 ### Can R5010 keep a fresh report from restarting BTM?
 
@@ -1616,6 +1635,21 @@ Read `control` independently of the BTM stage. Both `savedAfter` values are 0. T
 ```
 
 Try radio 1 and 2. At `measure` expect `no_trigger`, no new measurement sender and both counters at 2. The independently supplied report and local submission reload BTM to 3. Replace the final two events with `"no_report"` to keep BTM at 2. Stop at `measure` and remove the selected radio sample to check an unknown decision. No observation of a client response, new AC selection, movement or continued service follows from these predictions.
+
+### Replay a local measurement event
+
+Use the [report in flight fixture](#compare-ap1200gi-trigger-settings) with both effective masks zero. Keep the events through `measure`. Replace the final `report` and `"submitted"` with **one** of these synthetic `local_measure` objects. Try both radio 1 and radio 2.
+
+| Object | Expected `localMeasurement` |
+| --- | --- |
+| `{"event":"local_measure","source":"signal"}` or use `"inactivity"` | `producer: "fit_skipped"`, ineligible. |
+| `{"event":"local_measure","source":"receive","wasInactive":true,"activityEnabled":true}` | Radio 1 gives `active_only`, ineligible. Clear the old inactive bit for `unchanged` or disable activity reporting for `disabled`. Radio 2 leaves the producer and eligibility unknown. |
+| `{"event":"local_measure","source":"direct"}` | Unknown producer, dispatch, eligibility and sender. Add `"dispatched":false` only for a confirmed block before handler entry. |
+| `{"event":"local_measure","source":"direct","dispatched":true,"record":"zero","delivered":true,"radioStation":true,"buffer":true}` | Conditional on independently supplied dispatch and successful gates, expect `eligible: true`, `stateWritten: 4` and `sender: "submitted"`. The producer remains unknown. |
+
+For the direct case `record` describes the service lookup or creation. Use `failed` or `nonzero` to stop before the helper. With `zero`, set `delivered`, `radioStation` or `buffer` false in turn for `handoff_failed`, `no_station` or `buffer_failed`. Each still predicts the state write on return. Omit any of these gates for an unresolved sender. Never supply an identifier.
+
+This check can run while BTM is pending or after the disabled removal check, before a fresh report. It consumes no worker visit. In the example the periodic result stays `no_trigger`, both counts stay at 2 and the list stays available. Restore the final two events **after** the local check to rehearse an independently processed report and BTM reload. Neither `observedRequest` nor `matchedReport` in `localMeasurement` is inferred. Verify actual frames, attribution, subsequent steering and service separately.
 
 ## Passive management-frame analyzer
 

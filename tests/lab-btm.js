@@ -7,6 +7,62 @@ const ap1200='ap1200gi-v3-20200812';
 const encode=p=>Buffer.from(JSON.stringify(p));
 const bad={status:'unsupported'};
 
+const direct={event:'local_measure',source:'direct'};
+const dispatched={...direct,dispatched:true,record:'zero',delivered:true,radioStation:true,buffer:true};
+
+function ap1200LocalTests(steps,radio,visit,report,policy) {
+  const idle=steps(visit);
+  assert.equal(idle.control.bothRadiosMatchGoal,true);
+  assert.equal(idle.measurement.decision,'no_trigger');
+  assert.equal(idle.measurement.retained,true);
+  assert.equal(idle.localMeasurement,undefined);
+  const check=e=>steps(visit,e).localMeasurement;
+  const unknown={source:'direct',producer:null,dispatched:null,eligible:null,stateWritten:null,
+    sender:null,observedRequest:null,matchedReport:null};
+  for (const source of ['signal','inactivity'])
+    assert.deepEqual(check({event:'local_measure',source}),
+      {...unknown,source,producer:'fit_skipped',eligible:false});
+  const rx={event:'local_measure',source:'receive',wasInactive:true,activityEnabled:true};
+  const active={...unknown,source:'receive'};
+  if (radio===1) {
+    for (const [patch,producer] of [[{},'active_only'],[{wasInactive:false},'unchanged'],
+      [{activityEnabled:false},'disabled'],[{wasInactive:null},null],[{activityEnabled:null},null]])
+      assert.deepEqual(check({...rx,...patch}),{...active,producer,eligible:false});
+  } else assert.deepEqual(check(rx),active);
+
+  // Selection, refusal and an available station cannot establish dispatch.
+  assert.deepEqual(check(direct),unknown);
+  assert.deepEqual(check({...dispatched,dispatched:null}),unknown);
+  assert.deepEqual(check({...direct,dispatched:false}),{...unknown,dispatched:false,eligible:false});
+  const entered={...unknown,dispatched:true};
+  assert.deepEqual(check({...direct,dispatched:true}),entered);
+  for (const record of ['failed','nonzero'])
+    assert.deepEqual(check({...direct,dispatched:true,record}),{...entered,eligible:false});
+  // A write of 4 cannot distinguish handoff failure from submission.
+  const eligible={...entered,eligible:true,stateWritten:4};
+  for (const key of ['delivered','radioStation','buffer'])
+    assert.deepEqual(check({...dispatched,[key]:null}),eligible);
+  for (const [key,sender] of [['delivered','handoff_failed'],['radioStation','no_station'],
+    ['buffer','buffer_failed']])
+    assert.deepEqual(check({...dispatched,[key]:false}),{...eligible,sender});
+  const submitted={...eligible,sender:'submitted'};
+  assert.deepEqual(steps(visit,dispatched),{...idle,localMeasurement:submitted});
+  const expired=steps(visit,'pass',policy);
+  assert.deepEqual(steps(visit,'pass',policy,dispatched),{...expired,localMeasurement:submitted});
+  // Existing work can still reach collection or the fresh marker regardless
+  // of the local event. Neither history attributes a report to this sender.
+  const held={...visit,remaining:3};
+  assert.deepEqual(steps(held,dispatched,'no_report'),{...steps(held,'no_report'),localMeasurement:submitted});
+  const due=['no_report','no_report','row_copied'];
+  assert.deepEqual(steps(held,dispatched,...due),{...steps(held,...due),localMeasurement:submitted});
+  const restarted=steps(held,report,'submitted');
+  assert.equal(restarted.countdown,3);
+  assert.deepEqual(steps(held,dispatched,report,'submitted'),{...restarted,localMeasurement:submitted});
+  assert.deepEqual(steps(held,direct,report,'submitted'),{...restarted,localMeasurement:unknown});
+  assert.deepEqual(steps(dispatched,'measure_submitted'),bad);
+  assert.deepEqual(steps(direct,direct),bad);
+}
+
 function ap1200ControlTests(run,row,secret,xaps) {
   // One synthetic 87, including a tail which must not reach the rehearsal.
   const input=Buffer.alloc(40);
@@ -80,6 +136,12 @@ function ap1200ControlTests(run,row,secret,xaps) {
     assert.equal(old.control[name].radioMatchesRequest,false);
     assert.equal(old.control.bothRadiosMatchGoal,false);
     assert.equal(old.measurement.decision,'queued');
+    // The sample describes admission. An earlier periodic sender and a
+    // separately blocked local event can coexist in the same history.
+    const prior=replay(stale,visit,'measure_submitted',{...direct,dispatched:false});
+    assert.equal(prior.measurement.sender,'measure_submitted');
+    assert.equal(prior.localMeasurement.eligible,false);
+    assert.equal(prior.localMeasurement.sender,null);
     const noK={...fresh,effective:{[name]:{...off,triggers:1,kEnabled:false}}};
     assert.equal(replay(noK,{...visit,rssiUpload:false}).measurement.decision,'gated');
     assert.equal(replay({...fresh,effective:{[name]:{triggers:1}}},visit).measurement.decision,null);
@@ -109,6 +171,7 @@ function ap1200ControlTests(run,row,secret,xaps) {
     assert.deepEqual(replay(fresh,held,'measure_submitted'),bad);
     assert.deepEqual(replay(fresh,{...visit,triggers:0}),bad);
     assert.deepEqual(replay(fresh,{...visit,kEnabled:true}),bad);
+    ap1200LocalTests((...events)=>replay(fresh,...events),radio,visit,report,policy);
   }
   const example={...row,control:fresh,events:[...before,held,report,'submitted']};
   const args=['roam-btm','r5010',ap1200];
@@ -116,8 +179,22 @@ function ap1200ControlTests(run,row,secret,xaps) {
   assert.equal(cli.status,0);
   assert.deepEqual(JSON.parse(cli.stdout),replayBtm(encode(example),ap1200));
   assert(!cli.stdout.includes(secret));
-  for (const build of [...xaps,'xap1800gi-v1-20220704',ap1200+'-other'])
+  const conditional=encode({...example,events:[...before,held,dispatched]});
+  const result=run(args,conditional);
+  assert.equal(result.status,0);
+  assert.deepEqual(JSON.parse(result.stdout),replayBtm(conditional,ap1200));
+  for (const build of [...xaps,'xap1800gi-v1-20220704',ap1200+'-other']) {
     assert.deepEqual(replayBtm(encode({control:fresh}),build),bad);
+    assert.deepEqual(replayBtm(encode({events:[direct]}),build),bad);
+  }
+  const withEvent=e=>encode({...row,events:[...before,e]});
+  for (const patch of [{source:null},{source:'other'},{source:'signal',record:'zero'},
+    {source:'receive',dispatched:true},{wasInactive:true},{record:'idle'},{dispatched:1},{buffer:0}])
+    assert.deepEqual(replayBtm(withEvent({...direct,...patch}),ap1200),bad);
+  const invalid=run(args,withEvent({...dispatched,station:secret}));
+  assert.equal(invalid.status,2);
+  assert.deepEqual(JSON.parse(invalid.stdout),bad);
+  assert.equal(invalid.stderr,'');
   for (const control of [[],{path:'other'},{...fresh,edit:both(0)},{...fresh,running:both(3)},
     {saved:both(1)},{...update,edit:both('')},{...update,running:both(-1)},
     {...fresh,requested:{...zero,band5:{triggers:4}}},{...fresh,effective:{band24:{kEnabled:1}}},

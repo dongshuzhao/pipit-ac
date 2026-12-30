@@ -105,11 +105,24 @@ const measureFields={
 };
 const measureSenders=['measure_submitted','measure_buffer_failed','dispatch_blocked'];
 
+function validLocalMeasure({source,...e}) {
+  const base={event:x=>x==='local_measure'};
+  switch (source) {
+    case 'signal':
+    case 'inactivity': return fields(e,base);
+    case 'receive': return fields(e,{...base,wasInactive:flag,activityEnabled:flag});
+    case 'direct': return fields(e,{...base,dispatched:flag,
+      record:x=>['zero','nonzero','failed'].includes(x),delivered:flag,radioStation:flag,buffer:flag});
+    default: return false;
+  }
+}
+
 function ap1200Event(e) {
   if (typeof e==='string') return ['submitted','buffer_failed','pass','held','gap',
     'row_copied','row_skipped','received88','received89','row_missed','no_report',
     ...measureSenders].includes(e);
   if (e?.event==='measure') return fields(e,measureFields);
+  if (e?.event==='local_measure') return validLocalMeasure(e);
   if (e?.event==='action8') return fields(e,{event:x=>x==='action8',status:x=>byte(x) && x<=8});
   if (e?.event==='report') return fields(e,{event:x=>x==='report',
     fit:flag,apUpload:flag,retained:flag,...ap1200Gates});
@@ -215,6 +228,39 @@ function ap1200Measure(out,e,five) {
   if (m.retained) m.retained=null;
 }
 
+// One independent local path check in wired FIT mode. Neither the periodic
+// queue nor a BTM response supplies an event or the local service's record.
+function ap1200LocalMeasure(e,five) {
+  const result={source:e.source,producer:null,dispatched:null,eligible:null,stateWritten:null,
+    sender:null,observedRequest:null,matchedReport:null};
+  if (e.source==='signal' || e.source==='inactivity')
+    return {...result,producer:'fit_skipped',eligible:false};
+  if (e.source==='receive') {
+    if (five) return result; // No corresponding receive call established.
+    if (e.wasInactive===false) result.producer='unchanged';
+    else if (e.wasInactive) {
+      if (e.activityEnabled===false) result.producer='disabled';
+      else if (e.activityEnabled) result.producer='active_only';
+    }
+    // Even a delivered active transition returns before the request test.
+    result.eligible=false;
+    return result;
+  }
+  // No verified FIT producer for the direct case. Start at an independently
+  // supplied dispatch. The state write on helper return ignores its result.
+  result.dispatched=e.dispatched ?? null;
+  if (e.dispatched===false) result.eligible=false;
+  if (!e.dispatched || !e.record) return result;
+  result.eligible=e.record==='zero';
+  if (!result.eligible) return result;
+  result.stateWritten=4;
+  if (e.delivered===false) result.sender='handoff_failed';
+  else if (e.delivered && e.radioStation===false) result.sender='no_station';
+  else if (e.delivered && e.radioStation && e.buffer!=null)
+    result.sender=e.buffer?'submitted':'buffer_failed';
+  return result;
+}
+
 // The worker has reached a fresh report after its earlier pending-work
 // test. Neither Join nor controller intent supplies the effective flags.
 function ap1200Report(out,e,five) {
@@ -287,7 +333,9 @@ function replayAp1200(p,bad) {
       (out.stage==='removal_disabled' && out.policyCheck==='countdown');
     const tracking=available || out.stage==='no_candidates' ||
       (out.stage==='removal_disabled' && out.policyCheck==='report');
-    if (e.event==='measure' && available && !m && !out.report) {
+    if (e.event==='local_measure' && available && !out.localMeasurement && !out.report) {
+      out.localMeasurement=ap1200LocalMeasure(e,five);
+    } else if (e.event==='measure' && available && !m && !out.report) {
       // Only a snapshot at this visit can supply these two inputs. The
       // earlier 89 and later report and policy checks keep their own gates.
       const radio=p.control?.effective?.[five?'band5':'band24'];
