@@ -703,6 +703,8 @@ async function exercise(){
     assert(pair.every(a=>a.connected));
     if(driver==='probe'){
      assert(pair.every(a=>a.apply_status==='observing'));
+     assert.deepEqual((await call('status')).roaming_preflight,{state:'need_peer',groups:[],
+      issues:[{device:0,reason:'probe'},{device:1,reason:'probe'}]});
     }else{
      let offset=second.readUInt16BE(13)+13;
      async function readPeer(){
@@ -784,8 +786,60 @@ async function exercise(){
      assert.deepEqual(await bindings(),[id]);
      const returns=(await recent('client.move')).filter(e=>e.client===move.client);
      assert.deepEqual(returns.map(e=>[e.previous_ap,e.ap]),[[other,id],[id,other]]);
+
+     // The confirmed move did not establish a shared service. Resolve both
+     // ends from this snapshot, even when profiles target different APs.
+     const ends=[{device:0,slot:'radio1_wlan1'},{device:1,slot:'radio1_wlan3'}];
+     const mismatch=reason=>({state:'no_match',groups:[],issues:ends.map(e=>({...e,reason}))});
+     const match={state:'candidate',groups:[ends],issues:[]};
+     const altKey='different-test-only';
+     async function checkPair(expected){
+      const snapshot=await call('status');
+      const printed=JSON.stringify(snapshot);
+      assert(!printed.includes(wlan.key) && !printed.includes(altKey));
+      assert.deepEqual(snapshot.roaming_preflight,expected);
+      const safe=require('../tools/lab').observer()(snapshot).roamingPreflight;
+      const resolve=row=>({ap:row.device+1,slot:row.slot||null});
+      assert.deepEqual(safe,{state:expected.state,groups:expected.groups.map(group=>group.map(resolve)),
+       issues:expected.issues.map(row=>({...resolve(row),reason:row.reason}))});
+      assert.equal((await call('associations')).sequence,back.sequence);
+     }
+     await checkPair(mismatch('vlan'));
+     const base=rows.filter(row=>row.profile!=='guest');
+     async function replacePeer(patch,failed=false){
+      config([...base,{...rows[1],aps:[other],slot:ends[1].slot,...patch}]);
+      server.kill('SIGHUP');
+      for(const command of [1027,1024]){
+       const request=await readPeer();
+       assert.equal(request.readUInt16BE(16),command);
+       assert.equal(request[21],3);
+       await checkPair({state:'unknown',groups:[],issues:[
+        {device:1,reason:'pending'},{...ends[0],reason:'no_peer'}]});
+       const reply=Buffer.from(ack);
+       reply[12]=request[12];
+       if(failed && command===1024)reply[23]=3;
+       client.stdin.write(reply);
+      }
+      for(let n=0;n<60;n++){
+       if((await call('status')).devices[1].provision_status!=='pending')return;
+       await delay(25);
+      }
+      throw Error('Second AP did not finish provisioning');
+     }
+     for(const patch of [{ssid:'Other'},{auth:'wpa'},{cipher:'tkip'},{key:altKey},{}]){
+      await replacePeer(patch);
+      await checkPair(patch.ssid?mismatch('ssid'):Object.keys(patch).length?mismatch('security'):match);
+     }
+     const savedPair=readState(),position=second.length;
+     await checkPair(match);
+     assert.equal(readState(),savedPair);
+     assert.equal(second.length,position);
+     await replacePeer({key:altKey},true);
+     await checkPair({state:'unknown',groups:[],issues:[
+      {device:1,reason:'failed'},{...ends[0],reason:'no_peer'}]});
     }
     assert((await call('forget',other,other)).ok);
+    assert.equal((await call('status')).roaming_preflight.state,'need_peer');
     tls.stdin.write(echo);
     assert.equal((await take())[12],85);
    } finally {client?.kill();wire.close();relay.close();}
@@ -1016,6 +1070,8 @@ async function exercise(){
     assert.deepEqual(partial.provision_failure,{step:'wireless',code:3,completed:1,skipped:0});
     assert.equal(partial.configured,false);
     assert.equal(partial.apply_slots.radio2_wlan3.state,'confirmed');
+    assert.deepEqual((await call('status')).roaming_preflight,
+     {state:'unknown',groups:[],issues:[{device:0,reason:'failed'}]});
     assert((await call('reapply')).ok);
     await ackConfig();await delay(150);
     assert.equal((await device()).provision_failure,undefined);
@@ -1025,6 +1081,12 @@ async function exercise(){
    assert.deepEqual(view.networks.filter(n=>n.ssid==='Lab').map(n=>n.slot),
     adding?['radio1_wlan1','radio2_wlan3']:['radio1_wlan1']);
    assert(!JSON.stringify(view).includes(wlan.key));
+   // Both radios belong to this AP. Removing the second band leaves the
+   // earlier confirmed assignments eligible even outside the last batch.
+   const single=(await call('status')).roaming_preflight;
+   single.issues.sort((a,b)=>a.slot.localeCompare(b.slot));
+   assert.deepEqual(single,{state:'need_peer',groups:[],
+    issues:view.networks.map(n=>({device:0,slot:n.slot,reason:'no_peer'}))});
    if(adding){
     const high='0203020000000003',low='0101020000000003';
     await stationEvent(2,high+'ffffffd000000000');
@@ -1038,6 +1100,7 @@ async function exercise(){
     const mobile=(await device()).stations[0];
     assert.equal(mobile.movement.count,1);
     assert.equal(mobile.alternative_slot,joined.slot);
+    assert.equal((await call('status')).roaming_preflight.state,'need_peer');
     const redacted=require('../tools/lab').observer()(await call('status'));
     assert.equal(redacted.devices[0].stations[0].moves,1);
     assert(!JSON.stringify(redacted).includes(joined.mac));
@@ -1054,6 +1117,7 @@ async function exercise(){
   config(wideRows);server.kill('SIGHUP');await delay(400);
   assert.equal((await call('status')).config_reload.result,'failed');
   assert.equal((await device()).configured,true);
+  assert.deepEqual((await call('status')).roaming_preflight.issues,[{device:0,reason:'reload_failed'}]);
   const unknown=report(2,0,false,true);
   const flag=unknown.lastIndexOf(Buffer.from([9,1,1,10,1,1]));
   assert(flag>0);unknown[flag+2]=255;

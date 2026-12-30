@@ -308,7 +308,17 @@ The `multicast` summary separates untagged frames, one visible tag and stacked t
 
 ## Wired roaming validation
 
+### Check a candidate pair
+
+Run `make -j1 test` for two-AP loopback, LuCI and sanitized snapshot checks. Run `make -j1 test-recovery` for missing slot acknowledgements, schedule boundaries and reconnects. Expect two radios on a single AP to need a peer. Mismatched SSIDs, VLANs or security must stay out of candidate groups. Check that a pending replacement removes a previous match and that only successful completion can restore it.
+
+On an authorized baseline, compare [Two-AP WLAN check](openwrt.md#two-ap-wlan-check) with the same poll's assignments. Check both APs and bands privately. For a shareable summary pipe status directly into `node tools/lab.js snapshot` and inspect `roamingPreflight` for anonymous AP numbers, slots and reasons. A missing or inconsistent comparison yields `null`. Never share raw status. Check that stale data, loss of a session or a closed schedule cannot keep advertising a previous pair. Record any missing observation as unknown.
+
+### Hardware evidence
+
 These are [first stable release requirements](releases.md#first-stable-release). They remain untested until the corresponding Pipit configuration paths exist and an isolated hardware trial is explicitly authorized. Use E22 and M04 as baselines. Keep a wired management and rollback path. Run the candidate controller with two compatible wired APs on the same test WLAN. Test standard and 易展 editions in wired mode and scope the result to the exact pair. Establish a known baseline with the feature disabled, then change one setting at a time. Require independent evidence of the original configuration and effective BSS state on each AP before enabling changes. Check unrelated settings and security as well as the selected switch after change and restore. Treat a missing readback, drift, a rejoin or partial application as unresolved. Stop dependent tests and reconcile each AP under the authorized recovery plan.
+
+[Check a candidate pair](#check-a-candidate-pair) before E41–E43. Confirm two physical APs, the current BSS on each band and a working common network with the intended client. A match covers configured assignments only. Record each AP's exact model, revision, firmware, current Join observations and independent hardware findings separately. Treat same-revision build inferences as unverified.
 
 Use a suitable client and independent over-the-air or endpoint records showing the specific exchange on the relevant channels. Match the AP, client, direction, dialog token where present and trial interval privately. Separate retries and repeated tokens. Preserve failures and gaps. Protected or missing frames without independent endpoint evidence leave a case blocked. The [passive analyzer](roaming.md#passive-management-frame-analyzer) can assist with matching. Its aggregate counts alone cannot certify the target, client decision or service continuity.
 

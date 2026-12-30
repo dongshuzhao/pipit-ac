@@ -2139,3 +2139,66 @@ msgstr "同一接入点内切换槽位"
 
 msgid "Moved between APs"
 msgstr "在接入点之间切换"
+
+msgid "No active Wi-Fi assignments."
+msgstr "没有启用的无线网络。"
+
+msgid "Waiting for provisioning."
+msgstr "正在等待配置下发完成。"
+
+msgid "Provisioning failed. Check the AP details."
+msgstr "配置下发失败，请查看接入点详情。"
+
+msgid "The current session has not confirmed this assignment."
+msgstr "当前会话尚未确认此网络分配。"
+
+msgid "Configuration reload failed."
+msgstr "重新加载配置失败。"
+
+msgid "The AP session is stale."
+msgstr "接入点会话已过期。"
+
+msgid "A schedule change is pending."
+msgstr "定时变更尚未生效。"
+
+msgid "Off by schedule."
+msgstr "已按计划关闭。"
+
+msgid "No second AP with a confirmed network."
+msgstr "没有其他接入点已确认无线网络配置。"
+
+msgid "No confirmed network with this name on another AP."
+msgstr "其他接入点上没有已确认的同名网络。"
+
+msgid "The network name matches but the VLAN differs."
+msgstr "网络名称相同，但 VLAN 不同。"
+
+msgid "The name and VLAN match. Check the security settings on both APs."
+msgstr "网络名称和 VLAN 相同，请检查两个接入点的安全设置。"
+
+msgid "A current two-AP comparison is unavailable."
+msgstr "目前无法比较两个接入点。"
+
+msgid "Matching configuration only. Verify both radios and the client separately."
+msgstr "仅表示配置匹配，请分别验证两端的射频和客户端。"
+
+msgid "The two-AP check is incomplete."
+msgstr "两个接入点的检查信息不完整。"
+
+msgid "Same revision, different build. Inference only."
+msgstr "硬件版本相同，固件版本不同。仅为推断。"
+
+msgid "Two-AP WLAN check"
+msgstr "双接入点无线网络检查"
+
+msgid "Example peer or reason"
+msgstr "匹配示例或原因"
+
+msgid "Matching configuration"
+msgstr "配置匹配"
+
+msgid "Needs attention"
+msgstr "需要检查"
+
+msgid "Each slot shows one matching slot on another AP, when available. Check firmware and client behavior separately."
+msgstr "每个槽位显示另一接入点上的一个匹配槽位（如有）。请另行检查固件和客户端行为。"

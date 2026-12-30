@@ -707,6 +707,66 @@ function frame(src, dst, data) {
   b.writeUInt16BE(8 + data.length, 42);
   return Buffer.concat([b, data]);
 }
+function testPreflight() {
+  const a={slot:'radio1_wlan1',ssid:secret,security:1,auth:2,vlan:19,key:secret};
+  const b={...a,slot:'radio2_wlan3'};
+  const ap=(name,w)=>({identity:secret+name,name:secret,connected:true,status:'adopted',
+    driver:'modern',configured:true,provision_status:'confirmed',stations:[],networks:[w],
+    reconciliation:[{slot:w.slot,desired:true}],apply_slots:{},scheduled_off:[]});
+  const first=ap('a',a), second=ap('b',b);
+  const one={device:0,slot:a.slot},two={device:1,slot:b.slot};
+  const good={state:'candidate',groups:[[one,two]],issues:[]};
+  const input={...state,devices:[first,second],roaming_preflight:good};
+  const read=observer();
+  const pair=sample=>read(sample).roamingPreflight;
+  const report={state:'candidate',groups:[[{ap:1,slot:a.slot},{ap:2,slot:b.slot}]],issues:[]};
+  assert.deepEqual(pair(input),report);
+  assert.deepEqual(JSON.parse(run(['snapshot'],JSON.stringify(input)).stdout).roamingPreflight,report);
+  const fresh={identity:first.identity,idle_seconds:120}, recent={identity:second.identity,idle_seconds:1};
+  assert.deepEqual(pair({...input,sessions:[recent,fresh]}),report);
+  for (const sessions of [[fresh],[recent,recent],[recent,{...fresh,idle_seconds:121}],
+    [recent,{...fresh,idle_seconds:-1}],[fresh,recent,recent]])
+    assert.equal(pair({...input,sessions}),null);
+  // Device positions can change between polls. Aliases belong to the AP.
+  assert.deepEqual(pair({...input,devices:[second,first],roaming_preflight:{...good,
+    groups:[[{...one,device:1},{...two,device:0}]]}}),report);
+  for (const change of [{connected:false},{status:'pending'},{identity:first.identity},{configured:false},
+    {driver:'probe'},{provision_status:'pending'},{provision_status:'failed'},{schedule_deferred:true},
+    {scheduled_off:[b.slot]},{scheduled_off:Array(15).fill(a.slot)},
+    {reconciliation:[]},{reconciliation:[{slot:b.slot,desired:false}]},
+    {reconciliation:[{slot:b.slot,desired:true,action:'delete'}]},
+    {reconciliation:[{slot:b.slot,desired:true,result:'failed'}]},
+    {apply_slots:{[b.slot]:{state:'confirmed',op:'set',ssid:b.ssid,code:3}}},
+    {apply_slots:{[b.slot]:{state:'failed',op:'set',ssid:b.ssid}}},
+    {apply_slots:{[b.slot]:{state:'confirmed',op:'set',ssid:'Old'}}},
+    ...[{ssid:'Other'},{vlan:null},{vlan:20},{auth:1},{security:4}].map(p=>({networks:[{...b,...p}]}))])
+    assert.equal(pair({...input,devices:[first,{...second,...change}]}),null);
+  const redacted=roaming_preflight=>pair({...input,roaming_preflight});
+  const closed={device:1,slot:'radio2_wlan2',reason:'scheduled_off'};
+  const withClosed={...good,issues:[closed]};
+  assert.deepEqual(pair({...input,devices:[first,{...second,scheduled_off:[closed.slot]}],roaming_preflight:withClosed}),
+    {...report,issues:[{ap:2,slot:closed.slot,reason:'scheduled_off'}]});
+  assert.equal(redacted(withClosed),null);
+  assert.equal(redacted({state:'need_peer',groups:[],issues:[]}),null);
+  assert.equal(redacted({state:'no_match',groups:[],issues:[{...one,reason:'ssid'}]}),null);
+  // A second radio on the same AP cannot supply another owner.
+  const both={...first,networks:[a,b],reconciliation:[...first.reconciliation,...second.reconciliation]};
+  assert.equal(pair({...input,devices:[both],roaming_preflight:{...good,groups:[[one,{...two,device:0}]]}}),null);
+  const alone={state:'need_peer',groups:[],issues:[one,{...two,device:0}].map(e=>({...e,reason:'no_peer'}))};
+  assert.deepEqual(pair({...input,devices:[both],roaming_preflight:alone}),
+    {state:'need_peer',groups:[],issues:[a,b].map(w=>({ap:1,slot:w.slot,reason:'no_peer'}))});
+  for (const change of [{groups:[]},{groups:[[one,one]]},{groups:[[one]]},{groups:[null]},
+    {state:secret},{groups:[[one,{...two,slot:secret}]]},{groups:[[one,{...two,device:2}]]},
+    {groups:[[one,{...two,private:secret}]]},{issues:[{...one,reason:'unconfirmed'}]},
+    {issues:[{device:0,reason:'pending'}]},{issues:[{...two,reason:secret}]},{groups:Array(15).fill([one,two])}])
+    assert.equal(redacted({...good,...change}),null);
+  for (const change of [{stale:true},{discovery_only:true},{config_reload:{result:'failed'}}])
+    assert.equal(pair({...input,...change}),null);
+  const failed={state:'unknown',groups:[],issues:[{...one,reason:'no_peer'},{device:1,reason:'failed'}]};
+  assert.deepEqual(pair({...input,devices:[first,{...second,provision_status:'failed'}],roaming_preflight:failed}),
+    {state:'unknown',groups:[],issues:[{ap:1,slot:a.slot,reason:'no_peer'},{ap:2,slot:null,reason:'failed'}]});
+}
+
 function capture(le, frames) {
   const header = Buffer.alloc(24);
   const write = le ? 'writeUInt32LE' : 'writeUInt32BE';
@@ -723,6 +783,7 @@ function capture(le, frames) {
   return summarize(dir + '/test');
 }
 try {
+  testPreflight();
   require("./lab-air")(dir,run);
   require("./lab-profiles")(run,secret);
   require("./lab-reply")(run,secret,xapBuilds);
@@ -738,6 +799,7 @@ try {
   assert.equal(snapshot.allowlist_active,true);
   assert.equal(snapshot.temporary_blocks,1);
   assert.equal(snapshot.journal,null);
+  assert.equal(snapshot.roamingPreflight,null);
   const journal={capacity:1024,retained:1024,evicted:5,newest:1029,oldest:6};
   const journalState=observer()({...state,journal:{...journal,detail:secret}});
   assert.deepEqual(journalState.journal,{capacity:1024,retained:1024,evicted:5});

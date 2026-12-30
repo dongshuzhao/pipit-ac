@@ -1418,9 +1418,49 @@ function movementRows(data,events) {
 	return moves.sort((a,b)=>a.age-b.age);
 }
 
+// A group can contain several slots on either AP. Show each endpoint with
+// one example on another owner, keeping even a large shared network linear.
+function wlanPairs(data,names) {
+	const check = profiles.preflight(data);
+	if (!check) return null;
+	const reason = {
+		probe:_('Probe has no managed WLANs.'), no_wlans:_('No active Wi-Fi assignments.'),
+		pending:_('Waiting for provisioning.'), failed:_('Provisioning failed. Check the AP details.'),
+		unconfirmed:_('The current session has not confirmed this assignment.'),
+		reload_failed:_('Configuration reload failed.'), stale:_('The AP session is stale.'),
+		deferred:_('A schedule change is pending.'), scheduled_off:_('Off by schedule.'),
+		no_peer:_('No second AP with a confirmed network.'), ssid:_('No confirmed network with this name on another AP.'),
+		vlan:_('The network name matches but the VLAN differs.'),
+		security:_('The name and VLAN match. Check the security settings on both APs.')
+	};
+	function describe(row) {
+		const ap = data.devices[row.device];
+		const confirmed = row.slot && (!row.reason || ['no_peer','ssid','vlan','security'].includes(row.reason));
+		const w = confirmed ? ap.networks.find(n=>n.slot===row.slot) : null;
+		const label = row.slot ? names(ap)+' · '+band(row.slot)+' · '+_('Slot')+' '+row.slot.slice(-1) : names(ap);
+		return {ap,slot:row.slot,label,ssid:w?.ssid,vlan:w?.vlan};
+	}
+	const rows = [], confirmed = new Set();
+	function add(a,b,problem) {
+		const key = a.ap.identity+'/'+(a.slot || '');
+		if (a.ssid) confirmed.add(key);
+		const result = b ? b.label : reason[problem];
+		rows.push({key,problem,tags:[b?'pair':'issue'],search:[a.label,a.ssid,result],
+			cells:[a.label,a.ssid,a.vlan,result]});
+	}
+	for (const group of check.groups) {
+		const first = group[0], other = group.find(row=>row.device!==first.device);
+		const left = describe(first), right = describe(other);
+		for (const row of group)
+			add(describe(row),row.device===first.device ? right : left);
+	}
+	for (const row of check.issues) add(describe(row),null,row.reason);
+	return {state:check.state,rows,confirmed};
+}
+
 // Summarize shared limits once and put security exceptions beside the
 // affected network. The diagnostic lists retain all APs and assignments.
-function roamingAdvice(peers, selected) {
+function roamingAdvice(peers, selected, pairs, loading) {
 	const notes = {k:new Map(),v:new Map(),r:new Map(),other:new Map()};
 	function add(group, message, target) {
 		if (!group.has(message)) group.set(message,{names:[],count:0});
@@ -1429,7 +1469,9 @@ function roamingAdvice(peers, selected) {
 	}
 	const {k,v,r,other} = notes;
 	let checkK = false, checkV = false, checkR = false;
-	for (const {name,wlan,result} of peers) {
+	// The local service check is independent of the firmware catalog.
+	if (loading) other.set(_('Loading…'));
+	for (const {name,wlan,result} of loading ? [] : peers) {
 		const {kind,profile,flags,differences,reviewFT} = result;
 		if (kind==='conflict' || differences?.length) {
 			add(other,_('Conflicting information. Check the model and software version in diagnostics.'),name);
@@ -1475,7 +1517,23 @@ function roamingAdvice(peers, selected) {
 	if (!k.size && checkK) k.set(_('Check that the device receives a list that includes the other access point.'));
 	if (!v.size && checkV) v.set(_('Check switching suggestions separately on each Wi-Fi network.'));
 	if (!r.size && checkR) r.set(_('Both access points and the device need compatible Wi-Fi security.'));
-	if (peers.length===1) other.set(_('Roaming needs a second access point on the same Wi-Fi network.'));
+	if (peers.length===1 || pairs?.state==='need_peer')
+		other.set(_('Roaming needs a second access point on the same Wi-Fi network.'));
+	if (!pairs) {
+		if (peers.length>1) other.set(_('A current two-AP comparison is unavailable.'));
+	} else if (pairs.state==='candidate') {
+		const [a,ssid,,b] = pairs.rows[0].cells;
+		add(other,_('Matching configuration only. Verify both radios and the client separately.'),ssid+' · '+a+' ↔ '+b);
+	} else {
+		if (pairs.state==='unknown') other.set(_('The two-AP check is incomplete.'));
+		const problem = pairs.rows.find(row=>pairs.state==='no_match' ? pairs.confirmed.has(row.key) :
+			!pairs.confirmed.has(row.key) && !['probe','no_wlans','scheduled_off'].includes(row.problem))
+			|| pairs.rows.find(row=>!pairs.confirmed.has(row.key));
+		if (problem && (pairs.state!=='need_peer' || !pairs.confirmed.has(problem.key))) {
+			const [label,ssid,,message] = problem.cells;
+			add(other,message,ssid ? label+' · '+ssid : label);
+		}
+	}
 	return notes;
 }
 
@@ -1503,7 +1561,8 @@ function roamingDiagnostics(loading,log) {
 			unavailable:loading() ? _('Loading…') : _('Firmware profiles unavailable'),
 			missing:_('Join product or revision missing'),incomplete:_('Incomplete firmware version'),
 			conflict:_('Product or revision mismatch'),unknown:_('No reviewed build'),
-			related:_('Related build only'),exact:profile?.setup ? _('Exact inventory match') : _('Build listed, setup unknown')
+			related:_('Related build only')+' · '+_('Same revision, different build. Inference only.'),
+			exact:profile?.setup ? _('Exact inventory match') : _('Build listed, setup unknown')
 		};
 		return lines([labels[kind],profile?.firmware,hint && _('Reference')+' · '+hint.firmware,
 			kind==='related' && _('Inventory')+' · '+ap.firmware]);
@@ -1554,6 +1613,11 @@ function roamingDiagnostics(loading,log) {
 				cells:()=>[lines([name,catalog.displayModel(ap.model),ap.hardware && 'V'+ap.hardware]),guidance(p,selected),
 					joinCell(result),firmwareCell(result,ap),hardware(result.profile)]};
 		}),null,_('R5010 checks bit 18 for FT warnings, 25 for ordinary delivery and 53 for an extra broadcast. No flag proves support. Verify the inventory build on the AP.'),true);
+	const pairs = listing('roaming-pairs',_('Two-AP WLAN check'),
+		[_('Access point'),_('Network name (SSID)'),'VLAN',_('Example peer or reason')],
+		[['pair',_('Matching configuration')],['issue',_('Needs attention')]],_('AP or SSID'),
+		_('A current two-AP comparison is unavailable.'),rows=>rows,null,
+		_('Each slot shows one matching slot on another AP, when available. Check firmware and client behavior separately.'),true);
 	const wlans = listing('roaming-wlans',_('WLAN compatibility'),
 		({columns})=>[_('Access point'),_('Network name (SSID)'),_('Configured security'),...columns.map(k=>'802.11'+k)],
 		[['1','2.4 GHz'],['2','5 GHz']],_('AP or SSID'),_('No confirmed WLAN layout available.'),
@@ -1581,8 +1645,10 @@ function roamingDiagnostics(loading,log) {
 			})),null,'',true);
 	}
 	const triggers = reportList(88), neighbors = reportList(93);
-	return {nodes:[aps.node,wlans.node,notice,triggers.node,neighbors.node], update(peers,selected) {
+	return {nodes:[pairs.node,aps.node,wlans.node,notice,triggers.node,neighbors.node], update(peers,selected,comparison) {
 		const columns = features.filter(k=>selected[k]);
+		pairs.node.hidden = !columns.length || !comparison;
+		pairs.update(pairs.node.hidden ? [] : comparison.rows);
 		const show = columns.length && peers.some(p=>p.wlan.length);
 		wlans.node.hidden = !show;
 		aps.update({peers,selected});
@@ -1654,19 +1720,20 @@ function roaming(admin,log) {
 	const movementHistory=button(_('Movement history'),()=>log.link?.({category:'client.move'}));
 	movementHistory.hidden=true;
 
-	let active = false, pending, online = [], names, index, requestStarted = false, diagnostics;
+	let active = false, pending, online = [], names, index, requestStarted = false, diagnostics, snapshot, pairs;
 	function draw() {
 		const selected = Object.fromEntries(options.map(([k])=>[k,!admin || checks.get(k).checked]));
 		const show = online.length && Object.values(selected).some(Boolean);
 		const inspect = online.length && details.open;
+		if (show && pairs===undefined) pairs = wlanPairs(snapshot,names);
 		const peers = show || inspect ? online.map(ap=>({
-			ap,name:names(ap),result:profiles.compare(index,ap),wlan:profiles.networks(ap)
+			ap,name:names(ap),result:profiles.compare(index,ap),
+			wlan:profiles.networks(ap).filter(w=>!snapshot.roaming_preflight || pairs?.confirmed.has(ap.identity+'/'+w.slot))
 		})) : [];
-		const advice = show && index!==undefined ? roamingAdvice(peers,selected) : {};
-		let shortened = false;
+		const advice = show ? roamingAdvice(peers,selected,pairs,index===undefined) : {};
+		let shortened = show && pairs?.rows.length>1;
 		for (const [key,node] of Object.entries(hints)) {
 			const entries = advice[key] || new Map();
-			if (key==='other' && show && index===undefined) entries.set(_('Loading…'));
 			const rows = Array.from(entries,([message,row])=>{
 				if (!row) return E('div',{},[text(message)]);
 				const {names,count} = row;
@@ -1684,7 +1751,7 @@ function roaming(admin,log) {
 				diagnostics = roamingDiagnostics(()=>index===undefined,log);
 				dom.content(reports,diagnostics.nodes);
 			}
-			diagnostics.update(peers,selected);
+			diagnostics.update(peers,selected,pairs);
 		}
 		else if (diagnostics) {
 			diagnostics = null;
@@ -1702,6 +1769,8 @@ function roaming(admin,log) {
 		pending = null;
 		online = data.discovery_only===false ? data.devices.filter(a=>a.connected===true && a.status==='adopted') : [];
 		names = apNames(data.devices);
+		snapshot = data;
+		pairs = undefined;
 		const message = data.stale ? _('Resume LuCI polling to refresh roaming data.') :
 			data.error ? (stoppedService(data.error) ? _('Live data will appear here when the controller is running.') :
 				_('Controller status unavailable. See Overview for details.')) :

@@ -2139,3 +2139,66 @@ msgstr "同一存取點內切換槽位"
 
 msgid "Moved between APs"
 msgstr "在存取點之間切換"
+
+msgid "No active Wi-Fi assignments."
+msgstr "沒有啟用的無線網路。"
+
+msgid "Waiting for provisioning."
+msgstr "正在等候設定套用完成。"
+
+msgid "Provisioning failed. Check the AP details."
+msgstr "套用設定失敗，請查看存取點詳細資料。"
+
+msgid "The current session has not confirmed this assignment."
+msgstr "目前的工作階段尚未確認此網路指派。"
+
+msgid "Configuration reload failed."
+msgstr "重新載入設定失敗。"
+
+msgid "The AP session is stale."
+msgstr "存取點工作階段已過期。"
+
+msgid "A schedule change is pending."
+msgstr "排程變更尚未生效。"
+
+msgid "Off by schedule."
+msgstr "已依排程關閉。"
+
+msgid "No second AP with a confirmed network."
+msgstr "沒有其他存取點已確認無線網路設定。"
+
+msgid "No confirmed network with this name on another AP."
+msgstr "其他存取點上沒有已確認的同名網路。"
+
+msgid "The network name matches but the VLAN differs."
+msgstr "網路名稱相同，但 VLAN 不同。"
+
+msgid "The name and VLAN match. Check the security settings on both APs."
+msgstr "網路名稱和 VLAN 相同，請檢查兩個存取點的安全設定。"
+
+msgid "A current two-AP comparison is unavailable."
+msgstr "目前無法比較兩個存取點。"
+
+msgid "Matching configuration only. Verify both radios and the client separately."
+msgstr "僅表示設定相符，請分別驗證兩端的無線電和用戶端。"
+
+msgid "The two-AP check is incomplete."
+msgstr "兩個存取點的檢查資訊不完整。"
+
+msgid "Same revision, different build. Inference only."
+msgstr "硬體版本相同，韌體版本不同。僅為推論。"
+
+msgid "Two-AP WLAN check"
+msgstr "雙存取點無線網路檢查"
+
+msgid "Example peer or reason"
+msgstr "相符範例或原因"
+
+msgid "Matching configuration"
+msgstr "設定相符"
+
+msgid "Needs attention"
+msgstr "需要檢查"
+
+msgid "Each slot shows one matching slot on another AP, when available. Check firmware and client behavior separately."
+msgstr "每個槽位顯示另一存取點上的一個相符槽位（如有）。請另行檢查韌體和用戶端行為。"

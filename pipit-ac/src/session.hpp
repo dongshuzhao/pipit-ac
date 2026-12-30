@@ -309,6 +309,10 @@ struct Session {
   // (-1 for invalid or missing results, -2 for retry exhaustion).
   int64_t lastCode = 0;
   bool configured = false;
+  // slots describes only the latest provision batch. Keep the SSID from a
+  // successful set for unchanged slots across incremental batches, in this
+  // session only. A reservation on disk cannot supply this evidence.
+  map<string, string> confirmedWlans;
   void recheckAdmissions() {
     for (auto &c : recent)
       if (!c.admissions.empty()) c.recheck = true;
@@ -352,6 +356,7 @@ struct Session {
       neighbors = {};
       multiLinkRequests.clear();
       slots = J::object();
+      if (!configured) confirmedWlans.clear();
       configured = false;
     }
     q = move(messages);
@@ -385,6 +390,10 @@ struct Session {
                   {"op", adding ? "set" : "delete"},
                   {"state", code ? "failed" : "confirmed"},
                   {"code", code}};
+      if (adding && !code)
+        confirmedWlans[s] = slots.at(s).at("ssid").get<string>();
+      else
+        confirmedWlans.erase(s);
     }
     if (code) {
       if (operation == "provision") {

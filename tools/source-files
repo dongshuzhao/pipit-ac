@@ -81,6 +81,7 @@ pipit-ac/src/journal.hpp
 pipit-ac/src/main.cpp
 pipit-ac/src/neighbors.hpp
 pipit-ac/src/protocol.hpp
+pipit-ac/src/roaming.hpp
 pipit-ac/src/session.hpp
 pipit-ac/src/templates.hpp
 pipit-ac/src/vendor/LICENSE

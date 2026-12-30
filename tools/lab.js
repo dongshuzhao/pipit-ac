@@ -6,6 +6,7 @@ const { isIP } = require('node:net');
 const { spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { summarize } = require('./lab-pcap');
+const { preflight } = require('../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming');
 
 const pick = (v, choices) => choices.includes(v) ? v : null;
 const number = n => Number.isSafeInteger(n) ? n : null;
@@ -273,6 +274,8 @@ function observer() {
     const counts = new Map();
     for (const {source_ip: ip} of s.devices)
       if (typeof ip === 'string' && isIP(ip)) counts.set(ip,(counts.get(ip)||0)+1);
+    const check=preflight(s);
+    const endpoint=row=>({ap:alias(aps,s.devices[row.device].identity),slot:slot(row.slot)});
     return {
       controller: epoch, ipv6:s.ipv6===true, history_error:s.history_error===true, passive: s.discovery_only,
       meshInventory: meshInventory(s.devices),
@@ -346,7 +349,14 @@ function observer() {
           client: alias(clients, c.mac), slot: slot(c.slot), mapped: c.mapped === true,
           evidence: pick(c.evidence, ['join','sample','left'])
         }))
-      }))
+      })),
+      // Resolve positions only against this sample, then use the same
+      // anonymous aliases as devices. Never include the network or profile.
+      roamingPreflight:check ? {
+        state:check.state,
+        groups:check.groups.map(group=>group.map(endpoint)),
+        issues:check.issues.map(row=>({...endpoint(row),reason:row.reason}))
+      } : null
     };
   };
 }

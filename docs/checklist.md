@@ -169,6 +169,8 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 
 ### First stable release
 
+Before E41–E43, [check the pair](testing.md#check-a-candidate-pair). Record two distinct AP aliases and their bands and slots, any blocker and which evidence is missing. Independently confirm the physical pair and effective service on each AP. A configured match alone earns no hardware result.
+
 [E41–E44](testing.md#wired-roaming-validation) are required for [stable release sign-off](releases.md#first-stable-release). Keep the five baseline stages and E22/M04 results separate. Use two compatible Ethernet-connected APs managed by the same Pipit build. Record both AP revisions and firmware builds, band, security mode, client capabilities, coverage gaps and independent radio or endpoint evidence. Keep identifying details private.
 
 | ID | Action | Evidence to record | Result / evidence |

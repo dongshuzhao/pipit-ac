@@ -353,6 +353,35 @@ void midnight(const string &path, bool modern) {
   checkSources(s,1,0,0,2);
 }
 
+// Exercise the inventory and slot bounds without constructing 512 sessions.
+// Even when every slot is interchangeable, each occurs exactly once.
+void preflightScale() {
+  auto cfg = config(network(first,"Shared"), network(stale,"Other"));
+  auto net = cfg.merge({"default"},id).at(first);
+  for (bool shared : {true,false}) {
+    RoamingPreflight check;
+    for (int device = 0; device < 512; ++device)
+      for (int radio : {1,2})
+        for (int wlan = 1; wlan <= 7; ++wlan) {
+          if (!shared) net["key"] = "example-" + to_string(device) + slot(radio,wlan);
+          check.add(device,slot(radio,wlan),net);
+        }
+    const auto result = check.result();
+    const auto &groups = result.at("groups"), &issues = result.at("issues");
+    if (shared)
+      require(result.at("state")=="candidate" && issues.empty() &&
+              groups.size()==1 && groups.front().size()==512*14,
+              "shared service expanded into pairs");
+    else
+      require(result.at("state")=="no_match" && groups.empty() &&
+              issues.size()==512*14 && issues.back().at("reason")=="security",
+              "distinct settings collapsed into one service");
+    const auto wire = result.dump();
+    require(wire.size() < 512*1024 && wire.find("Shared")==string::npos &&
+            wire.find("example-")==string::npos, "unbounded or private WLAN comparison");
+  }
+}
+
 // One real controller tick fans out to four independent in-memory peers.
 // Advance UTC across a short window without waiting or changing host time.
 void fleet(const string &path) {
@@ -381,6 +410,11 @@ void fleet(const string &path) {
     s.provisionResult = "confirmed";
   }
   auto session = [&](const string &key) -> Session & { return *ac.aps.at(key).session; };
+  // A managed reservation and a completed session with no observed set
+  // for that slot cannot establish a pair.
+  auto unconfirmed = ac.status(nullptr,0,opens-1).at("roaming_preflight");
+  require(unconfirmed.at("state")=="unknown" && unconfirmed.at("groups").empty(),
+          "missing slot evidence counted as confirmation");
   auto action = [&](const string &key, string op) {
     return ac.call({{"method",op},{"identity",key}},closes);
   };
@@ -499,12 +533,36 @@ void restartFleet(const string &path) {
       a.driver = modern(key) ? "modern" : "legacy";
       inventory[key][foreign] = "External-" + key;
       auto &s = connectAP(ac,key);
+      s.remote.ss_family = AF_INET;
       ac.control(key,msg(9,1),switchAt-1);
       s.tick();
       finish(ac,inventory[key],key);
       require(inventory[key].at(stale)=="Sunday","missing Sunday service");
     }
+    auto check = [&](time_t when) {
+      auto result = ac.status(nullptr,0,when).at("roaming_preflight");
+      require(J::parse(ac.statusLine(ControlPeers::limit,when)).at("roaming_preflight")==result,
+              "socket preflight disagrees with controller");
+      return result;
+    };
+    auto before = check(switchAt-1);
+    require(before.at("state")=="candidate" && before.at("groups").size()==2 &&
+            before.at("groups")[0].size()==4 && before.at("groups")[1].size()==4,
+            "expected one group per shared service");
+    for (const auto &row : before.at("issues"))
+      require(row.at("reason")=="scheduled_off" && row.at("slot")==added,
+              "closed service included in preflight");
+    auto &last = ac.aps.at(offline).session->last;
+    last = nowSec()-121;
+    auto expired = check(switchAt-1);
+    require(expired.at("groups")[0].size()==3 && expired.at("issues").back().at("reason")=="stale",
+            "idle session retained before tick");
     ac.aps.at(offline).closeSession("offline");
+    require(check(switchAt-1).at("groups")[1].size()==3,"disconnected peer retained");
+    auto boundary = check(switchAt);
+    require(boundary.at("state")=="unknown" && boundary.at("groups").empty() &&
+            boundary.at("issues").front().at("reason")=="deferred",
+            "comparison used a previous window before tick");
     ac.station(busy,{Evidence::Join,client,1,1});
     require(ac.associations().at("associations").size()==1,"missing pre-crash owner");
     auto &led = *ac.aps.at(busy).session;
@@ -512,6 +570,7 @@ void restartFleet(const string &path) {
     ac.tick(switchAt);
     expect(led,{"57"});
     require(ac.aps.at(busy).scheduleRetry,"expected deferred transition");
+    require(check(switchAt).at("groups").empty(),"deferred or pending peer retained");
     expect(*ac.aps.at(id).session,{"-"+stale,"+"+added,"118"});
     expect(*ac.aps.at(lost).session,{"-"+stale,"+"+added});
     for (auto &key : {id,lost}) acknowledge(ac,inventory[key],0,key);
@@ -539,6 +598,7 @@ void restartFleet(const string &path) {
     time_t wall = closed + pass*60;
     for (auto &key : order) {
       auto &s = connectAP(ac,key);
+      s.remote.ss_family = AF_INET;
       ac.control(key,msg(9,1),wall++);
       Steps plan;
       if (!pass) plan.push_back("-"+(key==id || key==lost ? added : stale));
@@ -547,11 +607,16 @@ void restartFleet(const string &path) {
       expect(s,plan);
       empty();
     }
+    require(ac.status(nullptr,0,wall).at("roaming_preflight").at("groups").empty(),
+            "persistent checkpoint survived as a candidate");
     for (auto &key : {busy,lost,id,offline}) {
       finish(ac,inventory[key],key);
       empty();
     }
     ac.tick(wall);
+    auto pairs = ac.status(nullptr,0,wall).at("roaming_preflight");
+    require(pairs.at("groups").size()==1 && pairs.at("groups")[0].size()==4 &&
+            pairs.at("issues").size()==8,"rejoined slots did not reflect current schedule");
     for (auto &[key,a] : ac.aps)
       require(a.managed.slots==set<string>{first} && !a.scheduleRetry &&
               a.session->q.empty() && a.minute==Window::current(wall) &&
@@ -1645,6 +1710,7 @@ int main(int argc, char **argv) {
     reusedSlot(path,true);
     absentDeletes(path,false);
     absentDeletes(path,true);
+    preflightScale();
     fleet(path);
     restartFleet(path);
     midnight(path,false);

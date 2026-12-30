@@ -353,6 +353,7 @@ async function testPreview(tab,pane,live) {
 	assert.match(aps().textContent,/Exact inventory match/);
 	assert.match(aps().textContent,/TL-XAP1807GC-PoE\/DC/);
 	assert.match(aps().textContent,/Related build only.*1\.0\.9.*1\.0\.11/);
+	assert.match(aps().textContent,/Same revision, different build\. Inference only/);
 	assert.match(aps().textContent,/Outside the usual R5010/);
 	assert.match(aps().textContent,/Build listed, setup unknown/);
 	assert(!/Old|New|IgnoreProbe|joinkey/.test(aps().textContent));
@@ -441,7 +442,87 @@ async function testPreview(tab,pane,live) {
 	b.provision_status='confirmed';
 	await live.fn();
 	assert.match(hint('v').textContent,/separately on each Wi-Fi network/);
+	// References use the unfiltered status order. Check a cross-band
+	// match independently of firmware, preview choices and effective RF.
+	const hall=profileAP('Hall','xap3000gi-v1-20211209');
+	const living=profileAP('Living Room','xap3000gi-v2-20230209');
+	const w={...liveWlan,vlan:19}, high={...w,slot:'radio2_wlan3'};
+	hall.networks=[w];living.networks=[high];
+	const ends=[{device:1,slot:w.slot},{device:2,slot:high.slot}];
+	const paired={state:'candidate',groups:[ends],issues:[]};
+	statusOverride={discovery_only:false,devices:[{...hall,identity:'gone',name:'Offline',connected:false},hall,living],
+		events:[],roaming_preflight:paired};
+	const both=hint('other'), pairs=()=>region('Two-AP WLAN check');
+	await live.fn();
+	simple();
+	assert.match(both.textContent,/Live.*Hall.*2\.4 GHz.*Slot 1.*Living Room.*5 GHz.*Slot 3.*Matching configuration only/);
+	assert.equal(both.querySelectorAll('strong').length,0);
+	assert.equal(hint('v').querySelectorAll('strong').length,0);
+	assert.match(hint('v').textContent,/Hall, Living Room/);
+	assert.match(fs.readFileSync(resourceRoot+'pipit/dashboard.css','utf8'),
+		/\.pipit-advice > div\s*\{\s*font-weight:\s*normal;/);
+	assert.equal(pane.querySelector('h3').textContent,'Roaming');
+	inspect(true);
+	assert.deepEqual(pairs().querySelector('tbody').children.map(tr=>tr.children.map(n=>n.textContent)),[
+		['1','Hall · 2.4 GHz · Slot 1','Live','19','Living Room · 5 GHz · Slot 3'],
+		['2','Living Room · 5 GHz · Slot 3','Live','19','Hall · 2.4 GHz · Slot 1']]);
+	assert.deepEqual(aps().querySelector('thead').querySelectorAll('th').map(n=>n.textContent),
+		['#','Access point','What to check','Join flags (50)','Firmware comparison','Hardware tests']);
+	flip(1);
+	assert.deepEqual(headings(),['802.11k','802.11r']);
+	assert.match(both.textContent,/Matching configuration only/);
+	flip(1);
+	living.roaming_join={...living.roaming_join,ft18:false};
+	await live.fn();
+	assert.match(both.textContent,/Conflicting information/);
+	assert.match(both.textContent,/Matching configuration only/);
+	assert(rows()[1].slice(4).every(x=>x==='Conflicting evidence'));
+	for (const [reason,pattern] of [['ssid',/No confirmed network with this name/],
+		['vlan',/VLAN differs/],['security',/Check the security settings/]]) {
+		living.networks=[{...high,ssid:reason==='ssid'?'Other':high.ssid,vlan:reason==='vlan'?22:19}];
+		statusOverride.roaming_preflight={state:'no_match',groups:[],issues:ends.map(e=>({...e,reason}))};
+		await live.fn();
+		assert.match(both.textContent,pattern);
+		assert.match(pairs().textContent,pattern);
+		assert(!both.textContent.includes('↔'));
+	}
+	living.networks=[high];
+	statusOverride.roaming_preflight={state:'unknown',groups:[],issues:[
+		{...ends[0],reason:'no_peer'},{device:2,reason:'pending'}]};
+	await live.fn();
+	assert.match(both.textContent,/incomplete.*Living Room.*Waiting for provisioning/);
+	assert.equal(rows().length,1);
+	statusOverride.roaming_preflight=paired;
+	living.scheduled_off=[high.slot];
+	await live.fn();
+	assert(!pairs() && !both.textContent.includes('↔'));
+	assert.match(both.textContent,/two-AP comparison is unavailable/);
+	assert(!networks());
+	living.networks=[];
+	statusOverride.roaming_preflight={state:'need_peer',groups:[],issues:[
+		{...ends[1],reason:'scheduled_off'},{...ends[0],reason:'no_peer'}]};
+	await live.fn();
+	assert.match(both.textContent,/Living Room · 5 GHz · Slot 3.*Off by schedule/);
+	assert(!both.textContent.includes('↔'));
+	assert.equal(rows().length,1);
+	living.networks=[high];
+	statusOverride.roaming_preflight=paired;
+	living.scheduled_off=[];
+	await live.fn();
+	assert(pairs());
+	living.connected=false;
+	await live.fn();
+	assert(!pairs() && !both.textContent.includes('Living Room'));
+	assert.match(both.textContent,/second access point/);
+	living.connected=true;
+	await live.fn();
+	assert(pairs());
+	[...timers].at(-1).fn();
+	assert(!pairs() && !both.textContent);
+	await live.fn();
 	flip(0);flip(1);flip(2);
+	assert(!pairs());
+	inspect(false);
 	assert(['k','v','r','other'].every(k=>hint(k).hidden && hint(k).textContent===''));
 	simple();
 	assert(!networks());
@@ -585,10 +666,13 @@ async function testRoaming(monitor) {
 	// even with a single observer and no management permissions.
 	statusOverride.devices=Array.from({length:12},(_,i)=>({
 		...profileAP('Office '+i,'xap3000gi-v1-20211209'),
-		neighbor_reports:[trigger,neighbors],networks:[{slot:'radio1_wlan1',ssid:'Guest',security:4,auth:3}]
+		neighbor_reports:[trigger,neighbors],networks:[{slot:'radio1_wlan1',ssid:'Guest',vlan:0,security:4,auth:3}]
 	}));
+	statusOverride.roaming_preflight={state:'candidate',issues:[],groups:[
+		statusOverride.devices.map((_,device)=>({device,slot:'radio1_wlan1'}))]};
 	await live.fn();
 	simple();
+	assert.match(hint('other').textContent,/Guest.*Office 0.*↔.*Office 1.*Matching configuration only/);
 	assert.match(hint('v').textContent,/Office 0 and 11 more/);
 	assert.match(hint('r').textContent,/Office 0 · Guest .*and 11 more/);
 	assert(!pane.textContent.includes('Office 11'));
@@ -598,7 +682,7 @@ async function testRoaming(monitor) {
 	more.click();
 	assert(details.open && details.querySelector('summary').focused);
 	details.toggle();
-	for (const title of ['AP compatibility','WLAN compatibility','Roaming triggers (88)','RRM neighbor measurements (93)']) {
+	for (const title of ['Two-AP WLAN check','AP compatibility','WLAN compatibility','Roaming triggers (88)','RRM neighbor measurements (93)']) {
 		const group=details.querySelectorAll('section').find(n=>n.firstChild?.textContent.startsWith(title));
 		assert.equal(rows(title).length,10);
 		group.button('Next').click();
@@ -610,6 +694,8 @@ async function testRoaming(monitor) {
 	}
 	assert.equal(statusReads,readsBefore);
 	await live.fn();
+	assert.equal(rows('Two-AP WLAN check').length,1);
+	assert.match(rows('Two-AP WLAN check')[0].at(-1),/Office 0 · 2.4 GHz · Slot 1/);
 	assert.equal(rows('Roaming triggers (88)').length,1);
 	assert.equal(polls.length,1);
 	assert.equal(profileRequests,1);

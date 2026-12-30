@@ -101,17 +101,23 @@ function compare(index,ap) {
 // defaults, discovery profiles, scheduled-out slots or partial provisioning.
 function networks(ap) {
 	if (!connected(ap) || !['modern','legacy'].includes(ap.driver) || ap.configured!==true ||
-		ap.provision_status!=='confirmed' || ap.schedule_deferred || !Array.isArray(ap.networks) ||
-		ap.networks.length>14 || (ap.scheduled_off!=null && !Array.isArray(ap.scheduled_off)) ||
-		(ap.reconciliation!=null && !Array.isArray(ap.reconciliation))) return [];
+		ap.provision_status!=='confirmed' || ap.provision_failure || ap.schedule_deferred || !Array.isArray(ap.networks) ||
+		ap.networks.length>14 || [ap.scheduled_off,ap.reconciliation].some(list=>
+			list!=null && (!Array.isArray(list) || list.length>14))) return [];
 	const seen = new Set();
 	for (const w of ap.networks) {
 		if (typeof w?.slot!=='string' || !/^radio[12]_wlan[1-7]$/.test(w.slot) || seen.has(w.slot) ||
 			typeof w.ssid!=='string' || !w.ssid || w.ssid.length>32) return [];
 		seen.add(w.slot);
 	}
-	return ap.networks.filter(w=>!ap.scheduled_off?.includes(w.slot) &&
-		!ap.reconciliation?.some(row=>row?.slot===w.slot && row.desired===false));
+	return ap.networks.filter(w=>{
+		const step = ap.apply_slots?.[w.slot];
+		return !ap.scheduled_off?.includes(w.slot) &&
+			(step===undefined || (step?.op==='set' && step.state==='confirmed' && step.ssid===w.ssid &&
+				(step.code==null || step.code===0))) &&
+			!ap.reconciliation?.some(row=>row?.slot===w.slot && (row.desired!==true ||
+				row.action==='delete' || (row.result!=null && row.result!=='confirmed')));
+	});
 }
 
 function security(w) {
@@ -120,7 +126,81 @@ function security(w) {
 	return w.auth===1?'wpa':w.auth===2?'wpa2':w.auth===3?'auto':null;
 }
 
-const api = {createIndex,compare,networks,security};
+// References are positions in this one controller snapshot. Validate their
+// public fields, never reconstruct private service equality from a name.
+function preflight(data) {
+	const p = data?.roaming_preflight, devices = data?.devices;
+	if (data?.discovery_only!==false || data.error || data.stale || !Array.isArray(devices) ||
+		devices.length>512 || !keys(p,['state','groups','issues']) ||
+		!['candidate','need_peer','no_match','unknown'].includes(p.state) ||
+		!Array.isArray(p.groups) || !Array.isArray(p.issues) ||
+		(p.state==='candidate')!==!!p.groups.length) return null;
+	let left = devices.length*14 - p.issues.length;
+	if (left<2*p.groups.length) return null;
+	const owners = new Set(), indexes = new Map(), eligible = new Set();
+	const ages = new Map();
+	if (data.sessions!=null) {
+		if (!Array.isArray(data.sessions) || data.sessions.length>devices.length) return null;
+		for (const s of data.sessions) {
+			if (!s || ages.has(s.identity)) return null;
+			ages.set(s.identity,s.idle_seconds);
+		}
+	}
+	for (const [i,ap] of devices.entries()) {
+		if (!ap || !connected(ap)) continue;
+		if (typeof ap.identity!=='string' || !ap.identity || owners.has(ap.identity)) return null;
+		owners.add(ap.identity);
+		indexes.set(i,{ap,nets:new Map(networks(ap).map(w=>[w.slot,w])),seen:new Set()});
+	}
+	const claim = ({device,slot,reason})=>{
+		const index = indexes.get(device);
+		if (!index || index.blocked || typeof slot!=='string' || !/^radio[12]_wlan[1-7]$/.test(slot) ||
+			index.seen.has(slot)) return false;
+		index.seen.add(slot);
+		const {ap,nets} = index;
+		if (reason==='unconfirmed') return true;
+		if (reason==='scheduled_off') return Array.isArray(ap.scheduled_off) && ap.scheduled_off.includes(slot);
+		const w = nets.get(slot), age = ages.get(ap.identity);
+		if (!w || data.config_reload?.result==='failed' || !security(w) || !Number.isInteger(w.auth) ||
+			!Number.isInteger(w.vlan) || w.vlan<0 || w.vlan>4094 ||
+			(data.sessions!=null && (!Number.isInteger(age) || age<0 || age>120)) ||
+			(ap.reconciliation && !ap.reconciliation.some(r=>r?.slot===slot && r.desired===true))) return false;
+		eligible.add(device);
+		return w;
+	};
+	let incomplete = false;
+	for (const row of p.issues) {
+		const index = indexes.get(row?.device);
+		if (!index) return null;
+		if (keys(row,['device','reason'])) {
+			if (!['probe','no_wlans','pending','failed','stale','deferred','reload_failed','unconfirmed'].includes(row.reason) ||
+				index.blocked || index.seen.size) return null;
+			index.blocked = true;
+			if (row.reason!=='probe' && row.reason!=='no_wlans') incomplete = true;
+		} else if (!keys(row,['device','slot','reason']) || !claim(row) ||
+			!['scheduled_off','unconfirmed','no_peer','ssid','vlan','security'].includes(row.reason)) return null;
+		else if (row.reason==='unconfirmed') incomplete = true;
+	}
+	for (const group of p.groups) {
+		if (!Array.isArray(group) || group.length<2 || group.length>left) return null;
+		left -= group.length;
+		let first, other = false;
+		for (const row of group) {
+			const w = keys(row,['device','slot']) && claim(row);
+			if (!w) return null;
+			if (first && ['ssid','vlan','security','auth'].some(k=>w[k]!==first[k])) return null;
+			if (row.device!==group[0].device) other = true;
+			first = w;
+		}
+		if (!other) return null;
+	}
+	for (const {blocked,seen,nets} of indexes.values())
+		if (!blocked && (!seen.size || [...nets.keys()].some(slot=>!seen.has(slot)))) return null;
+	const state = p.groups.length ? 'candidate' : incomplete ? 'unknown' : eligible.size>1 ? 'no_match' : 'need_peer';
+	return p.state===state ? p : null;
+}
+
+const api = {createIndex,compare,networks,security,preflight};
 if (typeof baseclass==='undefined') {
 	module.exports = api;
 } else {

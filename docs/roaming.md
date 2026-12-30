@@ -142,6 +142,8 @@ For a **previously isolated** outer Join TLV in this context, `node tools/lab.js
 
 ### Compare wired builds
 
+Start with the [two-AP WLAN check](openwrt.md#two-ap-wlan-check) for a common configured service on two managed APs. The controller indexes each eligible assignment once and returns group members in inventory order. AP targeting and slot placement can differ. Capacity, isolation, admission rules and the actual RF and forwarding paths need separate checks. Compare each member independently below. A related build on the same revision supplies an inference only.
+
 [LuCI Roaming](openwrt.md#roaming) and the host tools share a small [profile registry](../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming-profiles.json) and [validator](../luci-app-pipit/htdocs/luci-static/resources/pipit/roaming.js). The controller does not load this registry. The scope is R5010 with Ethernet-connected standard and 易展 APs. R488 observations remain separate.
 
 ```sh

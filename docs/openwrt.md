@@ -199,10 +199,28 @@ This is a local preview. Pipit cannot read or change live roaming settings. An u
 **Roaming diagnostics** expands on demand. Large groups link here using **View all in diagnostics**. Lists with more than ten entries include search and paging. For a long movement list use **Between APs** or **Within one AP** to filter the changes.
 
 - **AP compatibility** separates Join flags, [firmware comparisons](roaming.md#compare-wired-builds) and hardware tests. A related build is a hint only.
+- **[Two-AP WLAN check](#two-ap-wlan-check)** shows a matching slot on another AP or explains what prevented the comparison.
 - **WLAN compatibility** shows the selected checks for confirmed assignments. Probe, pending changes, failed provisioning and deferred schedules cannot supply a confirmed layout. Each band and slot remains separate even for identical network names. The AP’s actual primary network, active security and client support remain unknown.
 - The [AP report tables](roaming.md#inspect-ap-reports) separate station triggers (88) from radio neighbor measurements (93). Select **Details** on a report to inspect the AP snapshot. A dash indicates missing data. An empty report can contain measured zeros.
 
 **Channel planner** is the sole location reserved for network mode status and control. Both await verification. The local strategy only affects the planner preview. The name will change to **Radio optimization** when automatic power management is implemented. The current TX trial is manual.
+
+### Two-AP WLAN check
+
+Select a roaming option. The advice gives one example by network name, AP, band and slot. Open **Roaming diagnostics** to see all assignments. Lists longer than ten rows support search and the **Matching configuration** and **Needs attention** filters. Two bands on one AP cannot form a pair. The controller compares the current managed assignments after profile targeting, slot allocation and scheduling. Unsaved edits have no effect.
+
+For a headless check, read `roaming_preflight` in `pipit-ctl status`. Each array in `groups` represents one shared configuration. Choose two members with different `device` values. Look up the zero-based positions in **the same response's** `devices` array and find each `slot` in that AP's `networks`. For example, `[{"device":0,"slot":"radio1_wlan1"},{"device":2,"slot":"radio2_wlan3"}]` links the first AP's 2.4 GHz slot 1 to the third AP's 5 GHz slot 3. Positions can change on the next poll. A client's `alternative_slot` stays on its current AP.
+
+| `state` | What to check |
+| --- | --- |
+| `candidate` | At least one group spans two connected, adopted APs with confirmed provisioning. Other slots can still have issues. |
+| `need_peer` | Fewer than two APs have eligible assignments. Check connectivity, adoption, driver, schedules and profile selection. |
+| `no_match` | At least two APs have confirmed assignments but none match across APs. Compare the settings on both ends. |
+| `unknown` | No pair is established and some evidence is incomplete. Check AP status and refresh after provisioning or reconciliation. |
+
+`issues` gives a reason per device or slot. `ssid`, `vlan` and `security` identify where comparison stopped against other confirmed APs. Security includes authentication, cipher and passphrase equality. The check returns no credentials or fingerprints. `no_peer` means there is no other eligible AP. Probe, inactive or scheduled-off networks, a failed configuration reload, an unconfirmed slot, pending or failed provisioning, a stale session or a deferred schedule can prevent comparison. Disconnected APs drop out. Missing preflight data leaves the comparison unknown.
+
+Verify the actual radio state, coverage, client admission, VLAN forwarding and security separately. Compare the exact build, Join flags and hardware evidence on **both** APs. A candidate cannot establish support, activate settings or pass [E41–E44](testing.md#wired-roaming-validation).
 
 ## Client movement
 

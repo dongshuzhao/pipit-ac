@@ -4,6 +4,7 @@
 #include "events.hpp"
 #include "history.hpp"
 #include "journal.hpp"
+#include "roaming.hpp"
 #include <functional>
 struct ManagedConfig {
   set<string> slots;
@@ -370,6 +371,37 @@ struct Controller {
       line += it->dump(-1, ' ', false, J::error_handler_t::replace);
     }
   }
+  void checkWlans(RoamingPreflight &check, int device, const AP &a, long sampled,
+                  const Nets &nets, bool layoutChanged, const J &off) const {
+    if (cfg.discoveryOnly || !a.adopted || !a.online()) return;
+    if (a.driver == "probe") return check.block(device, "probe");
+    const auto &s = *a.session;
+    if (!s.last || sampled < s.last || sampled - s.last > 120)
+      return check.block(device, "stale");
+    if (configReload.is_object() && configReload.at("result") == "failed")
+      return check.block(device, "reload_failed");
+    if (s.provisionResult == "failed" || s.provisionResult == "timed_out" ||
+        !s.provisionFailure.is_null())
+      return check.block(device, "failed");
+    if (s.provisionResult == "pending") return check.block(device, "pending");
+    if ((a.driver != "legacy" && a.driver != "modern") ||
+        !s.started || !s.configured || s.provisionResult != "confirmed")
+      return check.block(device, "unconfirmed");
+    // A poll can arrive after a window boundary but before updateWindow().
+    if (a.scheduleRetry || layoutChanged)
+      return check.block(device, "deferred");
+    for (const auto &slot : off)
+      check.block(device, "scheduled_off", slot.get_ref<const string &>());
+    if (nets.empty() && off.empty()) return check.block(device, "no_wlans");
+    for (const auto &[slot, net] : nets) {
+      auto applied = s.confirmedWlans.find(slot);
+      if (!a.managed.slots.count(slot) || applied == s.confirmedWlans.end() ||
+          applied->second != net.at("ssid"))
+        check.block(device, "unconfirmed", slot);
+      else
+        check.add(device, slot, net);
+    }
+  }
   J status(string *line = nullptr, size_t limit = 0, time_t wall = time(nullptr)) {
     const int current = Window::current(wall);
     expireBlocks();
@@ -391,6 +423,8 @@ struct Controller {
     vector<string> names;
     for (auto &[k, _] : cfg.groups)
       names.push_back(k);
+    RoamingPreflight roaming;
+    int device = 0;
     for (auto &[id, a] : aps) {
       J d = a.info;
       d.erase("roaming_join");
@@ -476,7 +510,7 @@ struct Controller {
           d["vendor_elements"][to_string(type)] = count;
         d["apply_slots"] = a.session->slots;
         sessions.push_back(
-            {{"identity", id}, {"idle_seconds", nowSec() - a.session->last}});
+            {{"identity", id}, {"idle_seconds", sampled - a.session->last}});
       }
       Rules local;
       auto nets = cfg.merge(a.profiles, id, a.minute, &local);
@@ -491,6 +525,9 @@ struct Controller {
         if (!rule->window.open(current))
           d["scheduled_off"].push_back(key);
       d["schedule_deferred"] = a.scheduleRetry != 0;
+      checkWlans(roaming, device, a, sampled, nets, deferred && nets != desired,
+                 d.at("scheduled_off"));
+      ++device;
       if (a.session && !a.session->provisionFailure.is_null() && a.driver != "probe") {
         J restore = J::array(), remove = J::array();
         for (auto &[key, net] : desired)
@@ -647,6 +684,7 @@ struct Controller {
             {"counters",
              {{"discovery_requests", requests},
               {"discovery_responses", responses}}}};
+    result["roaming_preflight"] = roaming.result();
     if (!line) {
       result["devices"] = move(devices);
       journal.recent(result);
