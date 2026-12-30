@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "ap-groups.hpp"
 #include "capabilities.hpp"
 #include "ethernet.hpp"
 #include "events.hpp"
@@ -127,6 +128,7 @@ struct Controller {
   string state, ip;
   RateHistory history;
   map<string, AP> aps;
+  APGroups apGroups;
   map<string, Client> clients;
   map<string, string> aliases;
   long lastReboot = -1;
@@ -174,6 +176,7 @@ struct Controller {
       return;
     }
     J data = J::parse(ifstream(state));
+    apGroups.load(data);
     aliases = data.value("aliases", map<string, string>{});
     lastReboot = data.value("last_reboot", -1L);
 
@@ -196,6 +199,11 @@ struct Controller {
       a.country = val(d, "country");
       a.desired = val(d, "led");
       a.name = val(d, "name");
+      if (d.contains("ap_group")) {
+        auto group = d.at("ap_group").get<string>();
+        require(apGroups.names.count(group), "Unknown saved AP group");
+        apGroups.members.emplace(id, group);
+      }
       a.profiles = d.at("profiles").get<vector<string>>();
       a.profiles.erase(remove_if(a.profiles.begin(), a.profiles.end(),
                                  [&](auto &p) { return !cfg.groups.count(p); }),
@@ -215,12 +223,17 @@ struct Controller {
               {"version", 2},
               {"aliases", aliases},
               {"last_reboot", lastReboot}};
+    if (apGroups.last)
+      data["ap_groups"] = {{"last", apGroups.last}, {"names", apGroups.names}};
     for (auto &[id, a] : aps)
-      if (a.adopted)
+      if (a.adopted) {
         data["devices"][id] = {
             {"info", a.info},   {"driver", a.driver}, {"country", a.country},
             {"led", a.desired},  {"name", a.name},     {"profiles", a.profiles},
             {"managed_slots", a.managed.slots}, {"managed_wireless", a.managed.wireless}};
+        if (apGroups.members.count(id))
+          data["devices"][id]["ap_group"] = apGroups.members.at(id);
+      }
     saveFile(state, data.dump(-1, ' ', false, J::error_handler_t::replace));
   }
   template<class T> void commit(T &current, T next) {
@@ -478,6 +491,7 @@ struct Controller {
       if (!report.is_null())
         d["capabilities"] = report;
       d.update({{"status", a.adopted ? "adopted" : "pending"},
+                {"ap_group", apGroups.group(id)},
                 {"driver", a.driver},
                 {"session", a.epoch},
                 {"profiles", a.profiles},
@@ -710,6 +724,7 @@ struct Controller {
             {"config_reload", configReload},
             {"instance", instance},
             {"sessions", sessions},
+            {"ap_groups", apGroups.list()},
             {"profiles", names},
             {"journal", journal.summary()},
             {"countries", countries},
@@ -980,6 +995,31 @@ struct Controller {
     }
     if (op == "associations")
       return associations();
+    // These administrator actions only change the local inventory. They
+    // work in Discovery only and Probe without touching an AP session.
+    if (op == "group_create" || op == "group_rename" || op == "group_delete" || op == "group_move") {
+      require((!r.contains("identity") || r.at("identity").is_string()) &&
+              r.contains("value") && r.at("value").is_string(), "Invalid AP group request");
+      auto next = apGroups;
+      string group = id;
+      if (op == "group_create") {
+        require(id.empty(), "Invalid AP group request");
+        group = next.create(v);
+      } else if (op == "group_move") {
+        require(aps.count(id) && aps.at(id).adopted, "AP not adopted");
+        require(v == "default" || next.names.count(v), "Unknown AP group");
+        group = v;
+        if (v == "default") next.members.erase(id);
+        else next.members[id] = v;
+      } else {
+        require(next.names.count(id), "Unknown AP group");
+        if (op == "group_rename") next.setName(id, v);
+        else next.remove(id, v);
+      }
+      if (next.names != apGroups.names || next.members != apGroups.members)
+        commit(apGroups, move(next));
+      return {{"ok", true}, {"group", group}, {"delivery", "none"}};
+    }
     require(!cfg.discoveryOnly || op == "forget", "Discovery only");
     if (op == "block_client") {
       id = deviceId(id);
@@ -1043,6 +1083,7 @@ struct Controller {
         commit(a.desired, v);
       else if (op == "forget" && v == id) {
         commit<APSettings>(a, APSettings{});
+        apGroups.members.erase(id);
         invalidate(id);
         a.session.reset();
         a.clearAddresses();

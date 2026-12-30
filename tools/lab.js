@@ -273,6 +273,25 @@ function ethernetPorts(d, status) {
     unsupported:counts.some(v=>v>4)};
 }
 
+// Local inventory only. Never include group names, IDs or AP identities.
+function groupSummary(s) {
+  if (!Array.isArray(s.ap_groups) || s.ap_groups.length>64) return null;
+  const sizes=new Map();
+  for (const row of s.ap_groups) {
+    if (typeof row?.id!=='string' || !/^g[1-9]\d{0,9}$/.test(row.id) || sizes.has(row.id) ||
+        typeof row.name!=='string' || !row.name.trim()) return null;
+    sizes.set(row.id,0);
+  }
+  let unassigned=0;
+  for (const ap of s.devices) {
+    if (ap.status!=='adopted') continue;
+    if (ap.ap_group==='default') unassigned++;
+    else if (sizes.has(ap.ap_group)) sizes.set(ap.ap_group,sizes.get(ap.ap_group)+1);
+    else return null;
+  }
+  return {unassigned,custom:[...sizes.values()].sort((a,b)=>b-a)};
+}
+
 function observer() {
   const aps = new Map(), clients = new Map();
   let instance, epoch = 0;
@@ -297,6 +316,7 @@ function observer() {
     return {
       controller: epoch, ipv6:s.ipv6===true, history_error:s.history_error===true, passive: s.discovery_only,
       meshInventory: meshInventory(s.devices),
+      apGroups: groupSummary(s),
       allowlist_active: s.allowlist_active === true,
       temporary_blocks: Array.isArray(s.temporary_blocks) ? s.temporary_blocks.length : 0,
       journal: journalSummary(s.journal),

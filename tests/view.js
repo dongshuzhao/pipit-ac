@@ -228,7 +228,7 @@ const data = {discovery_only:false, devices: [{identity: 'AP1', profiles: [], st
 	status: 'pending', model: '<test>', capabilities: {source:'discovery',model_id:123,hardware:'3.0',
 		radios:[{band_ghz:'2.4',max_ssids:4,max_stations:16,min_tx_power:1,max_tx_power:10,wpa3:false}]}}], profiles: ['default', 'office'], countries: ['CN'], events: []};
 let actionError,notification,previewOverride,eventRequest;
-let portRequest;
+let portRequest,groupRequest;
 const portCalls=[];
 const eventCalls=[];
 const rpc = {declare(spec) {
@@ -267,6 +267,7 @@ const rpc = {declare(spec) {
 		actionCalls++;
 		call = args;
 		if (actionError) return {error:actionError};
+		if (groupRequest && args[0].startsWith('group_')) return groupRequest(...args);
 		if(args[0]==='preview')return previewOverride ?? {commands:[{command:'wireless',element:118,
 			radios:[{radio:1,channel:'11',mode:'9',bandwidth:'1',power:'6',ofdma:'on',radio_max_sta:'128'}]}],warnings:[
 			{code:'be_unverified',band_ghz:'5',source:'join'},{code:'wpa3_unavailable',band_ghz:'2.4',source:'discovery'}]};
@@ -1269,6 +1270,25 @@ async function testRoaming(monitor) {
 	assert.equal(rows('Two-AP WLAN check').length,1);
 	assert.match(rows('Two-AP WLAN check')[0].at(-1),/Office 0 \(2.4 GHz, Slot 1\)/);
 	assert.equal(rows('Roaming triggers (88)').length,1);
+	// Changing inventory groups only filters the display. The peer outside
+	// this group must remain part of the existing service comparison.
+	const ungrouped=statusOverride;
+	statusOverride={...ungrouped,ap_groups:[{id:'g1',name:'Second floor'}],
+		devices:ungrouped.devices.map((a,i)=>({...a,ap_group:i===11?'g1':'default'}))};
+	await live.fn();
+	for (const title of ['Two-AP WLAN check','AP compatibility','WLAN compatibility','Roaming triggers (88)','RRM neighbor measurements (93)']) {
+		const section=details.querySelectorAll('section').find(n=>n.firstChild?.textContent===title);
+		const input=section.querySelector('input');
+		input.value=''; input.oninput();
+		const filter=section.querySelectorAll('select').find(n=>n['aria-label']==='AP group');
+		filter.value='g1'; filter.onchange();
+		assert.equal(rows(title).length,1);
+		assert(rows(title)[0].includes('Second floor'));
+	}
+	assert.match(rows('Two-AP WLAN check')[0].at(-1),/Office 0 \(2.4 GHz, Slot 1\)/);
+	statusOverride=ungrouped;
+	await live.fn();
+	assert.equal(rows('Two-AP WLAN check').length,10);
 	assert.equal(polls.length,1);
 	assert.equal(profileRequests,1);
 	assert.equal(call,undefined);
@@ -2633,8 +2653,188 @@ async function testRoaming(monitor) {
 	}
 	await testJournal();
 	await testAPSetup();
+	await testAPGroups();
 	console.log('LuCI mock render and actions passed');
 })();
+
+async function testAPGroups() {
+	const acl=JSON.parse(fs.readFileSync('luci-app-pipit/root/usr/share/rpcd/acl.d/luci-app-pipit.json'))['luci-app-pipit'];
+	assert(!acl.read.ubus.pipit.includes('action') && acl.write.ubus.pipit.includes('action'));
+	const initial={instance:'one',ap_groups:[],discovery_only:true,events:[],devices:[],profiles:['default','office']};
+	const ap=(identity,name,ap_group='default')=>({identity,name,ap_group,status:'adopted',connected:true,
+		driver:'modern',profiles:['default','office'],networks:[{slot:'radio1_wlan1',ssid:'Wi-Fi '+name}],
+		stations:[{name:'Client '+name,mac:'Station '+identity,slot:'radio1_wlan1',evidence:'join'}]});
+	const aps=[ap('one','Hall'),{...ap('two','Studio'),connected:false,stations:[]},ap('three','Kitchen'),
+		{...ap('new','New AP'),connected:false,status:'pending',stations:[]}];
+	const group='Upper '+middleDot+' <Floor>';
+	const select=(node,label)=>node.querySelectorAll('select').find(x=>x['aria-label']===label);
+	const choose=(input,value)=>{input.value=value; input.onchange();};
+	const setName=value=>{
+		const input=modal.querySelector('input');
+		input.value=value;
+		input.oninput();
+	};
+	const views=tree=>{
+		const panel=id=>[...tree.walk()].find(n=>n.id==='pipit-panel-'+id);
+		const poll=polls.at(-1);
+		return {home:panel('overview'),list:panel('aps'),clients:panel('clients'),
+			poll:async next=>{statusOverride=next; await poll.fn();}};
+	};
+	admin=true;
+	statusOverride=initial;
+	const jobs=[];
+	let serial=0;
+	groupRequest=(op,id,value)=>{
+		jobs.push([op,id,value]);
+		const state=structuredClone(statusOverride);
+		if (op==='group_create') state.ap_groups.push({id:'g'+(++serial),name:value});
+		else if (op==='group_rename') state.ap_groups.find(g=>g.id===id).name=value;
+		else if (op==='group_move') state.devices.find(d=>d.identity===id).ap_group=value;
+		else {
+			assert.equal(op,'group_delete');
+			assert.equal(state.ap_groups.find(g=>g.id===id).name,value);
+			state.ap_groups=state.ap_groups.filter(g=>g.id!==id);
+			for (const d of state.devices) if (d.ap_group===id) d.ap_group='default';
+		}
+		statusOverride=state;
+		return {ok:true,delivery:'none'};
+	};
+	const tree=await view.render(), {home,list,clients,poll}=views(tree);
+	const draft=[...tree.walk()].find(n=>n.id==='pipit-panel-controller').querySelector('input');
+	draft.value='local draft';
+	const unchanged=()=>[saves,applies,configReads,networkReads,JSON.stringify(config),draft.value,polls.length];
+	const prior=unchanged();
+	const manage=list.button('Manage groups'), filter=node=>select(node,'AP group');
+	const hidden=()=>{for(const node of [home,list,clients]) assert(!filter(node));};
+	hidden();
+	assert(manage && !manage.disabled && !manage.parentNode.hidden);
+	manage.click();
+	assert.equal(modalTitle,'Manage groups');
+	assert(!modal.button('Rename') && !modal.button('Delete group'));
+	for(const value of ['   ','X'.repeat(51)]) {
+		setName(value);
+		assert(modal.button('Create group').disabled);
+	}
+	setName('  North  ');
+	await modal.button('Create group').click();
+	assert.deepEqual(jobs,[['group_create','','North']]);
+	assert(!modal.button('Move AP'));
+	assert(modal.textContent.includes('Adopt an access point'));
+	modal.button('Close').click();
+	await poll({...statusOverride,discovery_only:false,devices:aps});
+	for(const node of [home,list,clients]) assert.equal(filter(node).children.length,3);
+	assert.equal(list.querySelector('h3').textContent,'Access points');
+	assert.equal(clients.querySelector('h3').textContent,'Clients');
+	manage.click();
+	const move=async (id,destination)=>{
+		const input=select(modal,'Access point');
+		assert(!input.children.some(o=>o.value==='new'));
+		choose(input,id);
+		assert(modal.button('Move AP').disabled);
+		choose(filter(modal),destination);
+		assert(!modal.button('Move AP').disabled);
+		await modal.button('Move AP').click();
+		assert.deepEqual(jobs.at(-1),['group_move',id,destination]);
+	};
+	await move('one','g1');
+	await move('two','g1');
+	await move('two','default');
+	for(const node of [home,list,clients]) choose(filter(node),'g1');
+	assert(home.textContent.includes('Wi-Fi Hall') && !home.textContent.includes('Wi-Fi Kitchen'));
+	assert.equal(home.querySelector('.pipit-branches').children.length,1);
+	assert(home.querySelectorAll('tbody').every(t=>t.children.length===1 && t.textContent.includes('North')));
+	assert.equal(list.querySelector('tbody').children.length,1);
+	assert.match(clients.querySelector('tbody').textContent,/Client Hall/);
+	assert(!clients.querySelector('tbody').textContent.includes('Kitchen'));
+	modal.button('Rename').click();
+	setName(group);
+	await poll({...statusOverride,devices:[...statusOverride.devices].reverse()});
+	assert.equal(modal.querySelector('input').value,group);
+	await modal.button('Save').click();
+	assert.deepEqual(jobs.at(-1),['group_rename','g1',group]);
+	for(const node of [home,list,clients]) {
+		assert.equal(filter(node).value,'g1');
+		assert(node.querySelector('tbody').textContent.includes(group));
+	}
+	assert.equal(filter(list).children.at(-1).textContent,group);
+	choose(filter(list),'default');
+	const state=select(list,'Filter Access points');
+	choose(state,'offline');
+	assert.equal(list.querySelector('tbody').children.length,1);
+	assert.match(list.querySelector('tbody').textContent,/Studio/);
+	choose(filter(list),'g1');
+	assert(!list.querySelector('tbody'));
+	home.button('Review pending APs').click();
+	assert.equal(filter(list).value,'');
+	assert.equal(state.value,'pending');
+	assert.match(list.querySelector('tbody').textContent,/New AP/);
+	choose(state,'');
+	choose(filter(list),'g1');
+	manage.click();
+	const populated=statusOverride;
+	modal.button('Delete group').click();
+	assert(modal.textContent.includes(group));
+	modal.button('Dismiss').click();
+	assert.equal(jobs.length,5);
+	// A stale open edit cannot silently target a different group or membership.
+	modal.button('Delete group').click();
+	await poll({...populated,ap_groups:[{id:'g1',name:'Changed'}]});
+	await modal.button('Delete group').click();
+	assert.equal(jobs.length,5);
+	assert.match(notification,/Reopen Manage groups/);
+	await poll(populated);
+	manage.click();
+	actionError='Duplicate AP group name';
+	setName(group);
+	await modal.button('Create group').click();
+	assert.equal(modal.querySelector('input').value,group);
+	assert.match(notification,/already in use/);
+	actionError=null;
+	modal.button('Delete group').click();
+	await modal.button('Delete group').click();
+	assert.deepEqual(jobs.at(-1),['group_delete','g1',group]);
+	hidden();
+	assert(list.button('Manage groups') && !list.button('Manage groups').disabled);
+	assert.equal(list.querySelector('tbody').children.length,4);
+	assert.equal(clients.querySelector('tbody').children.length,2);
+	assert(statusOverride.devices.every(a=>a.ap_group==='default'));
+	assert(!modal.button('Move AP'));
+	modal.button('Close').click();
+	await poll({error:'Connection refused'});
+	assert(manage.disabled);
+	await poll(populated);
+	assert(!manage.disabled);
+	assert.deepEqual(unchanged(),prior);
+	const access=()=>[actionCalls,saves,applies,configReads,networkReads,jobs.length,JSON.stringify(config)];
+	const baseline=access();
+	admin=false;
+	const reader=views(await view.render());
+	assert(!reader.list.button('Manage groups') && !reader.list.button('Manage'));
+	choose(filter(reader.clients),'default');
+	assert(!reader.clients.querySelector('tbody').textContent.includes('Client Hall'));
+	assert(reader.clients.querySelector('tbody').textContent.includes('Client Kitchen'));
+	choose(filter(reader.home),'g1');
+	await reader.poll({...populated,devices:aps});
+	assert.match(reader.home.textContent,/No access points in this group/);
+	await reader.poll({...initial,devices:aps});
+	assert(!filter(reader.list) && !filter(reader.clients) && !filter(reader.home));
+	assert.deepEqual(access(),baseline);
+	for(const lang of ['zh_Hans','zh_Hant']) {
+		const po=fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
+		dialogLanguage=new Map([...po.matchAll(/^msgid "(.+)"\nmsgstr "(.+)"$/gm)].map(m=>[m[1],m[2]]));
+		const tr=key=>dialogLanguage.get(key);
+		admin=true;
+		statusOverride=populated;
+		const translated=views(await view.render());
+		assert.equal(select(translated.home,tr('AP group')).children[0].textContent,tr('All groups'));
+		translated.list.button(tr('Manage groups')).click();
+		for (const key of ['Create group','Rename','Delete group','Move AP']) assert(modal.button(tr(key)));
+		assert(modal.textContent.includes(tr('Default')) && modal.textContent.includes(group));
+		modal.button(tr('Close')).click();
+		dialogLanguage.clear();
+	}
+	groupRequest=null;
+}
 
 async function testAPSetup() {
 	const ap=(i,pending)=>({identity:'Fixture '+i,status:pending?'pending':'adopted',connected:false,
@@ -2969,6 +3169,24 @@ async function testJournal() {
 	assert.deepEqual(context.map(e=>e['data-event-label']),['Access point','Client']);
 	assert.equal(context[0].querySelector('small').textContent,'2.4 GHz WLAN 1 to 5 GHz WLAN 1');
 	assert.equal(context[1].textContent,'Phone');
+	// Resolve current groups without changing the historical snapshot.
+	const original=statusOverride;
+	statusOverride={...original,ap_groups:[{id:'g1',name:'Upstairs'}],
+		devices:devices.map(d=>({...d,ap_group:d.identity===a?'g1':'default'}))};
+	await live.fn();
+	field('AP group','g1');
+	assert.deepEqual(sequences(),[2]);
+	assert.match(pane.textContent,/Upstairs to Default/);
+	field('Event category','');
+	assert.deepEqual(sequences(),[10,9,2,1]);
+	statusOverride={...statusOverride,devices:devices.map(d=>({...d,ap_group:'default'}))};
+	await live.fn();
+	assert.deepEqual(sequences(),[]);
+	statusOverride=original;
+	await live.fn();
+	assert(!control('AP group'));
+	assert.equal(eventCalls.length,16);
+	field('Event category','between');
 	pane.button('Details').click();
 	assert.match(modal.textContent,/Previous access pointHall/);
 	assert.match(modal.textContent,/does not confirm fast roaming/);

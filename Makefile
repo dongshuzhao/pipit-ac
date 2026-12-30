@@ -16,7 +16,7 @@ static:
 	mkdir -p $(dir $(BIN))
 	$(MAKE) LDFLAGS="$(LDFLAGS) -static -s -Wl,-Map,$(BIN)-static.map" BIN=$(BIN)-static LDLIBS="$(STATIC_LIBS)"
 
-test: $(BIN) test-roaming test-ports
+test: $(BIN) test-roaming test-ports test-groups
 	node tests/view.js $(RUNNER) $(BIN)
 	node tests/lab.js
 	sh tests/openwrt-init.sh
@@ -30,8 +30,8 @@ source:
 	tools/source.sh
 
 # Offline Ethernet and roaming scenarios and optional recovery and churn matrices.
-.PHONY: test-recovery test-churn test-roaming test-ports test-port-recovery
-$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/ethernet.hpp tests/memory-peer.hpp tests/roaming.hpp tools/port-rehearsal.hpp $(wildcard $(SRC)/*.hpp)
+.PHONY: test-recovery test-churn test-roaming test-ports test-port-recovery test-groups
+$(BIN)-recovery: tests/recovery.cpp tests/churn.hpp tests/ethernet.hpp tests/grouping.hpp tests/memory-peer.hpp tests/roaming.hpp tools/port-rehearsal.hpp $(wildcard $(SRC)/*.hpp)
 	mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) -I$(SRC) -I$(SRC)/vendor -std=c++17 $(CXXFLAGS) -O0 -ffunction-sections -fdata-sections $< -o $@ $(LDFLAGS) -Wl,--gc-sections $(LDLIBS)
 
@@ -41,6 +41,10 @@ test-port-recovery: $(BIN)-recovery
 
 test-ports: $(BIN) test-port-recovery
 	timeout -k 5s 60s node tests/ports.js $(RUNNER) $(BIN)
+
+test-groups: $(BIN)-recovery
+	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	  timeout -k 5s 60s $(RUNNER) $< "$$dir" groups
 
 test-recovery test-churn: $(BIN)-recovery
 	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \

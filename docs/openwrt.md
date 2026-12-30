@@ -116,6 +116,28 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 - Forget, reboot and factory_reset require the AP identity again as the value. Reset may erase settings. Forgetting an AP cannot restore the previous configuration. Scheduled reboots use UTC and skip busy, offline and probe devices.
 - On failure inspect the error and slot results before reapplying. Reapply sends the desired settings again and retries removal of WLAN slots remembered from older configurations. Review the preview before managing an AP whose slots were changed outside Pipit. Reapply cannot restore the previous running configuration. Older APs may fail to negotiate DTLS with the host's OpenSSL policy.
 
+## AP groups
+
+Open **Access points → Manage groups** as an administrator, even before adopting the first AP. Enter a name and choose **Create group**. Select an adopted AP, choose a destination and press **Move AP**. This also works for offline APs, Probe and saved adoptions in Discovery only. Pending APs appear in **Default** until adoption. The manager counts adopted APs. Select **Rename** to keep the same members or **Delete group** to return every member to **Default**. Choosing **Default** as the destination moves one AP back.
+
+Group edits save immediately on the controller. They do not require **Save & Apply**, change wireless profiles or send AP commands. A custom group can share a name with a wireless profile. Group names can contain up to 50 characters. Choose distinct names, avoiding blank names, the reserved Default label and duplicates that differ only in ASCII case. A controller can have up to 64 custom groups.
+
+With at least one custom group, both roles can filter Overview, Access points, Clients, recent moves, Roaming diagnostics and Events. Each list keeps its own filter. Overview filters the map, assignments and traffic together. Controller health and pending-AP notices stay global. Recent moves use the current AP. Events use current membership at either end of a move. A group filter changes only the rows on screen. It leaves the event export, matching peers and shared roaming scope intact. Removing the last custom group hides the group columns and filters.
+
+### Headless group management
+
+Use `pipit-ctl` or `pipit-ac ctl` on the controller host. The example below assumes creation returned `g1`. Use the actual ID in `group` from the response or in `status.ap_groups`. The device field `ap_group` holds the ID or `default`.
+
+```sh
+pipit-ctl group_create 'First floor'
+pipit-ctl group_move "$AP" g1
+pipit-ctl group_rename g1 'Main floor'
+pipit-ctl group_move "$AP" default
+pipit-ctl group_delete g1 'Main floor'
+```
+
+Set `AP` to the adopted identity from your private status. Deletion requires the current name as confirmation. The OpenWrt `pipit.action` method uses the same action names with `identity` and `value`. For creation use an empty identity and the name as the value. For the other actions use the two command arguments in order. Success returns `ok`, the group ID and `delivery` set to `none`. Monitoring permission allows viewing and filtering only. Keep group names and membership private.
+
 ## Event history
 
 Open **Events** to read up to 1,024 records from the [RAM journal](architecture.md#event-journal), newest first across all categories. The read-only monitoring role can use this page. Each request reads at most 64 records. A normal status poll only checks for changes using the existing status response. Choose **Refresh history** to bring in newer events. Until then, pages and filters stay on the same snapshot.

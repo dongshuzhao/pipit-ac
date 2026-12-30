@@ -204,6 +204,14 @@ For E20 compare the preview with [the assignment rules](openwrt.md). Verify a bu
 
 Run these host commands with Node.js 22 or 24. Keep status, device identifiers, reference files, association streams and captures outside the checkout. None of these checks contacts an AP.
 
+### Local AP groups
+
+For E47, run `make -j1 test-groups` to exercise [AP groups](openwrt.md#ap-groups) with two adopted APs and a pending device. Check the existing busy queue and the idle AP after each edit. Expect no changes to adoption, profiles, radio overrides, sessions or other saved settings. Restart with and without custom groups. A failed save must leave membership and names unchanged on disk and in memory.
+
+Run `make -j1 test` for the loopback, lab and LuCI checks. Verify the same group survives a switch between UCI and standalone configuration. Check a connected client keeps its binding and no additional AP commands arrive. The sanitized `node tools/lab.js snapshot` summary reports `apGroups.unassigned` for adopted APs in Default and `apGroups.custom` as descending group sizes, including empty groups. Missing or inconsistent group evidence yields `null`. No names or group IDs are included.
+
+In LuCI, check **Access points → Manage groups** with an empty inventory. Create the first group, rename it while filtered, move an offline AP back to Default and delete the last group. Check the filter disappears on the next status refresh. Confirm a read-only user can filter but cannot edit. In English and both Chinese translations, check keyboard focus, long labels, narrow screens and light and dark themes. Keep an unrelated controller draft open and confirm it stays unsaved. Group changes require no hardware.
+
 ### Read-only Ethernet inventory
 
 Run `make -j1 test` for synthetic device attribute 4, profile matching, repeated Join, replacement, sanitized snapshots and the LuCI dialog. Run `make -j1 test-churn` for discovery expiry and session replacement. In **Access points → Manage**, check **Ethernet ports** between the wireless assignments and Diagnostics on a managed AP. Only an undisputed current Join count of zero hides it. Check narrow screens and both themes. Missing, malformed, duplicate, inferred, disputed and unsupported counts must be distinguishable. Expect no jack labels or editing controls. Leave the dialog open and pause polling. After 30 seconds the inventory should become unknown without losing any unrelated unsaved edits.

@@ -312,7 +312,7 @@ async function exercise(){
  const unresolved=run('--uci','--state',dir,'--socket',sock);
  assert.equal(unresolved.status,1);
  assert.match(unresolved.stderr,/OpenWrt service/);
- let staleJournal;
+ let staleJournal, localGroup;
  if(driver==='probe'){
   process.env.PIPIT_DEVICE='lo';
   process.env.PIPIT_IPV4='127.0.0.1';
@@ -322,6 +322,24 @@ async function exercise(){
    env:{...process.env,PIPIT_SOCKET:sock},encoding:'utf8',timeout:15000});
   assert.equal(ctl.status,0);
   assert.deepEqual(JSON.parse(ctl.stdout).devices,[]);
+  // Local metadata uses the same state in UCI and standalone mode.
+  const helper=dir+'/pipit';
+  fs.symlinkSync(fs.realpathSync(exe.at(-1)),helper);
+  const command=(args,body)=>{
+   const cmd=body?[...exe.slice(0,-1),helper,'call']:[...exe,'ctl'];
+   const r=cp.spawnSync(cmd[0],[...cmd.slice(1),...args],{env:{...process.env,PIPIT_SOCKET:sock},
+    input:body?JSON.stringify(body):'',encoding:'utf8',timeout:5000});
+   assert.equal(r.status,0);
+   return JSON.parse(r.stdout);
+  };
+  const savedUci=fs.readFileSync(dir+'/uci','utf8');
+  assert.deepEqual(command(['status'],{action:'group_create',value:'Ignored'}).ap_groups,[]);
+  localGroup=command(['group_create','Office']).group;
+  assert.deepEqual(command(['action'],{action:'group_rename',identity:localGroup,value:'楼上'}),
+   {ok:true,group:localGroup,delivery:'none'});
+  assert.deepEqual(command(['status']).ap_groups,[{id:localGroup,name:'楼上'}]);
+  assert.equal(fs.readFileSync(dir+'/uci','utf8'),savedUci);
+  fs.unlinkSync(helper);
   const watcher=cp.spawn(exe[0],[...exe.slice(1),'ctl','watch'],{
    env:{...process.env,PIPIT_SOCKET:sock},timeout:15000});
   const closed=once(watcher,'close');
@@ -409,8 +427,8 @@ async function exercise(){
  async function failedWrites(actions){
   const snapshot=async()=>{
    const status=await call('status'), ap=status.devices[0];
-   return {disk:readState(),events:status.events,
-    ap:Object.fromEntries(['status','driver','session','profiles','name','default_led','country',
+   return {disk:readState(),events:status.events,groups:status.ap_groups,
+    ap:Object.fromEntries(['status','ap_group','driver','session','profiles','name','default_led','country',
      'connected','configured','networks','apply_status','apply_slots','rate_history'].map(k=>[k,ap[k]])),
     clients:ap.stations.map(s=>[s.mac,s.name,s.generation]),
     bindings:(await call('associations')).associations.map(s=>[s.mac,s.ap,s.generation])};
@@ -562,9 +580,16 @@ async function exercise(){
  assert.equal(plan.commands.length===0,driver==='probe');
  assert(!JSON.stringify(plan).includes(wlan.key));
  assert((await call('adopt','bad')).error);
+ if(!localGroup) localGroup=(await call('group_create','楼上','')).group;
+ assert.deepEqual((await call('status')).ap_groups,[{id:localGroup,name:'楼上'}]);
+ assert((await call('group_move',localGroup)).error);
+ assert((await request({method:'group_create',value:123})).error);
  await failedWrites([['adopt',driver]]);
  assert.deepEqual(JSON.parse(readState() || '{"devices":{}}').devices,{});
  assert((await call('adopt')).ok);
+ assert.equal((await device()).ap_group,'default');
+ await failedWrites([['group_move',localGroup]]);
+ assert((await call('group_move',localGroup)).ok);
  assert.equal((await call('status')).devices[0].driver,'probe');
  assert((await call('default_led','on')).error);
  if(driver!=='probe')assert((await call('driver',driver)).ok);
@@ -585,6 +610,7 @@ async function exercise(){
  await stop();assert(!fs.readFileSync(dir+'/native.json','utf8').includes(wlan.key));
  config([{...main,discovery_only:1},...rows.slice(1)]);
  await start();assert.equal((await device()).capabilities,undefined);
+ assert.equal((await device()).ap_group,localGroup);
  discover(report());await delay(200);
  assert.equal((await call('status')).counters.discovery_responses,0);
  assert((await call('reboot',id)).error);
@@ -597,6 +623,7 @@ async function exercise(){
  config(rows);server.kill('SIGHUP');await delay(350);
  assert.equal((await call('status')).config_reload.result,'accepted');
  assert.equal((await call('status')).discovery_only,false);
+ assert.equal((await device()).ap_group,localGroup);
  if(driver!=='probe'){
  assert.deepEqual((await call('status')).devices[0].profiles,['default','guest']);
  const ap=(await call('status')).devices[0];
@@ -1333,6 +1360,25 @@ async function exercise(){
   ...(driver==='modern'?[['country','HK']]:[])]);
  await delay(120);
  assert.equal(pos,received.length,'failed edits must not send AP commands');
+ const beforeGroup=await device(), savedConfig=fs.readFileSync(file,'utf8');
+ const guestGroup=(await call('group_create','guest','')).group;
+ assert((await call('group_move',guestGroup)).ok);
+ assert.equal((await device()).ap_group,guestGroup);
+ assert((await call('group_rename','East',guestGroup)).ok);
+ await failedWrites([['group_delete','East',guestGroup]]);
+ assert((await call('group_delete','East',guestGroup)).ok);
+ assert.equal((await device()).ap_group,'default');
+ assert((await call('group_move',localGroup)).ok);
+ assert((await call('group_move','default')).ok);
+ assert((await call('group_delete','楼上',localGroup)).ok);
+ assert.deepEqual((await call('status')).ap_groups,[]);
+ const afterGroup=await device();
+ for(const key of ['status','connected','driver','session','profiles','networks','radios','apply_slots','name','country'])
+   assert.deepEqual(afterGroup[key],beforeGroup[key],key);
+ assert.equal((await call('associations')).associations[0].generation,live.generation);
+ assert.equal(fs.readFileSync(file,'utf8'),savedConfig);
+ await delay(120);
+ assert.equal(pos,received.length,'AP group edits must not send AP commands');
  assert.equal(JSON.parse(readState()).aliases[station.mac],'Desk');
  function eventFrame(type,hex,seq){
   const v=Buffer.from(hex,'hex');

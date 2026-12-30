@@ -929,6 +929,16 @@ try {
       alert_from:'ap',alert:48,retransmits:2,debug:secret}};
   const input = JSON.stringify(state);
   const snapshot = JSON.parse(run(["snapshot"], input).stdout);
+  assert.equal(snapshot.apGroups,null);
+  const grouped={...state,ap_groups:[{id:'g131',name:secret},{id:'g2',name:'Empty'}],
+    devices:['g131','default','g131'].map((ap_group,i)=>({...state.devices[0],
+      status:'adopted',identity:'invented-'+i,ap_group}))};
+  const report=run(['snapshot'],JSON.stringify(grouped)).stdout;
+  assert.deepEqual(JSON.parse(report).apGroups,{unassigned:1,custom:[2,0]});
+  assert(!/g131|Empty|invented-/.test(report));
+  for (const ap_groups of [[],[grouped.ap_groups[0],grouped.ap_groups[0]],null])
+    assert.equal(observer()({...grouped,ap_groups}).apGroups,null);
+  assert.deepEqual(observer()({...grouped,ap_groups:[],devices:[]}).apGroups,{unassigned:0,custom:[]});
   assert.equal(snapshot.allowlist_active,true);
   assert.equal(snapshot.temporary_blocks,1);
   assert.equal(snapshot.journal,null);
@@ -1310,6 +1320,9 @@ try {
   for (const bad of [{model:'other'},{hardware:'2.0'},{connected:true},{status:'adopted'}])
     assert.throws(()=>replacement({...moveAP,status:{devices:[source,{...target,...bad}]}}));
   const output=dir+'/new';
+  moveAP.state.devices[from].ap_group='g1';
+  assert.throws(()=>replacement(moveAP));
+  moveAP.state.ap_groups={last:1,names:{g1:secret}};
   assert.equal(run(['replace-plan',output],JSON.stringify(moveAP)).status,0);
   assert.equal(run(['replace-plan',output],JSON.stringify(moveAP)).status,1);
   assert.equal(fs.statSync(output+'/config.json').mode&0o077,0);
@@ -1327,6 +1340,7 @@ try {
   const migrated=JSON.parse(fs.readFileSync(output+'/native.json')).devices;
   assert(!migrated[from]);
   assert.equal(migrated[to].driver,'probe');
+  assert.equal(migrated[to].ap_group,'g1');
   assert.deepEqual(migrated[to].managed_slots,[]);
   const caps={source:'join',model_id:7,hardware:'2.0',mesh:true,trunk:false,
     cloud_upgrade:secret,radios:[{band_ghz:'5'},{band_ghz:'5'},{band_ghz:'2.4'}]};

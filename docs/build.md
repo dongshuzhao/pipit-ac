@@ -13,6 +13,8 @@ The test target runs the [in-memory roaming scenario](testing.md#multi-client-wi
 
 The suite also runs `make -j1 test-ports` for the [offline Ethernet preview](testing.md#ethernet-access-vlan-preview) and [change and recovery rehearsal](testing.md#ethernet-change-and-recovery-rehearsal). This target uses a local UCI stand-in and requires no daemon. Run `make -j1 test-port-recovery` for the C++ preflight and synthetic recovery tests alone.
 
+Run `make -j1 test-groups` for the [local AP group](testing.md#local-ap-groups) persistence and queue checks. The full suite also covers UCI and JSON restarts, CLI and rpcd actions, the lab summary and LuCI in three languages.
+
 To run a standalone discovery listener on loopback, create an empty private directory and supply the JSON configuration directly.
 
 ```sh

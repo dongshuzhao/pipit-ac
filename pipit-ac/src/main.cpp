@@ -141,7 +141,12 @@ int client(vector<string> args, string path, bool rpc) {
     r = {{"method", "events"}};
     if (args.size() > 1) r["limit"] = number(args[1], 1, EventJournal::pageLimit);
     if (args.size() > 2) r["cursor"] = args[2];
+  } else if (args[0] == "group_create") {
+    require(args.size() == 2, "Usage: pipit-ctl group_create NAME");
+    r = {{"method", args[0]}, {"identity", ""}, {"value", args[1]}};
   } else {
+    if (args[0] == "group_move" || args[0] == "group_rename" || args[0] == "group_delete")
+      require(args.size() == 3, "Expected identity and value");
     args.resize(3);
     r = {{"method", args[0]}, {"identity", args[1]}, {"value", args[2]}};
   }

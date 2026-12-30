@@ -1687,6 +1687,7 @@ void journalHistory(const string &path) {
 }
 #include "roaming.hpp"
 #include "ethernet.hpp"
+#include "grouping.hpp"
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1699,10 +1700,15 @@ int main(int argc, char **argv) {
       ethernetPreflight();
       return 0;
     }
-    require(argc == 2 || (argc == 3 && (string(argv[2]) == "churn" || string(argv[2]) == "roaming")),
+    require(argc == 2 || (argc == 3 && (string(argv[2]) == "churn" || string(argv[2]) == "roaming" ||
+                                       string(argv[2]) == "groups")),
             "temporary directory required");
     string path = string(argv[1]) + "/fixture.json";
     require(!fs::exists(path) && !fs::exists(path + ".new"), "use a fresh test directory");
+    if (argc == 3 && string(argv[2]) == "groups") {
+      apGrouping(path);
+      return 0;
+    }
     if (argc == 3 && string(argv[2]) == "roaming") {
       roamingTimeline(path);
       return 0;

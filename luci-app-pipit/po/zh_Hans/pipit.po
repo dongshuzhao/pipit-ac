@@ -394,7 +394,7 @@ msgid "The firmware reviewed for this build lists no handler for the Modern wire
 msgstr "与此版本对应的固件中未找到现代模式无线模板（元素 118）的处理程序。请先使用探测模式。"
 
 msgid "Default"
-msgstr "默认值"
+msgstr "默认"
 
 msgid "Additional TX range"
 msgstr "附加发射功率范围"
@@ -2493,3 +2493,69 @@ msgstr "下方两个插孔及其设置均为虚构示例，与此 AP 无关。"
 
 msgid "The offline example is unavailable."
 msgstr "离线示例不可用。"
+
+msgid "Adopted APs"
+msgstr "已接管的 AP"
+
+msgid "Refresh controller status to check AP group support."
+msgstr "请刷新控制器状态，确认是否支持 AP 分组。"
+
+msgid "Current AP group"
+msgstr "当前 AP 分组"
+
+msgid "AP group"
+msgstr "AP 分组"
+
+msgid "All groups"
+msgstr "所有分组"
+
+msgid "No access points in this group."
+msgstr "此分组中没有接入点。"
+
+msgid "Manage groups"
+msgstr "管理分组"
+
+msgid "Groups organize access points on this controller. Moving an AP keeps its Wi-Fi settings and connections."
+msgstr "分组仅用于本控制器管理接入点。移动 AP 会保留其无线设置和现有连接。"
+
+msgid "Access points or groups changed. Reopen Manage groups and check your selection."
+msgstr "接入点或分组已更改。请重新打开“管理分组”并核对选择。"
+
+msgid "This group name is already in use."
+msgstr "此分组名称已被使用。"
+
+msgid "Default is reserved for unassigned access points."
+msgstr "“默认”是未分组接入点的保留组名。"
+
+msgid "Enter a group name of up to 50 characters."
+msgstr "请输入分组名称，最多 50 个字符。"
+
+msgid "You can create up to 64 groups."
+msgstr "最多可创建 64 个分组。"
+
+msgid "Could not save AP groups."
+msgstr "无法保存 AP 分组。"
+
+msgid "Create group"
+msgstr "创建分组"
+
+msgid "Group name"
+msgstr "分组名称"
+
+msgid "Rename group"
+msgstr "重命名分组"
+
+msgid "Delete group"
+msgstr "删除分组"
+
+msgid "Delete “%s” and return its APs to Default?"
+msgstr "删除“%s”并将组内 AP 移回默认分组？"
+
+msgid "AP groups"
+msgstr "AP 分组"
+
+msgid "Move AP"
+msgstr "移动 AP"
+
+msgid "Adopt an access point before moving it to a group."
+msgstr "接管接入点后即可将其移入分组。"

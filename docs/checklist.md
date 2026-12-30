@@ -170,6 +170,7 @@ Select cases by hardware and failure symptoms. Restore the baseline between expe
 | E40 | Rehearse a replacement draft and compare a separate balancing trial with observed moves. | Check changed session rejection and rollback file isolation. Verify candidate measurements and capacity before any manual action. | |
 | E45 | Run the [offline Ethernet preview](testing.md#ethernet-access-vlan-preview) with JSON and UCI. Compare the same example in LuCI. | Record the complete logical map and changed jacks only. Verify omitted and unused slots survive, a blocked clear yields no partial result and delivery stays off. Check expiry, replacement and the AP306I response flag separately. Keep physical inventory under E01. | |
 | E46 | Run the [offline Ethernet change and recovery rehearsal](testing.md#ethernet-change-and-recovery-rehearsal) for 48 and 67 with both draft formats. | Block an unverified inverse before any simulated change. Separate replies from full reads. Check lost replies, a new session, a changed omitted jack and full restoration. Stop on ambiguity. Expect zero delivery. Record physical mapping, forwarding and recovery separately when authorized. | |
+| E47 | Test [local AP groups](testing.md#local-ap-groups) with both roles, first and last groups, membership changes, restart and failed saves. | Confirm implicit Default, stable IDs on rename and atomic return to Default on deletion. Check group filters, private summaries, unchanged assignments, overrides, bindings and sessions, and zero AP commands. | |
 
 ### First stable release
 

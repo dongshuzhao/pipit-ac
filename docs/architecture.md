@@ -25,6 +25,12 @@ Keep protocol logic independent of LuCI and UCI. A future platform port can repl
 
 The [Ethernet preview](openwrt.md#headless-preview-inputs) is isolated from service configuration and provisioning. A dedicated `port_preview` method accepts a target and a bounded intent document. The CLI can also read a local file or the optional UCI draft package. Both formats share the same C++ validator and logical planner. Example bindings exist only in the requesting process. Real targets require independent session evidence held by the controller. There is no command serializer, saved port state or queue entry for either path.
 
+## Local AP groups
+
+The [AP group directory](../pipit-ac/src/ap-groups.hpp) belongs to the controller. Both configuration sources use the same private version 2 state file. Older files without group metadata start with an empty directory. The optional `ap_groups` record holds the last allocated number and up to 64 ID-to-name entries. Only adopted APs with a custom membership store an `ap_group` ID. An unassigned AP resolves to `default`. Deleting the last group keeps the allocation counter so an old ID cannot address a new group.
+
+Each [group action](openwrt.md#ap-groups) stages a copy of the directory and memberships, then uses the existing atomic state replacement. A failed save restores the previous in-memory copy. Moving an AP to its current group requires no write. Forgetting an AP removes its membership with the adoption. Group actions leave wireless profiles, assignment lists, per-AP overrides, command queues and station ownership alone. Status includes the custom directory once and a group ID per device. Group labels stay out of station events and the journal.
+
 ## Station ownership
 
 A join identifies an AP session, radio, slot and client MAC. The controller resolves the actual slot after profile merging. A move replaces the previous binding. A departure for another endpoint cannot retire it. Statistics and IP reports supply observations without independently establishing a binding.

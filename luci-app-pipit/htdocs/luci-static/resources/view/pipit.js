@@ -87,7 +87,7 @@ function networkMatrix(aps) {
 				E('tr',{class:'tr pipit-bands'},headers)
 			]),
 			E('tbody',{},rows.map(({ap,cells})=>E('tr',{class:'tr'},[
-				E('th',{class:'th',scope:'row'},[text(ap.displayName)]),
+				E('th',{class:'th',scope:'row'},[withDetail(ap.displayName,ap.groupLabel)]),
 				...networks.map(({key,slot})=>{
 					if (!cells.has(key)) return E('td',{class:'td','aria-label':_('Not assigned')},[text('—')]);
 					const count = cells.get(key), channel = configuredChannel(ap,slot);
@@ -205,10 +205,61 @@ function apSetup(admin, review, openSettings) {
 	}};
 }
 
+// AP groups describe current inventory only. They never select a wireless
+// profile, change a candidate set or limit the scope of a shared setting.
+const groupId = ap=>ap.ap_group ?? 'default';
+function apGroups(data) {
+	if (!Array.isArray(data?.ap_groups) || data.ap_groups.length>64 || data.error || data.stale) return null;
+	const labels = new Map([['default',_('Default')]]);
+	for (const row of data.ap_groups) {
+		if (typeof row?.id!=='string' || !/^g[1-9]\d{0,9}$/.test(row.id) ||
+			labels.has(row.id) || typeof row.name!=='string' || !row.name)
+			return null;
+		labels.set(row.id,row.name);
+	}
+	return data.devices.every(ap=>labels.has(groupId(ap))) ? labels : null;
+}
+
+// Supply labels as text, including names that contain markup.
+function optionsFor(input, entries, value) {
+	dom.content(input,Array.from(entries,([id,name])=>E('option',{value:id},[text(name)])));
+	input.value = value;
+}
+
+function groupFilter(change) {
+	const node = E('div',{class:'pipit-group-filter',hidden:true}), input = select([],'');
+	input.setAttribute('aria-label',_('AP group'));
+	input.onchange = change;
+	let labels, signature, instance;
+	return {node,
+		get active() { return labels?.size>1; },
+		get value() { return input.value; },
+		matches(ap) { return !input.value || (ap && groupId(ap)===input.value); },
+		label(ap) { return !node.hidden && ap ? labels.get(groupId(ap)) : ''; },
+		reset() { input.value = ''; },
+		update(data) {
+			labels = apGroups(data);
+			const next = JSON.stringify(Array.from(labels || []));
+			if (signature===next && instance===data.instance) return false;
+			const value = instance===data.instance && labels?.has(input.value) ? input.value : '';
+			signature = next;
+			instance = data.instance;
+			node.hidden = !labels || labels.size===1;
+			optionsFor(input,node.hidden ? [] : [['',_('All groups')],...labels],value);
+			if (node.hidden) dom.content(node,[]);
+			else if (!node.contains(input)) dom.content(node,widgets.get(input).node);
+			return true;
+		}
+	};
+}
+
 function overview(notice, details, setup) {
 	const map = E('div',{class:'pipit-scroll',role:'region',tabindex:'0','aria-label':_('Wireless topology')});
 	const matrix = E('div'), traffic = E('div');
-	let scale = 100, signature;
+	let scale = 100, signature, snapshot;
+	const groups = groupFilter(()=>update(snapshot));
+	groups.node.classList.add('pipit-toolbar');
+	const noMembers = E('p',{class:'pipit-empty',hidden:true});
 	function zoom(delta) {
 		scale = Math.max(75,Math.min(175,scale+delta));
 		map.style.fontSize = scale+'%';
@@ -254,6 +305,7 @@ function overview(notice, details, setup) {
 			deviceIcon(ap.model),
 			E('div',{},[
 				E('div',{class:'pipit-ap-name'},[text(ap.displayName)]),
+				...(ap.groupLabel ? [E('div',{},[text(ap.groupLabel)])] : []),
 				...(ap.source_ip ? [E('div',{class:'pipit-ap-ip'},[
 					...(ap.connected ? [] : [text(_('Last IP')+' ')]),
 					E('span',{dir:'ltr',class:'nowrap'},[text(ap.source_ip)])
@@ -294,16 +346,22 @@ function overview(notice, details, setup) {
 		if (expected && radios?.length === expected &&
 			radios.every(r=>Number.isFinite(r.up_kbps) && Number.isFinite(r.down_kbps))) {
 			const total = key=>radios.reduce((n,r)=>n+r[key],0);
-			return [ap.displayName,state(ap),ap.stations.length,_('All radios'),total('up_kbps'),total('down_kbps')];
+			return [withDetail(ap.displayName,ap.groupLabel),state(ap),ap.stations.length,_('All radios'),total('up_kbps'),total('down_kbps')];
 		}
 		const reports = ap.stations.filter(s=>freshMetrics(ap,s) &&
 			Number.isFinite(s.metrics?.up_kbps) && Number.isFinite(s.metrics?.down_kbps));
 		const sum = key=>reports.length ? reports.reduce((n,s)=>n+s.metrics[key],0) : null;
-		return [ap.displayName,state(ap),ap.connected ? ap.stations.length : null,
+		return [withDetail(ap.displayName,ap.groupLabel),state(ap),ap.connected ? ap.stations.length : null,
 			ap.connected ? reports.length+' / '+ap.stations.length : null,sum('up_kbps'),sum('down_kbps')];
 	}
 	function update(data) {
-		const adopted = data.devices.filter(a=>a.status==='adopted').map(a=>({...a,stations:connectedClients(a)}));
+		snapshot = data;
+		groups.update(data);
+		const all = data.devices.filter(a=>a.status==='adopted'), names = apNames(all);
+		const adopted = all.filter(groups.matches).map(a=>({...a,stations:connectedClients(a),
+			displayName:names(a),groupLabel:groups.label(a)}));
+		noMembers.hidden = !groups.value || adopted.length>0;
+		dom.content(noMembers,noMembers.hidden ? [] : text(_('No access points in this group.')));
 		topology.hidden = assignments.hidden = rates.hidden = !adopted.length;
 		if (!adopted.length) {
 			signature = null;
@@ -312,9 +370,7 @@ function overview(notice, details, setup) {
 			dom.content(traffic,[]);
 			return;
 		}
-		const names = apNames(adopted);
-		for (const ap of adopted) ap.displayName = names(ap);
-		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.source_ip,a.awaiting_discovery,a.connected,a.model,a.networks,a.driver,a.radios,
+		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.groupLabel,a.source_ip,a.awaiting_discovery,a.connected,a.model,a.networks,a.driver,a.radios,
 			a.stations.map(s=>[s.slot,s.mac,s.name,s.ssid])]));
 		if (next!==signature) {
 			drawMap(adopted);
@@ -325,7 +381,7 @@ function overview(notice, details, setup) {
 			_('Upload (Kbps)'),_('Download (Kbps)')],adopted.map(row),_('Wireless traffic by AP'))));
 	}
 	return {node:E('div',{class:'cbi-section pipit-overview'},[
-		E('h3',{},[text(_('Controller status'))]),notice,details,...setup.nodes,topology,assignments,rates
+		E('h3',{},[text(_('Controller status'))]),notice,details,...setup.nodes,groups.node,noMembers,topology,assignments,rates
 	]),update};
 }
 
@@ -1324,7 +1380,9 @@ function resultCount() {
 	}};
 }
 
-function listing(id, title, headers, filters, placeholder, empty, rows, extra, caption, compact=false) {
+function listing(id, title, headers, filters, placeholder, empty, rows, options, caption, compact=false) {
+	const extra = options?.extra;
+	const groups = options?.groupColumn!=null ? groupFilter(()=>{ page=0; draw(); }) : null;
 	const search = E('input', {type:'search', placeholder, value:'',
 		'aria-label':_('Search') + ' ' + title});
 	const hints = searchHints(search,id);
@@ -1338,7 +1396,7 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 	const position = E('span',{'aria-live':'polite'});
 	const pager = E('div', {class:'pipit-toolbar'},[previous,position,next]);
 	const tools = E('div', {class:'pipit-toolbar'}, [search,hints.list, ...(filters.length ? [widgets.get(filter).node] : []),
-		...(extra ? [extra] : []),results.node]);
+		...(groups ? [groups.node] : []),...(extra ? [extra] : []),results.node]);
 	let page = 0, data;
 	function draw(updateHints=false) {
 		if (!data) return;
@@ -1352,17 +1410,27 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 		}
 		const needle = search.value.trim().toLowerCase();
 		const all = rows(data);
+		if (groups?.active) for (const row of all) row.search = [...row.search,groups.label(row.ap)];
 		if (updateHints) hints.update(all.flatMap(r=>r.search));
-		tools.hidden = (!all.length || (compact && all.length<=10)) && !needle && !filter.value;
-		const items = all.filter(r => (!filter.value || r.tags.includes(filter.value)) &&
+		const emptyTools = !groups?.active && (!all.length || (compact && all.length<=10)) && !needle && !filter.value;
+		tools.hidden = !extra && emptyTools;
+		if (extra) search.hidden = widgets.get(filter).node.hidden = !!emptyTools;
+		const items = all.filter(r => (!groups || groups.matches(r.ap)) && (!filter.value || r.tags.includes(filter.value)) &&
 			r.search.join(' ').toLowerCase().includes(needle));
 		const pages = Math.max(1, Math.ceil(items.length / 10));
 		page = Math.min(page, pages - 1);
 		results.update(items.length,all.length);
 		const visible = items.slice(page * 10, page * 10 + 10);
-		const titles = typeof headers==='function' ? headers(data) : headers;
+		const columns = (values,label)=>{
+			if (!groups?.active) return values;
+			const out = values.slice();
+			out.splice(options.groupColumn,0,label);
+			return out;
+		};
+		const titles = columns(typeof headers==='function' ? headers(data) : headers,_('AP group'));
 		dom.content(body, items.length ? table(['#', ...titles], visible
-			.map((r,i) => [page * 10 + i + 1, ...(typeof r.cells==='function' ? r.cells() : r.cells)]), title, visible.map(r=>r.key))
+			.map((r,i) => [page * 10 + i + 1, ...columns(typeof r.cells==='function' ? r.cells() : r.cells,
+				groups?.label(r.ap))]), title, visible.map(r=>r.key))
 			: E('p', {class:'pipit-empty'}, [text(all.length ? _('No matching entries') : empty)]));
 		previous.disabled = page===0;
 		next.disabled = page===pages-1;
@@ -1375,14 +1443,18 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 		: E('div',{class:'cbi-section'},[heading,tools,body,pager]);
 	return {node,
 		find(value,scope='') {
+			groups?.reset();
 			search.value=value;
 			filter.value=scope;
 			search.oninput();
 			(scope ? filter : search).focus();
 		},
 		redraw() { preserve(body,draw); },
-		update(snapshot) {
+		update(snapshot,inventory=snapshot) {
 			data = snapshot;
+			const group = groups?.value;
+			groups?.update(inventory);
+			if (group && !groups.value) page=0;
 			preserve(body,()=>draw(true));
 		}};
 }
@@ -1415,7 +1487,8 @@ function eventHistory(go, refreshStatus) {
 		autocomplete:'off',spellcheck:'false'});
 	const search = searchBox(_('Search events'));
 	const results = resultCount();
-	const actions = E('div',{class:'pipit-toolbar pipit-event-search'},[search,reload,download,results.node]);
+	const groups = groupFilter(()=>{ page=0; draw(); });
+	const actions = E('div',{class:'pipit-toolbar pipit-event-search'},[search,groups.node,reload,download,results.node]);
 	const ap = searchBox(_('AP name or MAC')), client = searchBox(_('Client name or MAC'));
 	const aps = searchHints(ap,'event-ap'), clients = searchHints(client,'event-client');
 	const category = select([['',_('All categories')], ...Object.entries(journal.categories),
@@ -1446,6 +1519,14 @@ function eventHistory(go, refreshStatus) {
 	const when = e=>new Date(e.time*1000).toLocaleString();
 	const endpoint = slot=>policy.slotBand(slot) ? band(slot)+' '+_('WLAN %d').replace('%d',slot.split('_wlan')[1]) : slot;
 	const scope = e=>e.code==='client.move' ? [e.previous_ap,e.ap] : [e.ap];
+	// Resolve both ends against current membership. The journal never
+	// records or exports group names or historical assignments.
+	let inventory = new Map();
+	function currentGroups(e) {
+		const names = scope(e).map(id=>groups.label(inventory.get(id)));
+		if (names.length===1 || names[0]===names[1]) return names[0] || _('Unknown');
+		return direction(names[0] || _('Unknown'),names[1] || _('Unknown'));
+	}
 	function location(e) {
 		if (!e.ap) return null;
 		if (e.code!=='client.move') return withDetail(name(e.ap),endpoint(e.slot));
@@ -1485,6 +1566,7 @@ function eventHistory(go, refreshStatus) {
 		])],'cbi-modal');
 	}
 	function filters(preset={}) {
+		groups.reset();
 		page=0;
 		search.value=severity.value='';
 		ap.value=preset.ap || '';
@@ -1524,6 +1606,7 @@ function eventHistory(go, refreshStatus) {
 			(!/^(?:[\da-f]{2}:){5}[\da-f]{2}$/.test(q) && contains([id,label],q)));
 		const items=rows.filter(e=>{
 			if (legacy) return !query || contains([e.title,e.identity,e.slot],query);
+			if (groups.value && !scope(e).some(id=>groups.matches(inventory.get(id)))) return false;
 			if (!journal.matches(e,category.value) || (severity.value && severity.value!==e.severity)) return false;
 			if (accessPoint && !scope(e).some(id=>deviceMatch(id,name(id),accessPoint))) return false;
 			if (station && !deviceMatch(e.client,alias(e.client),station)) return false;
@@ -1538,7 +1621,7 @@ function eventHistory(go, refreshStatus) {
 		tools.hidden=legacy || !rows.length;
 		search.hidden=!rows.length;
 		for (const el of advanced) el.hidden=legacy;
-		reset.disabled=!(query || (!legacy && (category.value || severity.value || accessPoint || station)));
+		reset.disabled=!(query || (!legacy && (groups.value || category.value || severity.value || accessPoint || station)));
 		reload.hidden=['legacy','offline','stale'].includes(mode);
 		reload.disabled=mode==='loading';
 		download.disabled=!rows.length || (mode!=='ready' && mode!=='legacy');
@@ -1550,13 +1633,17 @@ function eventHistory(go, refreshStatus) {
 			E('option',{value:String(i)},[text((i+1)+' / '+pages)])));
 		position.value=String(page);
 		const visible=items.slice(page*size,page*size+size);
-		const headers=legacy ? [_('Time'),_('Device'),_('Event')] : [_('Time'),_('Event'),_('Access point'),_('Client'),''];
+		groups.node.hidden=legacy || !groups.active;
+		const extra=groups.active ? [_('Current AP group')] : [];
+		const headers=legacy ? [_('Time'),_('Device'),_('Event')] : [_('Time'),_('Event'),_('Access point'),...extra,_('Client'),''];
 		preserve(body,()=>dom.content(body,visible.length ? table(['#',...headers],visible.map((e,i)=>{
 			const n=page*size+i+1;
 			if (legacy) return [n,when(e),e.identity,e.slot && e.title==='WLAN deletion acknowledged but not saved' ?
 				_('The AP confirmed WLAN deletion, but Pipit could not save the change.')+' '+e.slot : e.title];
 			return [n,when(e),withDetail(eventLabel(e),journal.categories[e.category]+' ('+journal.severities[e.severity]+')'),
-				context(_('Access point'),location(e)),context(_('Client'),e.client && text(alias(e.client))),
+				context(_('Access point'),location(e)),
+				...(groups.active ? [context(_('Current AP group'),e.ap && text(currentGroups(e)))] : []),
+				context(_('Client'),e.client && text(alias(e.client))),
 				button(_('Details'),()=>details(e))];
 		}),_('Events'),visible.map(e=>e.sequence)) : rows.length || snapshot || legacy ?
 			E('p',{class:'pipit-empty'},[text(rows.length ? _('No matching entries') : _('No events recorded yet'))]) : []));
@@ -1622,6 +1709,11 @@ function eventHistory(go, refreshStatus) {
 		const previous=data;
 		data=latest;
 		const changed=previous?.instance && previous.instance!==data.instance;
+		const groupsChanged = groups.update(data);
+		const members = groups.active ? new Map(data.devices.map(a=>[a.identity,a])) : new Map();
+		const moved = groupsChanged || inventory.size!==members.size ||
+			Array.from(members).some(([id,a])=>!inventory.has(id) || groupId(inventory.get(id))!==groupId(a));
+		inventory = members;
 		if (data.stale || data.error) {
 			clear(data.stale ? 'stale' : 'offline');
 		} else if (data.journal==null) {
@@ -1636,7 +1728,8 @@ function eventHistory(go, refreshStatus) {
 		} else if (['legacy','offline','stale'].includes(mode)) {
 			clear('idle');
 		} else if (mode==='ready') {
-			updateNotice();
+			if (moved) draw();
+			else updateNotice();
 			return;
 		} else if (mode!=='unavailable') return;
 		draw();
@@ -1741,7 +1834,7 @@ function movementRows(data,events) {
 			    !Number.isSafeInteger(m.age) || m.age < 0 || !Number.isSafeInteger(m.count) || m.count < 1 ||
 			    (m.ap===a.identity && m.slot===s.slot)) continue;
 			const from = previous.get(m.ap), within = m.ap===a.identity;
-			moves.push({key:s.mac,age:m.age,tags:[within ? 'slot' : 'ap'],
+			moves.push({key:s.mac,ap:a,age:m.age,tags:[within ? 'slot' : 'ap'],
 				search:[s.name,s.mac,s.ssid,from,m.ap,a.name,a.identity],
 				cells:()=>{
 					const where = within ? names(a) : direction(from || _('Previous AP unknown'),names(a));
@@ -1788,7 +1881,7 @@ function wlanPairs(data,names) {
 		const key = a.key;
 		if (a.ssid) confirmed.add(key);
 		const result = b ? b.label : reason[problem];
-		rows.push({key,problem,tags:[b?'pair':'issue'],search:[a.label,a.ssid,result],
+		rows.push({key,ap:a.ap,problem,tags:[b?'pair':'issue'],search:[a.label,a.ssid,result],
 			cells:[a.label,a.ssid,a.vlan,result]});
 	}
 	// Older snapshots can still show examples. A persistent choice also
@@ -2085,29 +2178,29 @@ function roamingDiagnostics(loading,log,selectedCount,choose) {
 		[['exact',_('Exact inventory match')],['related',_('Related build only')],['conflict',_('Conflicting evidence')]],
 		_('AP or model'),_('No connected access points.'),({peers,selected})=>peers.map(p=>{
 			const {ap,name,result} = p;
-			return {key:ap.identity,search:[name,ap.model,ap.firmware],tags:[result.kind,...(result.differences?.length || result.reviewFT?['conflict']:[])],
+			return {key:ap.identity,ap,search:[name,ap.model,ap.firmware],tags:[result.kind,...(result.differences?.length || result.reviewFT?['conflict']:[])],
 				cells:()=>[lines([name,catalog.displayModel(ap.model),ap.hardware && 'V'+ap.hardware]),guidance(p,selected),
 					joinCell(result),firmwareCell(result,ap),hardware(result.profile)]};
-		}),null,flagHelp,true);
+		}),{groupColumn:2},flagHelp,true);
 	const pairs = listing('roaming-pairs',_('Two-AP WLAN check'),
 		[_('Access point'),_('Network name (SSID)'),'VLAN',_('Example peer or reason'),''],
 		[['pair',_('Matching configuration')],['issue',_('Needs attention')]],_('AP or SSID'),
 		_('A current two-AP comparison is unavailable.'),comparison=>comparison.rows.map(row=>({
 			...row,cells:()=>[...row.cells,comparison.members.has(row.key) ?
 				pick(_('Use as source'),comparison.members.get(row.key)) : null]
-		})),null,
+		})),{groupColumn:1},
 		_('Each slot shows one matching slot on another AP, when available. Check firmware and client behavior separately.'),true);
 	const wlans = listing('roaming-wlans',_('WLAN compatibility'),
 		({columns})=>[_('Access point'),_('Network name (SSID)'),_('Configured security'),...columns.map(k=>'802.11'+k)],
 		[['1','2.4 GHz'],['2','5 GHz']],_('AP or SSID'),_('No confirmed WLAN layout available.'),
 		({peers,columns})=>peers.flatMap(({ap,name,result,wlan})=>wlan.map(w=>({
-			key:ap.identity+'/'+w.slot,search:[name,w.ssid],tags:[policy.slotBand(w.slot)],
+			key:ap.identity+'/'+w.slot,ap,search:[name,w.ssid],tags:[policy.slotBand(w.slot)],
 			cells:()=>{
 				const mode = profiles.security(w);
 				return [name,lines([w.ssid,band(w.slot)+', '+_('Slot')+' '+w.slot.slice(-1)]),securityLabel(w),
 					...columns.map(k=>constraint(k,result,mode))];
 			}
-		}))),null,_('These are confirmed controller assignments. Check that each BSS is enabled on the AP. Driver security and client capabilities are unknown.'),true);
+		}))),{groupColumn:1},_('These are confirmed controller assignments. Check that each BSS is enabled on the AP. Driver security and client capabilities are unknown.'),true);
 
 	aps.node.classList.add('pipit-builds');
 	wlans.node.classList.add('pipit-wlan-checks');
@@ -2118,19 +2211,19 @@ function roamingDiagnostics(loading,log,selectedCount,choose) {
 		return listing('roaming-'+element,trigger ? triggerTitle : rrmTitle,
 			[_('Access point'),...observationHeaders(trigger),''],[],_('AP or model'),_('No matching entries'),
 			items=>items.map(({ap,name,key,r})=>({
-				key:ap.identity+'/'+key,search:[name,ap.model,ap.identity],
+				key:ap.identity+'/'+key,ap,search:[name,ap.model,ap.identity],
 				cells:()=>[name,...observationCells(r),button(_('Details'),()=>showDetails(ap,'observations',log.link))]
-			})),null,'',true);
+			})),{groupColumn:1},'',true);
 	}
 	const triggers = reportList(88), neighbors = reportList(93);
-	return {selectedCount,nodes:[pairs.node,aps.node,wlans.node,notice,triggers.node,neighbors.node], update(peers,selected,comparison) {
+	return {selectedCount,nodes:[pairs.node,aps.node,wlans.node,notice,triggers.node,neighbors.node], update(peers,selected,comparison,review,inventory) {
 		const columns = features.filter(k=>selected[k]);
 		pairs.node.hidden = !columns.length || !comparison;
-		pairs.update(pairs.node.hidden ? {rows:[]} : comparison);
+		pairs.update(pairs.node.hidden ? {rows:[]} : comparison,inventory);
 		const show = columns.length && peers.some(p=>p.wlan.length);
 		wlans.node.hidden = !show;
-		aps.update({peers,selected});
-		wlans.update({peers:show?peers:[],columns});
+		aps.update({peers,selected},inventory);
+		wlans.update({peers:show?peers:[],columns},inventory);
 		const items = peers.flatMap(p=>freshReports(p.ap).map(i=>({...i,name:p.name})));
 		dom.content(notice,text(items.length ?
 			_('At the last refresh, these reports were under two minutes old. Station rows can repeat. Open Details for the association check on each trigger report.') :
@@ -2138,7 +2231,7 @@ function roamingDiagnostics(loading,log,selectedCount,choose) {
 		for (const [list,type] of [[triggers,88],[neighbors,93]]) {
 			const rows = items.filter(i=>i.r.element===type);
 			list.node.hidden = !rows.length;
-			list.update(rows);
+			list.update(rows,inventory);
 		}
 	}};
 }
@@ -2291,7 +2384,7 @@ function roaming(admin,log) {
 	choices.append(feedback,scope.feedback);
 	const moves = listing('movement',_('Recent moves'),[_('Client'),_('Last move'),_('When'),''],
 		[['ap',_('Between APs')],['slot',_('Within one AP')]],_('Name, MAC, AP or SSID'),
-		_('No moves recorded for connected devices.'),data=>movementRows(data,log.link),null,
+		_('No moves recorded for connected devices.'),data=>movementRows(data,log.link),{groupColumn:2},
 		_('The latest change per connected device. A move alone does not confirm fast roaming.'),true);
 	moves.node.classList.add('pipit-moves');
 	const movementHistory=button(_('Movement history'),()=>log.link?.({category:'client.move'}));
@@ -2352,7 +2445,7 @@ function roaming(admin,log) {
 				diagnostics = roamingDiagnostics(()=>index===undefined,log,review.length,choose);
 				dom.content(reports,diagnostics.nodes);
 			}
-			diagnostics.update(peers,selected,pairs,review);
+			diagnostics.update(peers,selected,pairs,review,snapshot);
 		}
 		else if (diagnostics) {
 			diagnostics = null;
@@ -2401,8 +2494,105 @@ function roaming(admin,log) {
 	}};
 }
 
+function groupManager(admin, refresh) {
+	if (!admin) return {update() {}};
+	let latest;
+	const manage = button(_('Manage groups'),()=>open(),'cbi-button-action');
+	function snapshot(data) {
+		if (!apGroups(data)) return null;
+		return JSON.stringify([data.instance,data.ap_groups.map(g=>[g.id,g.name]).sort(),
+			data.devices.filter(a=>a.status==='adopted').map(a=>[a.identity,a.name,groupId(a)]).sort()]);
+	}
+	function open(selected='') {
+		const labels = apGroups(latest);
+		if (!labels) return;
+		const original = snapshot(latest);
+		const adopted = latest.devices.filter(a=>a.status==='adopted');
+		const name = apNames(adopted);
+		const counts = new Map();
+		for (const a of adopted) counts.set(groupId(a),(counts.get(groupId(a)) || 0)+1);
+		const root = E('div',{class:'pipit-dialog'},[
+			E('p',{class:'description'},[text(_('Groups organize access points on this controller. Moving an AP keeps its Wi-Fi settings and connections.'))])
+		]);
+		const show = ()=>ui.showModal(_('Manage groups'),[root],'cbi-modal');
+		async function save(action,id,value) {
+			if (snapshot(latest)!==original)
+				throw Error(_('Access points or groups changed. Reopen Manage groups and check your selection.'));
+			const result = await actionCall(action,id,value);
+			if (!result?.ok) {
+				const messages = new Map([
+					['Duplicate AP group name',_('This group name is already in use.')],
+					['Reserved AP group name',_('Default is reserved for unassigned access points.')],
+					['Invalid AP group name',_('Enter a group name of up to 50 characters.')],
+					['AP group limit reached',_('You can create up to 64 groups.')],
+					['Unknown AP group',_('Access points or groups changed. Reopen Manage groups and check your selection.')],
+					['AP group name changed',_('Access points or groups changed. Reopen Manage groups and check your selection.')],
+					['AP not adopted',_('Access points or groups changed. Reopen Manage groups and check your selection.')]
+				]);
+				throw Error(messages.get(result?.error) || result?.error || _('Could not save AP groups.'));
+			}
+			await refresh(true);
+			if (apGroups(latest)) open(selected);
+			else ui.hideModal();
+		}
+		function nameField(id) {
+			const input = textInput(labels.get(id) || '');
+			const submit = actionButton(id ? _('Save') : _('Create group'),()=>
+				save(id ? 'group_rename' : 'group_create',id,input.value.trim()),'cbi-button-positive');
+			input.oninput = ()=>{
+				const value = input.value.trim();
+				submit.disabled = !value || value===labels.get(id) || [...value].length>50;
+			};
+			input.oninput();
+			return formRow(id ? 'rename-group' : 'new-group',_('Group name'),input,
+				_('Enter a group name of up to 50 characters.'),[submit]);
+		}
+		function rename(id) {
+			ui.showModal(_('Rename group'),[E('div',{class:'pipit-dialog'},[nameField(id),
+				E('div',{class:'right pipit-toolbar'},[cancelButton(_('Dismiss'),show)])])],'cbi-modal');
+		}
+		function remove(id,label) {
+			confirmAction(_('Delete group'),_('Delete “%s” and return its APs to Default?').replace('%s',()=>label),
+				()=>save('group_delete',id,label),show);
+		}
+		root.append(nameField(''));
+		if (labels.size>1 && adopted.length) {
+			const ap = select([],''), to = select([],'');
+			const current = new Map(adopted.map(a=>[a.identity,groupId(a)]));
+			optionsFor(ap,[['',_('Choose an access point')],...adopted.map(a=>[a.identity,name(a)])],
+				current.has(selected) ? selected : '');
+			optionsFor(to,labels,'default');
+			const move = actionButton(_('Move AP'),()=>save('group_move',selected,to.value));
+			to.onchange = ()=>{ move.disabled = !selected || current.get(selected)===to.value; };
+			ap.onchange = ()=>{
+				selected = ap.value;
+				to.disabled = !selected;
+				to.value = current.get(selected) || 'default';
+				to.onchange();
+			};
+			ap.onchange();
+			root.append(E('h4',{},[text(_('Move AP'))]),formRow('group-ap',_('Access point'),ap),
+				formRow('group-destination',_('AP group'),to,null,[move]));
+		} else if (labels.size>1) {
+			root.append(E('p',{class:'description'},[text(_('Adopt an access point before moving it to a group.'))]));
+		}
+		root.append(table([_('AP group'),_('Adopted APs'),''],
+			Array.from(labels,([id,label])=>[label,counts.get(id) || 0,id==='default' ? null : [
+				button(_('Rename'),()=>rename(id)),button(_('Delete group'),()=>remove(id,label),'cbi-button-negative')
+			]]),_('AP groups')));
+		root.append(E('div',{class:'right pipit-toolbar'},[cancelButton(_('Close'))]));
+		show();
+	}
+	return {button:manage,update(data) {
+		latest = data;
+		manage.disabled = !apGroups(data);
+		manage.title = manage.disabled ? _('Refresh controller status to check AP group support.') : '';
+	}};
+}
+
 function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments, hints=()=>({})) {
 	let reference = null, catalogRequest;
+	const groups = groupManager(admin,refresh);
 	const ports = {hints,update(data) {
 		this.current = data.error || data.stale ? null : data;
 		if (this.dialog?.root.isConnected) this.dialog.update();
@@ -2420,14 +2610,14 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 			});
 			const actions = [button(_('Details'), () => showDetails(a,undefined,log.link))];
 			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments, ports)));
-			return {key:a.identity,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
+			return {key:a.identity,ap:a,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
 				search:[a.name,a.identity,a.model,catalog.displayModel(a.model),a.source_ip], cells:[
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
 				apModel(a, catalog.iconFor(reference, a.model)), a.source_ip,
 				!a.awaiting_discovery && failedHandshake(a) ? _('DTLS handshake failed') : a.dtls?.current?.state === 'pending' ? _('Handshake in progress') : state(a),
 				a.status === 'pending' ? null : E('div', {}, radios),
 				a.profiles.join(', '), withDetail(a.driver,a.provision_status ?? a.apply_status), actions]};
-		}));
+		}),{groupColumn:1,extra:groups.button});
 	aps.loadCatalog = () => catalogRequest ??= catalog.load().then(index => {
 		if (index) {
 			reference = index;
@@ -2513,15 +2703,15 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 	const clients = listing('clients',_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',
 		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['moved',_('Observed moves')], ['candidate',_('5 GHz candidate')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
 		_('Name, MAC, IP, AP or SSID'), _('No clients reported yet'), data => data.devices.flatMap(a => a.stations.map(s => ({
-			key:a.identity+'/'+s.mac, tags:[band(s.slot), s.weak ? 'weak' : '',s.movement?'moved':'',candidate(a,s)?'candidate':''], search:[s.name,s.mac,s.ip,s.ipv6,s.ssid,a.identity,a.name,a.source_ip],
+			key:a.identity+'/'+s.mac, ap:a, tags:[band(s.slot), s.weak ? 'weak' : '',s.movement?'moved':'',candidate(a,s)?'candidate':''], search:[s.name,s.mac,s.ip,s.ipv6,s.ssid,a.identity,a.name,a.source_ip],
 			cells:()=>[s.name,s.mac,withDetail(s.ip,s.ipv6),button(a.name||a.identity,()=>{go('aps'); aps.find(a.identity);}),clientBand(data,a,s),
 				openNetwork && s.ssid ? button(s.ssid,()=>openNetwork(s.ssid)) : s.ssid,s.vlan,
 				[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(', '),
 				s.rssi == null ? null : s.rssi + ' dBm' + (s.weak ? ' (' + _('Weak') + ')' : ''),
 				...rates(a,s),
 				s.since ? new Date(1000*s.since).toLocaleString() : null,stationActions(data,s)]
-		}))));
-	return {log, aps, ports, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
+		}))),{groupColumn:4});
+	return {log, aps, ports, groups, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
 		sampleRates(data);
 		clients.update(data);
 		const rows = data.temporary_blocks || [];
@@ -3482,6 +3672,7 @@ return view.extend({
 			plan?.update({error:_('Resume LuCI polling to recalculate.'),devices:[],stale:true});
 			entries?.log.update({devices:[],events:[],stale:true});
 			entries?.ports.update({stale:true});
+			entries?.groups.update({stale:true});
 			entries?.roaming.update({devices:[],stale:true});
 		}
 		async function fetchStatus() {
@@ -3541,7 +3732,8 @@ return view.extend({
 				lastReloadFailed = reloadFailed;
 			}
 		}
-		function refresh() {
+		function refresh(afterWrite=false) {
+			if (afterWrite===true && pending) return pending.then(()=>refresh());
 			if (!pending) pending = fetchStatus().finally(() => { pending = null; });
 			return pending;
 		}

@@ -146,6 +146,9 @@ function replacement({from,to,config,state,status},destination) {
   if (src?.model_id!=null && dst?.model_id!=null) check(src.model_id===dst.model_id);
   for (const caps of [src,dst]) if (caps?.hardware) check(caps.hardware===target.hardware);
   check(Array.isArray(old.profiles) && old.profiles.includes('default'));
+  if (old.ap_group!==undefined)
+    check(typeof old.ap_group==='string' && /^g[1-9]\d{0,9}$/.test(old.ap_group) &&
+      typeof state.ap_groups?.names?.[old.ap_group]==='string');
   const rows=structuredClone(config), staged=structuredClone(state);
   let networks=0, radios=0, controllers=0;
   for (const row of rows) {
@@ -170,6 +173,7 @@ function replacement({from,to,config,state,status},destination) {
   staged.devices[to]={
     info:{identity:to,base_mac:to,model:target.model,hardware:target.hardware},
     driver:'probe',profiles:old.profiles,name:old.name,led:old.led,country:old.country,
+    ...(old.ap_group!==undefined ? {ap_group:old.ap_group} : {}),
     managed_slots:[],managed_wireless:false
   };
   if (destination) {
