@@ -169,6 +169,7 @@ tools/lab-pcap.js
 tools/lab-plans.js
 tools/lab-profiles.js
 tools/lab-reply.js
+tools/lab-restore.js
 tools/lab-sim.js
 tools/lab-xap.js
 tools/lab.js

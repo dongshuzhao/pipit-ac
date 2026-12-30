@@ -110,7 +110,7 @@ function compare(index,ap) {
 	const related = group.filter(p=>p.setup && features.some(k=>p.setup[k]) && p!==profile);
 	if (!profile || (profile.source==='transport_only' && !profile.setup))
 		return {flags,kind:related.length===1?'related':'unknown',hint:related.length===1?related[0]:null};
-	const differences = flags && profile.join ? bits.filter(b=>flags[b]!==profile.join[b]) : [];
+	const differences = flagDifferences(flags,profile);
 	// A hardware pass can involve a different FT path. Keep the observation
 	// separate and prompt for review before applying this static comparison.
 	const reviewFT = profile.setup?.r==='ft_stub' && profile.hardware.r?.result==='passed';
@@ -240,6 +240,19 @@ function preflight(data) {
 	return p.state===state ? p : null;
 }
 
+function flagDifferences(flags,profile) {
+	return flags && profile?.join ? bits.filter(b=>flags[b]!==profile.join[b]) : [];
+}
+
+// Shared with the synthetic roster check. Only bit 25 is necessary here.
+// Even a positive raw flag can be intersected with a stored record or
+// rejected by another filter. A profile cannot supply a missing Join.
+function recipientEvidence(flags,profile) {
+	const join = knownBits(flags) ? Object.fromEntries(bits.map(bit=>[bit,flags[bit]])) : null;
+	const recipient = !join ? 'unknown' : join.control25 ? 'possible' : 'bit_clear';
+	return {join,recipient,disagreements:flagDifferences(join,profile)};
+}
+
 // Inventory only. Do not project a selected pair, switch values, controller
 // database flags, or a delivery result onto the ordinary R5010 broadcast.
 // Return only snapshot positions, validated slots and bounded observations.
@@ -269,13 +282,9 @@ function sharedScope(data,index) {
 		const session = ap.connected===false ? 'offline' : !current ? 'unknown' :
 			age>120 || claim.block==='stale' ? 'stale' : 'current';
 		const result = session==='current' ? compare(index,ap) : {kind:'unknown'};
-		const join = result.flags ? Object.fromEntries(bits.map(bit=>[bit,result.flags[bit]])) : null;
-		// Only bit 25 is necessary here. Even a positive raw flag can be
-		// intersected with a stored record or rejected by another filter.
-		const recipient = !join ? 'unknown' : join.control25 ? 'possible' : 'bit_clear';
+		const evidence = recipientEvidence(result.flags,result.profile);
 		const slots = scopeSlots(ap,claim,session,result);
-		aps.push({device,session,join,recipient,firmware:result.kind,reviewedSetup:!!result.profile?.setup,
-			disagreements:result.differences || [],slots});
+		aps.push({device,session,...evidence,firmware:result.kind,reviewedSetup:!!result.profile?.setup,slots});
 	}
 	return {preflight:!!check,aps,controllerRecord:null,delivery:null,effective:null};
 }
@@ -337,7 +346,7 @@ function scopeSlots(ap,claim,session,result) {
 
 const api = {createIndex,compare,joinProduct,networks,security,featurePath,preflight,confirmedSlot,sessionContext,sharedScope};
 if (typeof baseclass==='undefined') {
-	module.exports = {...api,btmProfile};
+	module.exports = {...api,btmProfile,recipientEvidence,validSlot};
 } else {
 	let pending;
 	return baseclass.extend({...api,load() {

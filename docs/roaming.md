@@ -474,6 +474,48 @@ The baseline must pass the decoder's display filters, have strategy 1 or 2 and u
 
 The tool changes one byte in a private scratch copy. It checks the entire independently supplied result, repeats the check before restore and changes just that byte back on the fresh copy. It compares the reverse candidate and final readback with the original. It emits no record, identifier, digest or tail. `changeBytes` and `restoreBytes` count scratch differences only. Exit 0 with `simulated` means `unchanged` (zero edits) or `complete` (one each way). Exit 2 indicates a blocked step, missing input or unsupported fixture. A block stops subsequent steps and never assumes automatic recovery. `applied`, `rolledBack` and radio outcomes stay null. No independent stock reader for these observations is known. One fixture cannot verify an AC-wide broadcast.
 
+### Rehearse a shared change and restore
+
+Use the host tool to check **one** shared R5010 switch change across an invented inventory. Run the worked example first. It keeps the controls in memory and prints two summaries. The first completes a round trip on three APs. In the second, AP 2 has only an acknowledgement after restore. Expect `matchedRestore: [1,3]` and `reconcile: [2]`.
+
+```sh
+node tests/lab-restore.js
+```
+
+For a custom case, follow `sharedFixture` in [the tests](../tests/lab-restore.js). Only use invented inputs. Never copy a status sample, a device record or a capture into the fixture.
+
+```sh
+node tools/lab.js roam-restore r5010 shared < synthetic.json
+```
+
+Use one JSON array of at most 65,536 bytes. Keep the [single-AP request and phase order](#rehearse-exact-change-and-restore). Insert a scope row after the request and group all targets by phase.
+
+| Row | Format |
+| --- | --- |
+| Request | `[feature,value]` once for the entire run. Use `k`, `v` or `r` and 0 or 1. |
+| Scope | `["scope",epoch,"complete",roster]`. Each of 2–8 entries is `[build,session,[ft18,control25,extra53],slots]`. AP numbers start at 1 in roster order. |
+| Each phase | `[name,epoch,"complete",batch]`. Include each AP exactly once, in any order. |
+| Observation in a batch | `[ap,session,sample,record,states]`. Supply an independent complete invented record and one `[slot,[k,v,r]]` per BSS. |
+| Setup in a batch | `[ap,session,inputs]` for `change` and `restore`. Supply one `[slot,setup]` per BSS using the [switch setup fields](#rehearse-a-switch-change). |
+
+**Establish scope first.** Include every possible recipient and all its BSSes, even an unrelated WLAN on the source AP or a third AP outside the chosen pair. Use 1–8 distinct slots per AP (`radio1_wlan1` through `radio2_wlan7` on radios 1 and 2). Do not split or trim a larger inventory. Roster numbers belong only to this fixture. Never carry over device positions from `roam-scope`.
+
+Use the [exact build keys](#compare-wired-builds) `xap3000gi-v1-20211209`, `xap3000gi-v2-20230209`, `xap1800gi-v1-20211202` or `xap1807gc-v1-20211202`. Supply three independent boolean Join flags. Bit 25 is necessary for a possible ordinary recipient. Bit 18 informs the FT warning. Bit 53 concerns a separate path. Missing or conflicting evidence blocks the rehearsal. A related build cannot supply a setter.
+
+`complete` is a synthetic assumption at each checkpoint. Use `null` in its place to model uncertain coverage. Keep the epoch and each AP's session fixed. Change the epoch on membership, assignment, build or Join changes, controller restart or an outside edit. Change the session on rejoin. Use integers 0–65535 for epoch and sample and 1–65535 for session. Advance each AP's sample by one per observation. These guards can only catch reported changes. The [scope preview](#preview-shared-setting-scope) cannot supply this guarantee, the final controller record or independent readbacks.
+
+**Check both directions.** Require complete, identical originals on all APs at `baseline` and again at `current`. Even one different opaque byte prevents a common edit. Each BSS must match all three switches independently. Stop there for an unchanged request. In addition to the single-AP guards, leave weak-client removal off on both bands. This rehearsal limit cannot guarantee voluntary BTM behavior.
+
+The tool checks one shared scratch record against each target's setup, then checks independent `changed` reads and fresh `before_restore` reads. It repeats setup in reverse and compares each `restored` read against the entire original. Byte counts refer to the shared record once per direction.
+
+**Read a block.** Exit 2 stops dependent work. Inspect `stage`, `reason` and the first affected `target` if known. Use `null` for an unavailable read. An `"ack"`, identical `"retry"` or setter `"model"` in place of the record earns no credit.
+
+- At `changed` and `restored`, a complete batch still lets the tool check other APs independently. `matchedChange` and `matchedRestore` list APs whose entire record and all BSSes matched at those checkpoints.
+- Once the change passes setup, every target stays in `reconcile` until its own final read matches. A partial change therefore leaves even the confirmed changes outstanding.
+- If `reviewScope` is true, recheck the whole inventory, including possible new recipients, before relying on any list. No retry or repair runs automatically.
+
+All results are synthetic. Delivery, effective changes, rollback and client behavior remain unknown. No hardware case can pass from this rehearsal.
+
 ## XAP station capability lifetime
 
 **There is no proven lifetime in seconds for RRM or BTM.** The [station check](#control-and-report-readiness) reads the station record linked to the serving BSS. A new radio read can disagree with that record. The age used by maintenance measures general station activity.
