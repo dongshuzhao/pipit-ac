@@ -28,8 +28,7 @@ archive=openwrt-sdk-$release-${target_name}_gcc-14.3.0_musl.Linux-x86_64.tar.zst
 sdk=$(mktemp -d)
 trap 'rm -rf "$sdk"' EXIT
 cd "$sdk"
-curl --retry 3 -fsSL "https://downloads.openwrt.org/releases/$release/targets/$target/$archive" -o sdk.tar.zst
-echo "$digest  sdk.tar.zst" | sha256sum -c -
+bash "$root/tools/sdk-download.sh" "https://downloads.openwrt.org/releases/$release/targets/$target/$archive" "$digest"
 tar --zstd -xf sdk.tar.zst --strip-components=1
 ./scripts/feeds update base packages luci
 ./scripts/feeds install -a -p base

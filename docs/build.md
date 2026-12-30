@@ -97,6 +97,8 @@ done
 
 Run `tools/ci-openwrt.sh standard` or `tools/ci-openwrt.sh bundled` on an SDK build host. The second command selects `PIPIT_BUNDLE_RUNTIME=1` before package discovery. Both variants provide the same controller package and LuCI interface. Install one pair only.
 
+The CI helper downloads the pinned SDK over HTTP/1.1. It allows four attempts within 75 minutes, resumes interrupted transfers where available and verifies the full checksum before extraction. Run `node tests/sdk-download.js` with Bash, curl and sha256sum to test resumption, range refusal, corrupt content and retry limits on loopback.
+
 - Standard uses the distribution's libstdc++ and liblzma.
 - Bundled links the C++ runtime and liblzma into the controller. It still requires compatible system musl, libgcc, libcrypto and the declared OpenWrt services. Rebuild to pick up fixes to the embedded libraries.
 

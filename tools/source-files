@@ -165,6 +165,7 @@ tests/ports.js
 tests/recovery.cpp
 tests/roaming.hpp
 tests/roaming.js
+tests/sdk-download.js
 tests/view.js
 tools/OpenSSL-LICENSE.txt
 tools/audit-apks.sh
@@ -187,6 +188,7 @@ tools/lab-xap.js
 tools/lab.js
 tools/package-static.sh
 tools/port-rehearsal.hpp
+tools/sdk-download.sh
 tools/source-files
 tools/source.sh
 tools/static-licenses/musl.txt
