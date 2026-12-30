@@ -50,6 +50,7 @@ luci-app-pipit/htdocs/luci-static/resources/pipit/ap-catalog/icons/wall-two.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/ap-generic.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/catalog.js
 luci-app-pipit/htdocs/luci-static/resources/pipit/dashboard.css
+luci-app-pipit/htdocs/luci-static/resources/pipit/fit-switch.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/journal.js
 luci-app-pipit/htdocs/luci-static/resources/pipit/logo.svg
 luci-app-pipit/htdocs/luci-static/resources/pipit/policy.js

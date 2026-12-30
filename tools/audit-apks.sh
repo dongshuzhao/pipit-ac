@@ -33,9 +33,11 @@ for archive do
     fi
   done
 done
-for asset in view/pipit.js pipit/policy.js pipit/catalog.js pipit/roaming.js pipit/journal.js pipit/dashboard.css pipit/ap-generic.svg pipit/logo.svg; do
+for asset in view/pipit.js pipit/policy.js pipit/catalog.js pipit/roaming.js pipit/journal.js pipit/dashboard.css pipit/ap-generic.svg pipit/fit-switch.svg pipit/logo.svg; do
   test -s "$tmp/www/luci-static/resources/$asset"
 done
+selector=luci-static/resources/pipit/fit-switch.svg
+cmp "$root/luci-app-pipit/htdocs/$selector" "$tmp/www/$selector"
 catalog=luci-static/resources/pipit/ap-catalog
 profiles=luci-static/resources/pipit/roaming-profiles.json
 cmp "$root/luci-app-pipit/htdocs/$profiles" "$tmp/www/$profiles"

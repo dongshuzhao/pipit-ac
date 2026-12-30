@@ -171,6 +171,14 @@ A timing pair needs one request with an Ethernet Calling-Station-Id, one reverse
 
 The signed gap in milliseconds is the first DHCP time minus the observed Access-Accept time. Negative means DHCP appeared earlier. beforeRequest is a subset of beforeAccept. Missing packets, independent DHCP renewals and unrelated RADIUS exchanges can invalidate a trial. The tool does not verify RADIUS authenticity or infer AP enforcement. No RADIUS server, admission hook, VLAN assignment or DHCP policy is enabled by this test.
 
+### LuCI discovery and list checks
+
+Run `node tests/view.js` for the [setup guide](openwrt.md#add-a-wired-ap-in-luci), Pending shortcut, filters, network help and read-only role. The mock exercises the status poll with synthetic APs. It cannot verify theme rendering or physical switch positions.
+
+- **D01–D02 and O01.** On a separately authorized passive baseline, open the guide before discovery. Verify that the indicator points to FIT in the drawing and compare the actual AP’s printed label before power. Check the prompt on Overview and in the open guide as a pending AP appears. The tab, focus, pending edits and zero-reply baseline must hold. Pause polling for 30 seconds. Check that the shortcut disappears until fresh status returns. Check stopped and disabled states separately.
+- **O02–O04.** Use a narrow phone and a desktop in light and dark LuCI themes. Check step numbering, switch labels, button wrapping and keyboard focus. With an existing search, filter or later page, **Review pending APs** should open the first Pending page. Verify list headings stay plain across filters, including Events and Recent events. Check row IDs, page controls and native validation badges. A monitoring account can inspect the list without adoption or settings controls. During Discovery only, even an administrator cannot adopt. After a separately authorized J01, check that the adopted AP leaves Pending.
+- **O05.** Check the description beneath **OpenWrt network**, the resolved device and the saved manual fallback. Confirm that a missing interface stays selected. Leave the network unchanged during inspection.
+
 ## Stop and report
 
 Disconnect AP power, stop Pipit, restore discovery_only to 1 and enabled to 0, commit pipit and disable any lab boot registration. Restore switch settings. Keep the lab disconnected until old adoptions and test credentials have been reviewed. Stopping or forgetting does not restore AP settings. Restore a private backup through supported procedures before reuse.

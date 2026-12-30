@@ -15,8 +15,53 @@ msgstr "各 AP 無線流量"
 msgid "Unknown network"
 msgstr "未知網路"
 
-msgid "Review discovered devices in Access points."
-msgstr "請在「存取點」中檢視已發現的裝置。"
+msgid "Add new AP"
+msgstr "新增 AP"
+
+msgid "Review pending APs"
+msgstr "檢視待接管的 AP"
+
+msgid "If your AP has a FIT/FAT switch, set it to FIT (managed mode) before connecting power. Follow the printed label."
+msgstr "若 AP 有 FIT/FAT 開關，請在通電前依機身標示切換至 FIT（受管模式）。"
+
+msgid "FIT/FAT switch set to FIT (managed mode)"
+msgstr "FIT/FAT 開關已切換至 FIT（受管模式）"
+
+msgid "Connect the AP uplink by Ethernet to a router LAN port or a switch port on the same network as the controller."
+msgstr "用網路線將 AP 上行埠接到路由器的 LAN 埠或交換器連接埠，確保與控制器在同一網路。"
+
+msgid "Use compatible PoE or the power supply specified for your AP. Check power and the Ethernet link."
+msgstr "使用相容的 PoE 或 AP 指定的電源，檢查供電及網路線連線。"
+
+msgid "One AP is waiting for review."
+msgstr "已發現 1 個待接管的 AP。"
+
+msgid "%d APs are waiting for review."
+msgstr "已發現 %d 個待接管的 AP。"
+
+msgid "Resume LuCI polling to check for new APs."
+msgstr "恢復 LuCI 輪詢以檢視新 AP。"
+
+msgid "Ask an administrator to check the controller."
+msgstr "請聯絡管理員檢查控制器。"
+
+msgid "Discovery only is on. Review controller settings before adoption."
+msgstr "已開啟「僅發現」。接管前請檢查控制器設定。"
+
+msgid "Discovery only is on. Ask an administrator to review controller settings."
+msgstr "已開啟「僅發現」。請聯絡管理員檢查控制器設定。"
+
+msgid "Check the AP label, then choose Manage → Adopt AP. Probe starts an active join without provisioning."
+msgstr "核對 AP 標籤後，選擇「管理 → 接管 AP」。探測模式會主動參與加入交握，不下發設定。"
+
+msgid "Check the AP label and ask an administrator to adopt it."
+msgstr "核對 AP 標籤後，請聯絡管理員接管。"
+
+msgid "Results"
+msgstr "結果"
+
+msgid "Choose the logical interface for wired APs under Network → Interfaces, such as lan. Pipit follows its device and IPv4 address. Select “Use direct device” to enter a Linux device such as br-lan."
+msgstr "選擇「網路 → 介面」中有線 AP 所在的邏輯介面，例如 lan。Pipit 會跟隨該介面的裝置與 IPv4 位址。選擇「直接指定裝置」可手動輸入 Linux 裝置名稱，例如 br-lan。"
 
 msgid "Waiting for access points to announce themselves."
 msgstr "正在等待存取點傳送發現請求。"

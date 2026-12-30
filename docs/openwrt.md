@@ -31,9 +31,19 @@ Use `/etc/init.d/pipit enable` separately if the service should start at boot. T
 
 ## Follow an OpenWrt network
 
+In **Controller → OpenWrt network**, select the logical interface for the wired APs from **Network → Interfaces**, for example `lan`. Pipit follows its device and IPv4 address. **Use direct device** lets you enter a Linux device such as `br-lan` manually. An unavailable network stays selected until you change it.
+
 Set `option network 'lab'` to use the logical network named lab in OpenWrt. This takes precedence over `option interface`. Start the service through its init script so it can wait for the network to obtain IPv4. A change to the active device or IPv4 address restarts Pipit, which interrupts the controller session. When the network loses IPv4, the daemon stops and resumes when it can bind again.
 
 Configurations that select a Linux device directly still need a restart after an address change. The logical-network lifecycle has been simulated and awaits router validation.
+
+## Add a wired AP in LuCI
+
+Open **Overview → Add new AP** for a short wiring guide. It works before the first AP appears. If the AP has a FIT/FAT switch, follow the printed label and set it to **FIT** (managed mode) before connecting power, including PoE. Connect the Ethernet uplink to a LAN port on the router or a switch port on the controller network. Check the link and use compatible PoE or the AP’s supported supply.
+
+When discovery finds an AP, **Review pending APs** on Overview or in the guide opens **Access points** on the first page of **Pending** and clears the old search. Compare the AP with its label. A read-only user can inspect **Details** and ask an administrator to adopt it. If the controller is stopped or in **Discovery only**, an administrator can open **Controller** to review settings. The guide never enables the controller, changes modes or adopts a device.
+
+For an authorized active join, use **Manage → Adopt AP**. The default **Probe** starts a join without provisioning. Check the [mode and its effects](#choose-a-mode) before proceeding.
 
 ## Choose a mode
 
@@ -160,7 +170,9 @@ When available, **Access points → Details → Traffic → AP statistics** show
 
 The matrix uses one row per adopted AP. Matching SSIDs share one heading with separate band columns. CH shows the configured channel on Modern APs, which may differ from the live operating channel. Legacy and Probe omit this value. Columns distinguish enabled assignments by effective slot, SSID, VLAN and security code. A network moved to another slot by profile merging can appear in two columns. Counts use connected client reports for each slot. Green highlights any positive count. The client limit applies to the whole radio and may span multiple SSIDs. A dash means unassigned. An offline AP retains its assignments without a live count. Assignments describe controller intent and do not confirm what an AP broadcasts.
 
-LuCI opens Overview on the first visit and remembers the active tab on reload. In Controller, choosing a network shows its resolved device in a disabled field. **Use direct device** restores the manual setting. An unavailable network stays selected until you change it. LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. After 30 seconds without fresh data, LuCI clears live roaming data and expires the channel preview.
+LuCI opens Overview on the first visit and remembers the active tab on reload. List headings stay fixed when you search or filter. **Results** beside the controls shows matches and the total when they differ. In Controller, [choosing a network](#follow-an-openwrt-network) shows its resolved device in a disabled field. **Use direct device** restores the manual setting.
+
+LuCI’s **Refreshing / Paused** indicator controls automatic updates across all AP Controller tabs. Pipit requests live data every 10 seconds. Pausing and resuming updates preserves unsaved edits. After 30 seconds without fresh data, LuCI hides the pending AP shortcut, clears live roaming data and expires the channel preview.
 
 In **Details → Overview**, AP-reported capabilities appear above the hardware catalog reference. The Features table compares support by band. A dash means the AP omitted a value. A feature is hidden if no radio reported it. Diagnostics, Traffic and Multi-link requests appear only when the AP has corresponding data.
 

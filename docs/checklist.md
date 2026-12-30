@@ -50,6 +50,8 @@ Fill this in last. Apply the [five stage definitions](compatibility.md#recording
 
 ### Discovery and Probe
 
+For D01–D02, [check the setup guide and Pending prompt](testing.md#luci-discovery-and-list-checks). Keep adoption separate until J01.
+
 | ID | Action | Expected observation and measurement | Result / evidence |
 | --- | --- | --- | --- |
 | D01 | Power one AP. Check link, address acquisition and new requests. | Correct pending AP appears. Compare identity locally against the label. Record first request time, request delta and any absent model, hardware or firmware fields. | U |
@@ -181,6 +183,8 @@ Before E41–E43, [check the pair](testing.md#check-a-candidate-pair). Record tw
 | E44 | Repeat with a client lacking the relevant capabilities using the documented fallback. | Confirm ordinary association and reconnection on the permitted WLAN, expected security and working traffic. Record limited or unsupported combinations. No false k/v/r success. | U |
 
 ### OpenWrt and LuCI
+
+Include the [LuCI discovery and list checks](testing.md#luci-discovery-and-list-checks) in O01–O05. Record the theme, screen size and role, and mark skipped checks.
 
 | ID | Action | Evidence to record | Result / evidence |
 | --- | --- | --- | --- |

@@ -110,9 +110,101 @@ function apNames(aps) {
 	return ap=>ap.name && duplicates.has(ap.name) ? ap.name+' · '+ap.identity.slice(-8) : policy.name(ap);
 }
 
-function overview(notice, details) {
+// The setup guide and Overview follow the same status poll. Keep controls
+// mounted so a discovery never opens a dialog or moves the operator.
+function apSetup(admin, review, openSettings) {
+	let dialog, state, inController = false;
+	const add = button(_('Add new AP'),show,'cbi-button-add');
+	function close() {
+		dialog = null;
+		ui.hideModal();
+	}
+	function prompt(modal) {
+		const message = E('p',{role:'status'});
+		const pending = button(_('Review pending APs'),()=>{
+			if (!state.count) return;
+			if (modal) close();
+			review();
+		},'cbi-button-action');
+		const configure = admin && button(_('Open controller settings'),()=>{
+			if (configure.hidden) return;
+			if (modal) close();
+			openSettings();
+		});
+		const dismiss = modal && cancelButton(_('Close'),()=>{
+			close();
+			add.focus({preventScroll:true});
+		});
+		const actions = E('div',{class:'pipit-toolbar pipit-setup-actions'+(modal ? ' right' : '')},[
+			...(modal ? [dismiss] : [add]),...(configure ? [configure] : []),pending
+		]);
+		return {message,nodes:[message,actions],update() {
+			const value = modal ? state.guide : state.overview;
+			if (message.textContent!==value) dom.content(message,text(value));
+			message.hidden = !value;
+			const active = document.activeElement;
+			pending.hidden = !state.count;
+			if (configure) configure.hidden = inController || !state.canEdit ||
+				!(state.checkSettings || (modal && !state.count));
+			// Only recover focus if a poll removed the currently focused action.
+			if ((active===pending && pending.hidden) || (configure && active===configure && configure.hidden))
+				(dismiss || add).focus({preventScroll:true});
+		}};
+	}
+	const panel = prompt(false);
+	function show() {
+		dialog = prompt(true);
+		dialog.update();
+		const steps = E('ol',{class:'pipit-setup-steps'},[
+			E('li',{},[
+				text(_('If your AP has a FIT/FAT switch, set it to FIT (managed mode) before connecting power. Follow the printed label.')),
+				E('img',{src:L.resource('pipit/fit-switch.svg'),width:224,height:96,
+					alt:_('FIT/FAT switch set to FIT (managed mode)')})
+			]),
+			E('li',{},[text(_('Connect the AP uplink by Ethernet to a router LAN port or a switch port on the same network as the controller.'))]),
+			E('li',{},[text(_('Use compatible PoE or the power supply specified for your AP. Check power and the Ethernet link.'))])
+		]);
+		ui.showModal(_('Add new AP'),[E('div',{class:'pipit-dialog pipit-setup'},[steps,...dialog.nodes])],'cbi-modal');
+	}
+	function update(data, canEdit, status) {
+		const count = data.error || data.stale ? 0 :
+			data.devices.reduce((sum,ap)=>sum+(ap.status==='pending' ? 1 : 0),0);
+		const waiting = _('Waiting for access points to announce themselves.');
+		const found = count===1 ? _('One AP is waiting for review.') :
+			_('%d APs are waiting for review.').replace('%d',count);
+		let guide, overview, checkSettings = false;
+		if (data.stale) {
+			overview = guide = _('Resume LuCI polling to check for new APs.');
+		} else if (data.error) {
+			checkSettings = true;
+			overview = canEdit ? '' : _('Ask an administrator to check the controller.');
+			guide = [status,overview].join(' ').trim();
+		} else {
+			let next = '';
+			if (data.discovery_only)
+				next = canEdit ? _('Discovery only is on. Review controller settings before adoption.') :
+					_('Discovery only is on. Ask an administrator to review controller settings.');
+			else if (count)
+				next = admin ? _('Check the AP label, then choose Manage → Adopt AP. Probe starts an active join without provisioning.') :
+					_('Check the AP label and ask an administrator to adopt it.');
+			guide = [count ? found : waiting,next].join(' ').trim();
+			overview = count || !data.devices.length ? guide : '';
+			checkSettings = data.discovery_only || !data.devices.length;
+		}
+		state = {count,guide,overview,canEdit:canEdit && !data.stale,checkSettings};
+		panel.update();
+		if (dialog?.message.isConnected) dialog.update();
+		else dialog = null;
+	}
+	return {nodes:panel.nodes,update,tab(key) {
+		inController = key==='controller';
+		panel.update();
+	}};
+}
+
+function overview(notice, details, setup) {
 	const map = E('div',{class:'pipit-scroll',role:'region',tabindex:'0','aria-label':_('Wireless topology')});
-	const matrix = E('div'), traffic = E('div'), empty = E('p',{class:'pipit-empty'});
+	const matrix = E('div'), traffic = E('div');
 	let scale = 100, signature;
 	function zoom(delta) {
 		scale = Math.max(75,Math.min(175,scale+delta));
@@ -210,13 +302,11 @@ function overview(notice, details) {
 	function update(data) {
 		const adopted = data.devices.filter(a=>a.status==='adopted').map(a=>({...a,stations:connectedClients(a)}));
 		topology.hidden = assignments.hidden = rates.hidden = !adopted.length;
-		empty.hidden = !!adopted.length || !!data.error;
 		if (!adopted.length) {
 			signature = null;
 			dom.content(map,[]);
 			dom.content(matrix,[]);
 			dom.content(traffic,[]);
-			dom.content(empty,text(data.devices.length ? _('Review discovered devices in Access points.') : _('Waiting for access points to announce themselves.')));
 			return;
 		}
 		const names = apNames(adopted);
@@ -232,7 +322,7 @@ function overview(notice, details) {
 			_('Upload (Kbps)'),_('Download (Kbps)')],adopted.map(row),_('Wireless traffic by AP'))));
 	}
 	return {node:E('div',{class:'cbi-section pipit-overview'},[
-		E('h3',{},[text(_('Controller status'))]),notice,details,empty,topology,assignments,rates
+		E('h3',{},[text(_('Controller status'))]),notice,details,...setup.nodes,topology,assignments,rates
 	]),update};
 }
 
@@ -760,7 +850,7 @@ function manage(ap, data, refresh, openRadio, moveAssignments) {
 	const modes = [['probe', _('Probe · no provisioning')], ['legacy', _('Legacy · 2.4 GHz, 4 slots')]];
 	if (!(ap.model || '').includes('TL-AP306I-PoE'))
 		modes.push(['modern', _('Modern · dual band')]);
-	const driver = select(modes, ap.driver || 'probe');
+	const driver = select(modes, pending ? 'probe' : ap.driver || 'probe');
 	const modeTitle = pending ? _('Adopt AP') : _('Change mode');
 	const checkTemplate = catalog.needsTemplateCheck(ap);
 	function changeDriver() {
@@ -834,7 +924,7 @@ function manage(ap, data, refresh, openRadio, moveAssignments) {
 				E('label',{},[input,text(' '+input.value+' ')]))),
 				_('The default profile always applies. Changes affect this AP immediately.'),
 				[actionButton(_('Apply profiles'),()=>send('assign',profiles.filter(i=>i.checked).map(i=>i.value).join(',')))]));
-		panes.push(['networks',_('Assigned wireless networks')+' ('+(ap.networks || []).length+')',networks]);
+		panes.push(['networks',_('Assigned wireless networks'),networks]);
 		controls.append(
 			formRow('default-led',_('LED at next join'),led,null,[
 				actionButton(_('Save default'),()=>send('default_led',led.value))]),
@@ -994,25 +1084,37 @@ function searchHints(input, id) {
 	}};
 }
 
+// Keep titles stable while the list changes. Announce totals in the controls.
+function resultCount() {
+	const node = E('span',{class:'pipit-results','aria-live':'polite'});
+	return {node, update(count,total) {
+		const value = total ? _('Results')+' '+(count===total ? count : count+' / '+total) : '';
+		if (value!==node.textContent) dom.content(node,text(value));
+		node.hidden = !total;
+	}};
+}
+
 function listing(id, title, headers, filters, placeholder, empty, rows, extra, caption, compact=false) {
 	const search = E('input', {type:'search', placeholder, value:'',
 		'aria-label':_('Search') + ' · ' + title});
 	const hints = searchHints(search,id);
 	const filter = select([['', _('All')], ...filters], '');
 	filter.setAttribute('aria-label', _('Filter') + ' · ' + title);
-	const count = E(caption!=null ? 'h4' : 'h3', {}, [text(title)]);
+	const heading = E(caption!=null ? 'h4' : 'h3', {}, [text(title)]);
+	const results = resultCount();
 	const body = E('div', {}, [text(_('Loading…'))]);
 	const previous = button(_('Previous'), () => { page--; draw(); });
 	const next = button(_('Next'), () => { page++; draw(); });
 	const position = E('span',{'aria-live':'polite'});
 	const pager = E('div', {class:'pipit-toolbar'},[previous,position,next]);
-	const tools = E('div', {class:'pipit-toolbar'}, [search,hints.list, ...(filters.length ? [widgets.get(filter).node] : []), ...(extra ? [extra] : [])]);
+	const tools = E('div', {class:'pipit-toolbar'}, [search,hints.list, ...(filters.length ? [widgets.get(filter).node] : []),
+		...(extra ? [extra] : []),results.node]);
 	let page = 0, data;
 	function draw(updateHints=false) {
 		if (!data) return;
 		if (data.error) {
 			hints.update([]);
-			dom.content(count, text(title));
+			results.update(0,0);
 			dom.content(body, E('p', {class:'pipit-empty'}, [text(_('Live data will appear here when the controller is running.'))]));
 			pager.hidden = true;
 			tools.hidden = true;
@@ -1026,7 +1128,7 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 			r.search.join(' ').toLowerCase().includes(needle));
 		const pages = Math.max(1, Math.ceil(items.length / 10));
 		page = Math.min(page, pages - 1);
-		dom.content(count, text(title + ' · ' + items.length));
+		results.update(items.length,all.length);
 		const visible = items.slice(page * 10, page * 10 + 10);
 		const titles = typeof headers==='function' ? headers(data) : headers;
 		dom.content(body, items.length ? table(['#', ...titles], visible
@@ -1039,10 +1141,15 @@ function listing(id, title, headers, filters, placeholder, empty, rows, extra, c
 		if (position.textContent!==label) dom.content(position,text(label));
 	}
 	search.oninput = filter.onchange = () => { page = 0; draw(); };
-	const node = caption!=null ? E('section',{},[count,...(caption ? [E('p',{class:'description'},[text(caption)])] : []),tools,body,pager])
-		: E('div',{class:'cbi-section'},[count,tools,body,pager]);
+	const node = caption!=null ? E('section',{},[heading,...(caption ? [E('p',{class:'description'},[text(caption)])] : []),tools,body,pager])
+		: E('div',{class:'cbi-section'},[heading,tools,body,pager]);
 	return {node,
-		find(value) { search.value=value; filter.value=''; search.oninput(); search.focus(); },
+		find(value,scope='') {
+			search.value=value;
+			filter.value=scope;
+			search.oninput();
+			(scope ? filter : search).focus();
+		},
 		redraw() { preserve(body,draw); },
 		update(snapshot) {
 			data = snapshot;
@@ -1077,7 +1184,8 @@ function eventHistory(go, refreshStatus) {
 	const searchBox = placeholder=>E('input',{type:'search',value:'',placeholder,'aria-label':placeholder,
 		autocomplete:'off',spellcheck:'false'});
 	const search = searchBox(_('Search events'));
-	const actions = E('div',{class:'pipit-toolbar pipit-event-search'},[search,reload,download]);
+	const results = resultCount();
+	const actions = E('div',{class:'pipit-toolbar pipit-event-search'},[search,reload,download,results.node]);
 	const ap = searchBox(_('AP name or MAC')), client = searchBox(_('Client name or MAC'));
 	const aps = searchHints(ap,'event-ap'), clients = searchHints(client,'event-client');
 	const category = select([['',_('All categories')], ...Object.entries(journal.categories),
@@ -1195,8 +1303,9 @@ function eventHistory(go, refreshStatus) {
 		});
 		const size=legacy ? 10 : 20, pages=Math.max(1,Math.ceil(items.length/size));
 		page=Math.max(0,Math.min(page,pages-1));
-		const count=items.length===rows.length ? rows.length : items.length+' / '+rows.length;
-		dom.content(title,text((legacy ? _('Recent events') : _('Events'))+(rows.length ? ' · '+count : '')));
+		const heading=legacy ? _('Recent events') : _('Events');
+		if (title.textContent!==heading) dom.content(title,text(heading));
+		results.update(items.length,rows.length);
 		tools.hidden=legacy || !rows.length;
 		search.hidden=!rows.length;
 		for (const el of advanced) el.hidden=legacy;
@@ -2685,7 +2794,8 @@ async function settings(getStatus, go, refresh, renderStatus) {
 		_('Listen without replying. Closes active sessions and suspends scheduled operations.'));
 	field(form.Flag,'ipv6',_('Listen on IPv6'),'0',null,
 		_('Also accept IPv6 unicast on the selected device. IPv4 is still required. Changing this restarts the controller.'));
-	const network = field(form.ListValue,'network',_('OpenWrt network'));
+	const network = field(form.ListValue,'network',_('OpenWrt network'),null,null,
+		_('Choose the logical interface for wired APs under Network → Interfaces, such as lan. Pipit follows its device and IPv4 address. Select “Use direct device” to enter a Linux device such as br-lan.'));
 	network.optional = true;
 	network.value('',_('Use direct device'));
 	for (const entry of resolved) network.value(entry.interface,entry.interface);
@@ -2850,14 +2960,18 @@ return view.extend({
 		let lastStatus, lastReloadFailed;
 		const admin = L.hasViewPermission() === true;
 		const go = key=>tabs.activate(key);
-		const openController = button(_('Open controller settings'),()=>{
+		let entries, plan;
+		const setup = apSetup(admin,()=>{
+			go('aps');
+			entries.aps.find('','pending');
+		},()=>{
 			go('controller');
 			document.getElementById?.('pipit-tab-controller')?.focus();
 		});
-		let entries, plan;
-		const health = overview(notice, details);
+		const health = overview(notice, details, setup);
 		function expireLiveData() {
 			expired = true;
+			setup.update({stale:true});
 			plan?.update({error:_('Resume LuCI polling to recalculate.'),devices:[],stale:true});
 			entries?.log.update({devices:[],events:[],stale:true});
 			entries?.roaming.update({devices:[],stale:true});
@@ -2872,11 +2986,11 @@ return view.extend({
 			const error = payload?.error || (!Array.isArray(payload?.devices) ||
 				!Array.isArray(payload?.events) ? _('Unexpected status response') : null);
 			const data = error ? {error, devices:[], events:[]} : payload;
+			expired = false;
 			renderStatus(data);
 			current = data;
 			// Invalidate live views even when LuCI has paused polling.
 			clearTimeout(expiry);
-			expired = false;
 			if (!error) expiry = setTimeout(expireLiveData, 30000);
 			if (entries) for (const item of Object.values(entries)) item.update(data);
 			plan?.update(data);
@@ -2901,9 +3015,10 @@ return view.extend({
 					...(data.history_error ? [_('Check AP history storage')] : []),
 					...(data.allowlist_active && !data.discovery_only ? [_('Client allowlist active')] : [])].join(' · ');
 			if (notice.textContent !== status) dom.content(notice, text(status));
+			setup.update(expired ? {stale:true} : data,!!editor && !denied,status);
 			const reloadFailed = data.config_reload?.result === 'failed';
 			if (status !== lastStatus || reloadFailed !== lastReloadFailed || error!==current?.error) {
-				dom.content(details, disabled ? openController :
+				dom.content(details, disabled ? [] :
 					error ? E('details', {}, [
 					E('summary', {}, [text(_('Technical details'))]), E('p', {}, [text(error)])
 				]) : reloadFailed ? E('p', {class:'alert-message warning', role:'status'}, [
@@ -2947,7 +3062,7 @@ return view.extend({
 			['events',_('Events'),entries.log.node],
 			...(editor ? [['controller',_('Controller'),editor.node]] : [])
 		], key => {
-			openController.hidden = key==='controller';
+			setup.tab(key);
 			entries.roaming.setActive(key==='roaming');
 			if (key==='events') entries.log.activate();
 			if (key==='aps') entries.aps.loadCatalog();

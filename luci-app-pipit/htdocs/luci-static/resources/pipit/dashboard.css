@@ -16,6 +16,35 @@
 	min-inline-size: 0;
 }
 
+.pipit-results {
+	font-size: .9em;
+}
+
+.pipit-setup-steps {
+	margin: 0;
+	padding-inline-start: 1.5em;
+}
+
+.pipit-setup-steps > li {
+	list-style: decimal outside;
+	margin-block-end: .75em;
+}
+
+.pipit-setup-steps img {
+	display: block;
+	max-inline-size: 100%;
+	block-size: auto;
+	margin-block-start: .5em;
+}
+
+.pipit-setup-actions .cbi-button {
+	box-sizing: border-box;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	white-space: normal;
+	height: auto;
+}
+
 .pipit-title {
 	display: flex;
 	align-items: center;

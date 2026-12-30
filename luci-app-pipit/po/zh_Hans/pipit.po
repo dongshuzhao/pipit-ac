@@ -15,8 +15,53 @@ msgstr "各 AP 无线流量"
 msgid "Unknown network"
 msgstr "未知网络"
 
-msgid "Review discovered devices in Access points."
-msgstr "请在“接入点”中查看已发现的设备。"
+msgid "Add new AP"
+msgstr "添加新 AP"
+
+msgid "Review pending APs"
+msgstr "查看待接管的 AP"
+
+msgid "If your AP has a FIT/FAT switch, set it to FIT (managed mode) before connecting power. Follow the printed label."
+msgstr "如果 AP 有 FIT/FAT 开关，请在通电前按机身标识拨到 FIT（受管模式）。"
+
+msgid "FIT/FAT switch set to FIT (managed mode)"
+msgstr "FIT/FAT 开关已拨到 FIT（受管模式）"
+
+msgid "Connect the AP uplink by Ethernet to a router LAN port or a switch port on the same network as the controller."
+msgstr "用网线将 AP 上联口接到路由器的 LAN 口或交换机端口，确保与控制器在同一网络。"
+
+msgid "Use compatible PoE or the power supply specified for your AP. Check power and the Ethernet link."
+msgstr "使用兼容的 PoE 或 AP 指定的电源，检查供电和网线连接。"
+
+msgid "One AP is waiting for review."
+msgstr "发现 1 个待接管的 AP。"
+
+msgid "%d APs are waiting for review."
+msgstr "发现 %d 个待接管的 AP。"
+
+msgid "Resume LuCI polling to check for new APs."
+msgstr "恢复 LuCI 轮询以查看新 AP。"
+
+msgid "Ask an administrator to check the controller."
+msgstr "请联系管理员检查控制器。"
+
+msgid "Discovery only is on. Review controller settings before adoption."
+msgstr "已开启“仅发现”。接管前请检查控制器设置。"
+
+msgid "Discovery only is on. Ask an administrator to review controller settings."
+msgstr "已开启“仅发现”。请联系管理员检查控制器设置。"
+
+msgid "Check the AP label, then choose Manage → Adopt AP. Probe starts an active join without provisioning."
+msgstr "核对 AP 标签后，选择“管理 → 接管 AP”。探测模式会主动参与加入握手，不下发配置。"
+
+msgid "Check the AP label and ask an administrator to adopt it."
+msgstr "核对 AP 标签后，请联系管理员接管。"
+
+msgid "Results"
+msgstr "结果"
+
+msgid "Choose the logical interface for wired APs under Network → Interfaces, such as lan. Pipit follows its device and IPv4 address. Select “Use direct device” to enter a Linux device such as br-lan."
+msgstr "选择“网络 → 接口”中有线 AP 所在的逻辑接口，例如 lan。Pipit 会跟随该接口的设备和 IPv4 地址。选择“直接指定设备”可手动输入 Linux 设备名，例如 br-lan。"
 
 msgid "Waiting for access points to announce themselves."
 msgstr "正在等待接入点发送发现请求。"

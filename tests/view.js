@@ -127,10 +127,11 @@ const form = { Map: class {
 	section() {
 		const rows=[];
 		return this.s={
-			option(type,name,title) {
+			option(type,name,title,description) {
 				fields.push(name);
 				const input=E('input',{type:'text'});
 				const row=E('div',{'data-name':name},[E('div',{class:'cbi-value-field'},[input])]);
+				if(description) row.firstChild.append(E('div',{class:'cbi-value-description'},[description]));
 				const option = {rmempty:true,keylist:[],value(k){this.keylist.push(k);},
 					depends(key,value){this.dependency=[key,value];},cfgvalue(){return config.main[name]??this.default;},
 					formvalue(){return this.cfgvalue();},isActive(){return true;},isValid(){return invalid!==name;},
@@ -154,7 +155,7 @@ const form = { Map: class {
 	async reset(){ this.node.children=[await this.s.renderOptions(null,'main')]; }
 	async save(cb){ cb(); saves++; await this.reset(); }
 }};
-let modal, call, admin = true, statusOverride;
+let modal, modalTitle, closes = 0, call, actionCalls = 0, admin = true, statusOverride;
 const dialogPanes = ()=>[...modal.walk()].filter(n=>n.role==='tabpanel');
 const dialogTabs = ()=>[...modal.walk()].filter(n=>n.role==='tab');
 let routerCalls = 0, statusReads = 0;
@@ -245,6 +246,7 @@ const rpc = {declare(spec) {
 			assert(spec.reject);
 			return eventRequest(...args);
 		}
+		actionCalls++;
 		call = args;
 		if (actionError) return {error:actionError};
 		if(args[0]==='preview')return previewOverride ?? {commands:[{command:'wireless',element:118,
@@ -260,10 +262,11 @@ const schedule = (fn, delay) => {
 	timers.add(timer);
 	return timer;
 };
+const mockDocument={createTextNode: s => s, createDocumentFragment: () => E('fragment')};
 const view = new Function('setTimeout','clearTimeout','policy','catalog','profiles','journal','view','rpc','ui','form','E','document','Node','_','poll','dom','L','URL',
 	fs.readFileSync(file, 'utf8'))(schedule,timer=>timers.delete(timer),policy,catalog,profiles,journal,{extend: v => v}, rpc,
-	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modal = children[0]; }, hideModal(){}, addNotification(_,msg){notification=msg.textContent;}},
-	form, E, {createTextNode: s => s, createDocumentFragment: () => E('fragment')}, Element, s => s, poll,
+	{changes:{apply(checked){assert(checked);applies++;}},...nativeUI, showModal(title, children) { modalTitle=title; modal = children[0]; }, hideModal(){closes++;}, addNotification(_,msg){notification=msg.textContent;}},
+	form, E, mockDocument, Element, s => s, poll,
 	{content(el, content) { el.children = Array.isArray(content) ? content : [content]; }},
 	{hasViewPermission: () => admin, resource: path => '/luci-static/resources/' + path},urls);
 const trigger={element:88,radio:1,age:119,station_rows:7,with_neighbors:1,observations:3,
@@ -684,11 +687,14 @@ async function testRoaming(monitor) {
 	details.toggle();
 	for (const title of ['Two-AP WLAN check','AP compatibility','WLAN compatibility','Roaming triggers (88)','RRM neighbor measurements (93)']) {
 		const group=details.querySelectorAll('section').find(n=>n.firstChild?.textContent.startsWith(title));
+		assert.equal(group.firstChild.textContent,title);
 		assert.equal(rows(title).length,10);
 		group.button('Next').click();
 		assert.deepEqual(rows(title).map(r=>r[0]),['11','12']);
 		const search=group.querySelector('input');
 		search.value='Office 11'; search.oninput();
+		assert.equal(group.firstChild.textContent,title);
+		assert.equal(group.querySelector('.pipit-results').textContent,'Results 1 / 12');
 		assert.equal(rows(title).length,1);
 		assert.match(rows(title)[0][1],/Office 11/);
 	}
@@ -875,10 +881,14 @@ async function testRoaming(monitor) {
 	const bindingRow=key=>[...panel('controller').walk()].find(el=>el['data-name']===key);
 	const boundDevice=()=>bindingRow('_resolved_device').firstChild.firstChild;
 	assert(!bindingRow('interface').hidden && bindingRow('_resolved_device').hidden);
-	assert(!bindingRow('network').querySelector('.cbi-value-description'));
+	const networkHelp=()=>bindingRow('network').querySelector('.cbi-value-description');
+	assert.equal(bindingRow('network').firstChild.children[1],networkHelp());
+	assert.match(networkHelp().textContent,/logical interface.*wired APs.*Network → Interfaces.*lan.*device and IPv4 address.*Use direct device.*Linux device.*br-lan/);
 	for (const [name,expected] of [['lan','br-lan'],['guest','br-guest'],['missing','Unavailable']]) {
 		config.main.network=name;
 		await view.handleReset();
+		assert(networkHelp() && !networkHelp().hidden && !bindingRow('network').hidden);
+		assert.equal(config.main.network,name);
 		assert(bindingRow('interface').hidden && !bindingRow('_resolved_device').hidden);
 		assert(boundDevice().disabled);
 		assert.equal(boundDevice().value,expected);
@@ -1163,7 +1173,7 @@ async function testRoaming(monitor) {
 	tree.button('Manage').click();
 	assert(modal.button('Reapply configuration'));
 	const groups = dialogPanes();
-	assert.deepEqual(groups.map(g=>g['data-tab-title'].split(' (')[0]),
+	assert.deepEqual(groups.map(g=>g['data-tab-title']),
 		['General settings','Assigned wireless networks','Diagnostics','Maintenance']);
 	assert.deepEqual(groups.map(g=>g.hidden),[false,true,true,true]);
 	dialogTabs()[2].click();
@@ -1209,7 +1219,7 @@ async function testRoaming(monitor) {
 	assert.equal(polls.length,2);
 	tab('roaming').keydown({key:'ArrowRight',preventDefault() {}});
 	assert(!panel('plan').hidden && view.settingsActions.hidden);
-	for (const [key,title] of [['overview','Controller status'],['wireless','Wireless networks'],
+	for (const [key,title] of [['overview','Controller status'],['aps','Access points'],['wireless','Wireless networks'],
 		['roaming','Roaming'],['plan','Channel planner'],['radio','Radio overrides']]) {
 		const section = panel(key).firstChild;
 		assert(section.class.includes('cbi-section'));
@@ -1221,6 +1231,8 @@ async function testRoaming(monitor) {
 	finder.focus();
 	assert([...panel('aps').walk()].find(n=>n.id===finder.list).children.some(o=>o.value==='AP1'));
 	finder.value='missing'; finder.oninput();
+	assert.equal(panel('aps').querySelector('h3').textContent,'Access points');
+	assert.equal(panel('aps').querySelector('.pipit-results').textContent,'Results 0 / 1');
 	assert.equal(tree.button('Manage'),undefined);
 	finder.value='ap1'; finder.oninput();
 	assert(tree.button('Manage'));
@@ -1289,6 +1301,7 @@ async function testRoaming(monitor) {
 	clientQuery.focus();
 	assert([...panel('clients').walk()].find(n=>n.id===clientQuery.list).children.some(o=>o.value===clientQuery.value));
 	clientQuery.oninput();
+	assert.equal(panel('clients').querySelector('h3').textContent,'Clients');
 	assert(panel('clients').button('30 / 60'));
 	clientQuery.value='';
 	clientQuery.oninput();
@@ -1412,7 +1425,8 @@ async function testRoaming(monitor) {
 	assert(!tree.textContent.includes('Controller is not running'));
 	statusOverride = {devices:[],events:[]};
 	await live.fn();
-	assert(panel('aps').textContent.includes('Access points · 0'));
+	assert.equal(panel('aps').querySelector('h3').textContent,'Access points');
+	assert(panel('aps').querySelector('.pipit-results').hidden);
 	tab('roaming').click();
 	assert(panel('roaming').textContent.includes('Waiting for a managed access point'));
 	assert(panel('aps').textContent.includes('No access points discovered yet'));
@@ -1920,6 +1934,7 @@ async function testRoaming(monitor) {
 	const delayed = await view.render();
 	const slowTab = id=>[...delayed.walk()].find(n=>n.id===id);
 	slowTab('pipit-tab-roaming').click();
+	assert.match(slowTab('pipit-panel-overview').textContent,/Resume LuCI polling to check for new APs/);
 	assert(slowTab('pipit-panel-roaming').textContent.includes('Resume LuCI polling'));
 	assert(slowTab('pipit-panel-plan').textContent.includes('Resume LuCI polling'));
 	await polls.at(-1).fn();
@@ -1949,8 +1964,180 @@ async function testRoaming(monitor) {
 		}
 	}
 	await testJournal();
+	await testAPSetup();
 	console.log('LuCI mock render and actions passed');
 })();
+
+async function testAPSetup() {
+	const ap=(i,pending)=>({identity:'Fixture '+i,status:pending?'pending':'adopted',connected:false,
+		driver:'modern',profiles:[],stations:[],networks:[],apply_slots:{}});
+	const status=(devices,passive=false)=>({devices,discovery_only:passive,events:[],profiles:[],countries:[]});
+	const inventory=Array.from({length:12},(_,i)=>ap(i,false));
+	const peers=Array.from({length:11},(_,i)=>ap(20+i,true));
+	config.main.enabled='0';
+	for (admin of [true,false]) {
+		statusOverride=status([]);
+		const start=polls.length;
+		const tree=await view.render(), live=polls.at(-1);
+		const panel=id=>[...tree.walk()].find(n=>n.id==='pipit-panel-'+id);
+		const tab=id=>[...tree.walk()].find(n=>n.id==='pipit-tab-'+id);
+		const home=panel('overview'), list=panel('aps');
+		const add=home.button('Add new AP'), review=node=>node.button('Review pending APs');
+		const settings=node=>node.button('Open controller settings');
+		const filter=list.querySelector('select'), search=list.querySelector('input');
+		const rows=()=>list.querySelector('tbody').children;
+		assert.equal(live.interval,10);
+		assert.equal(polls.length,start+1);
+		const draft=admin && panel('controller').querySelector('input');
+		if (draft) draft.value='unsaved';
+		const unchanged=()=>[actionCalls,saves,applies,networkReads,configReads,eventCalls.length,
+			JSON.stringify(config),draft && draft.value,polls.length];
+		const initial=unchanged();
+		let expectedReads=statusReads;
+		const poll=async next=>{
+			statusOverride=next;
+			await live.fn();
+			assert.equal(statusReads,++expectedReads);
+		};
+		assert(!home.hidden && !add.hidden && review(home).hidden);
+		assert.match(home.textContent,/Waiting for access points/);
+		add.click();
+		assert.equal(modalTitle,'Add new AP');
+		const guide=modal, steps=guide.querySelector('ol').children;
+		assert.equal(steps.length,3);
+		assert.match(steps[0].textContent,/FIT\/FAT.*FIT \(managed mode\).*before connecting power.*printed label/);
+		assert.match(steps[1].textContent,/uplink.*Ethernet.*router LAN port.*switch port.*same network.*controller/);
+		assert.match(steps[2].textContent,/compatible PoE.*power supply.*power.*Ethernet link/);
+		const img=steps[0].querySelector('img');
+		assert.equal(img.src,'/luci-static/resources/pipit/fit-switch.svg');
+		assert.match(img.alt,/set to FIT/);
+		assert.deepEqual([img.width,img.height],[224,96]);
+		assert(!guide.button('Adopt AP') && review(guide).hidden);
+		assert(guide.button('Close').hasAttribute('data-modal-cancel'));
+		assert.equal(!!settings(guide),admin);
+		const closeCount=closes;
+		const first=review(guide);
+		await poll(status([peers[0]]));
+		assert.equal(modal,guide);
+		assert(!home.hidden && !review(home).hidden && !first.hidden);
+		assert.match(guide.textContent,/One AP is waiting for review/);
+		assert.match(home.textContent,admin ? /Manage → Adopt AP.*active join without provisioning/ : /ask an administrator to adopt/);
+		assert.equal(home.textContent.includes('Manage → Adopt AP'),admin);
+		assert.equal(first,review(guide));
+		first.click();
+		assert.equal(closes,closeCount+1);
+		assert(!list.hidden && filter.focused);
+		assert.equal(filter.value,'pending');
+		assert.equal(rows().length,1);
+		assert.equal(!!list.button('Manage'),admin);
+		if (admin) {
+			list.button('Manage').click();
+			assert.equal([...modal.walk()].find(n=>n.id==='pipit-field-driver').value,'probe');
+			assert(modal.button('Adopt AP'));
+			modal.button('Close').click();
+		}
+		// Keep an unrelated filter, search, pagination and native tab badge
+		// on discovery. Only an explicit shortcut opens page one of Pending.
+		const badge=E('span',{class:'badge'},['1']);
+		tab('aps').append(badge);
+		await poll(status(inventory));
+		assert(review(home).hidden && !list.hidden && !home.textContent.includes('waiting for review'));
+		filter.value='offline';filter.onchange();
+		search.value='Fixture';search.oninput();
+		list.button('Next').click();
+		assert.equal(rows().length,2);
+		assert.equal(list.querySelector('h3').textContent,'Access points');
+		tab('overview').click();
+		const last=modal;
+		await poll(status([...inventory,...peers]));
+		assert.equal(modal,last);
+		assert(!home.hidden && !review(home).hidden && !add.focused);
+		assert.match(home.textContent,/11 APs are waiting for review/);
+		assert(home.querySelector('.pipit-topology'));
+		assert.equal(filter.value,'offline');
+		assert.equal(search.value,'Fixture');
+		assert.equal(rows().length,2);
+		assert.equal(tab('aps').children.at(-1),badge);
+		review(home).click();
+		assert.equal(filter.value,'pending');
+		assert.equal(search.value,'');
+		assert(!list.hidden && tab('aps')['aria-selected']==='true');
+		assert.equal(rows().length,10);
+		assert.equal(rows()[0].children[0].textContent,'1');
+		assert.equal(list.querySelector('.pipit-results').textContent,'Results 11 / 23');
+		assert.equal(list.querySelector('h3').textContent,'Access points');
+		assert(list.button('Previous').disabled && !list.button('Next').disabled);
+		search.value='previous selection'; search.oninput();
+		assert(!list.querySelector('table'));
+		tab('aps').keydown({key:'Home',preventDefault(){}});
+		assert(!home.hidden && tab('overview').focused);
+		add.click();
+		const connected=modal;
+		mockDocument.activeElement=review(connected);
+		await poll(status([...inventory,...peers.map(ap=>({...ap,status:'adopted'}))]));
+		assert(review(connected).hidden && review(home).hidden && connected.button('Close').focused);
+		assert(!connected.textContent.includes('waiting for review'));
+		assert.match(home.querySelector('.pipit-topology').textContent,/Fixture 20/);
+		if (admin) assert(!settings(connected).hidden && settings(home).hidden);
+		mockDocument.activeElement=null;
+		await poll(status(peers,true));
+		assert.equal(modal,connected);
+		assert.match(connected.textContent,/Discovery only is on/);
+		assert(!connected.textContent.includes('Manage → Adopt AP'));
+		assert.equal(!!settings(connected),admin);
+		assert(!review(connected).hidden);
+		[...timers].at(-1).fn();
+		assert(review(connected).hidden && review(home).hidden);
+		assert(!settings(connected) || settings(connected).hidden);
+		assert.match(connected.textContent,/Resume LuCI polling/);
+		review(connected).click();
+		assert(!home.hidden);
+		await poll(status(peers,true));
+		review(connected).click();
+		assert(!list.hidden && filter.value==='pending');
+		assert.equal(search.value,'');
+		assert.equal(rows().length,10);
+		if (admin) {
+			list.button('Manage').click();
+			assert.match(modal.textContent,/Discovery only/);
+			assert(!modal.button('Adopt AP') && !modal.button('Preview'));
+			modal.button('Close').click();
+		}
+		tab('overview').click();
+		add.click();
+		await poll({error:'Connection refused'});
+		assert(review(home).hidden && review(modal).hidden);
+		assert.match(modal.textContent,admin ? /Controller disabled/ : /Controller is not running/);
+		assert.equal(!!settings(modal),admin);
+		if (admin) assert(!settings(modal).hidden);
+		await poll(new Error('Access denied'));
+		assert.match(modal.textContent,/permission to view controller status/);
+		assert(!settings(modal) || settings(modal).hidden);
+		assert(!modal.textContent.includes('waiting for review'));
+		await poll(status(peers,true));
+		if (admin) {
+			settings(modal).click();
+			assert(!panel('controller').hidden);
+		} else {
+			modal.button('Close').click();
+			assert(add.focused && !panel('controller'));
+		}
+		assert.equal(statusReads,expectedReads);
+		assert.deepEqual(unchanged(),initial);
+	}
+	const fileName=resourceRoot+'pipit/fit-switch.svg';
+	const svg=fs.readFileSync(fileName,'utf8');
+	assert(fs.readFileSync('tools/source-files','utf8').split('\n').includes(fileName));
+	assert.match(svg,/role="img" aria-labelledby="switch-title switch-detail"/);
+	assert.match(svg,/<title id="switch-title">.*set to FIT<\/title>/);
+	assert.match(svg,/<desc id="switch-detail">.*aligns with FIT/);
+	assert.match(svg,/<text .*?>FIT<\/text>[\s\S]*<text .*?>FAT<\/text>/);
+	assert.match(svg,/viewBox="0 0 224 96"/);
+	const css=fs.readFileSync(resourceRoot+'pipit/dashboard.css','utf8');
+	assert.match(css,/\.pipit-setup-steps img\s*\{[^}]*max-inline-size:\s*100%;[^}]*block-size:\s*auto;/);
+	assert.match(css,/\.pipit-setup-actions \.cbi-button\s*\{[^}]*white-space:\s*normal;/);
+	assert(!/\b(?:href|on\w+)=|url\(|<(?:script|image|foreignObject|use)\b/i.test(svg));
+}
 
 // The oldest page holds all the interesting records. Sequence, not wall time,
 // selects their order. The recent view deliberately has no codes.
@@ -2045,7 +2232,12 @@ async function testJournal() {
 		else node.oninput();
 	};
 	const sequences=()=>pane.querySelectorAll('tr').slice(1).map(n=>n['data-row-key']);
-	const count=()=>pane.querySelector('h3').textContent;
+	const counts=(title,results)=>{
+		assert.equal(pane.querySelector('h3').textContent,title);
+		const total=pane.querySelector('.pipit-results');
+		assert.equal(total.textContent,'Results '+results);
+		assert.equal(total.parentNode.querySelector('input')['aria-label'],'Search events');
+	};
 	const download=pane.button('Download events'), refresh=pane.button('Refresh history');
 	const clear=()=>pane.button('Clear filters').click();
 	const confirm=async()=>{await modal.button('Download events').click(); await flush();};
@@ -2057,7 +2249,7 @@ async function testJournal() {
 	assert(download.disabled);
 	await flush();
 	assert.equal(eventCalls.length,16);
-	assert.equal(count(),'Events · 1024');
+	counts('Events','1024');
 	assert.equal(control('Event category').value,'');
 	assert.deepEqual(sequences(),Array.from({length:20},(_,i)=>1024-i));
 	pane.button('Next').click();
@@ -2089,7 +2281,7 @@ async function testJournal() {
 	pane.button('Details').click();
 	assert.match(modal.textContent,/Wireless network access list/);
 	assert.match(modal.textContent,/Authentication and connection results are unknown/);
-	assert.equal(count(),'Events · 1 / 1024');
+	counts('Events','1 / 1024');
 	download.click();
 	assert.match(modal.textContent,/all 1024 events.*filtered-out/);
 	assert.match(modal.textContent,/Keep it private/);
@@ -2175,7 +2367,7 @@ async function testJournal() {
 	await refresh.click();
 	assert.match(pane.textContent,/3 events were overwritten/);
 	assert(download.disabled);
-	assert.equal(count(),'Events · 1021');
+	counts('Events','1021');
 	field('Event page','51');
 	assert.deepEqual(sequences(),[5]);
 	eventRequest=(_,token)=>{ if (token) throw Error(); return page(1025); };
@@ -2217,7 +2409,7 @@ async function testJournal() {
 	assert.match(pane.textContent,/Full history is unavailable/);
 	assert.match(pane.textContent,/read permission/);
 	assert(download.disabled);
-	assert.equal(count(),'Recent events · 40');
+	counts('Recent events','40');
 	assert(!pane.textContent.includes('Access denied'));
 	serve(40,'third');
 	await refresh.click();
@@ -2240,10 +2432,11 @@ async function testJournal() {
 	const legacy=status(40);
 	statusOverride={devices,events:legacy.events};
 	await live.fn();
-	assert.equal(count(),'Recent events · 40');
+	counts('Recent events','40');
 	assert.match(pane.textContent,/Recent events only/);
 	assert(control('Event category').parentNode.hidden);
 	field('Search events','radio1_wlan2');
+	counts('Recent events','1 / 40');
 	assert.match(pane.textContent,/Pipit could not save the change. radio1_wlan2/);
 	assert(!download.disabled);
 	download.click();
@@ -2270,7 +2463,9 @@ async function testJournal() {
 	clientPane.button('Client events').click();
 	await flush();
 	assert.equal(eventCalls.length,beforeExpiry+1);
-	assert.match(editor.textContent,/Events · 7 \/ 10/);
+	const events=[...editor.walk()].find(n=>n.id==='pipit-panel-events');
+	assert.equal(events.querySelector('h3').textContent,'Events');
+	assert.equal(events.querySelector('.pipit-results').textContent,'Results 7 / 10');
 	assert(view.settingsActions.hidden);
 	assert(eventCalls.every(([limit,token])=>limit===64 && typeof token==='string'));
 }
