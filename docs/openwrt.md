@@ -192,7 +192,7 @@ An hour opens a fresh journal snapshot filtered by the exact AP, including both 
 Open **Events** to read up to 1,024 records from the [RAM journal](architecture.md#event-journal), newest first across all categories. The read-only monitoring role can use this page. Each request reads at most 64 records. A normal status poll only checks for changes using the existing status response. Choose **Refresh history** to bring in newer events. Until then, pages and filters stay on the same snapshot.
 
 - Search across the entire snapshot or combine category, severity, AP and client filters. Names come from the status available when the snapshot loads. Use a MAC address for a precise match or for a device no longer listed. An AP filter includes moves from that AP as well as moves to it.
-- Open **AP events** from AP Details or **Client events** from Clients. **Roaming → Movement history** shows retained moves, including earlier changes and disconnected clients. Select **Between APs** or **Within one AP**. **Recent moves** still shows the latest change for each current binding. Neither view establishes which roaming protocol a client used.
+- Open **AP events** from AP Details or **Client events** from **Clients → Details**. **Roaming → Movement history** shows retained moves, including earlier changes and disconnected clients. Select **Between APs** or **Within one AP**. **Recent moves** still shows the latest change for each current binding. Neither view establishes which roaming protocol a client used.
 - **Details** shows the recorded endpoints, slots and available decision information. A sample alone cannot confirm a join. Admission is a controller decision. Check authentication and connection results separately.
 
 **Download events** asks for confirmation and saves every record in the loaded snapshot, including filtered-out rows. Later arrivals are excluded. Keep the JSON file private. It contains device addresses and timestamps. LuCI keeps the window in page memory and never saves history to the router.
@@ -235,7 +235,7 @@ LuCI displays XAP1807GC-PoEDC as XAP1807GC-PoE/DC, following both published list
 
 The catalog is the Pipit AP handoff v1 snapshot of TP-Link China listings. AP details put reported model, hardware revision, firmware and capabilities first, with published hardware specifications shown separately. A model shared by several editions shows common values unless the AP identifies its edition. Catalog PHY rates are published radio speeds. The Clients tab shows reported link speeds. Pipit uses neither catalog edition labels nor reference specifications to provision an AP or set client limits. The controller also runs without the catalog.
 
-The topology map shows controller relationships. Each AP card shows the session endpoint or, without a session, the most recent IPv4 or IPv6 discovery address for up to 120 seconds. **Last IP** marks an offline observation. After restart, wait for fresh discovery. A live peer retains its endpoint until disconnect or idle expiry. See [session routing](protocol.md#session-routing-and-address-changes). Expand an AP to see its networks and clients. Matching SSIDs share one band summary. Each client on a dual-band network shows its own band. Physical switches, mesh parents and uplink paths are unknown.
+The topology map shows controller relationships. Each AP card shows the session endpoint or, without a session, the most recent IPv4 or IPv6 discovery address for up to 120 seconds. **Last IP** marks an offline observation. After restart, wait for fresh discovery. A live peer retains its endpoint until disconnect or idle expiry. See [session routing](protocol.md#session-routing-and-address-changes). Expand an AP to see its networks and clients. Each SSID heading lists its bands once. Each client appears on one line with its latest reported signal when available. Open **Clients** to check a client’s individual band. Physical switches, mesh parents and uplink paths are unknown.
 
 **Wireless traffic by AP** uses the last radio report when the number of distinct radio IDs matches the current join report or, in its absence, the configured radio count. Otherwise it sums recent client reports and shows how many connected clients contributed. These sources are never added together. Both expire after two minutes. A dash indicates missing data.
 
@@ -359,7 +359,11 @@ The list uses the same status refresh as the pair review. A new snapshot replace
 
 ## Client movement
 
-Under **Clients**, use **Observed moves** to see the previous AP, band, slot and age of the most recent mapped endpoint change. The count covers consecutive known bindings. A departure, session loss or reconfiguration breaks continuity. A move can reflect an SSID change. The reports cannot establish that a fast roaming protocol was used.
+Under **Clients**, the AP name and SSID open the corresponding filtered lists when available. The first column shows the MAC address with an optional name below. A saved Pipit name takes priority. Otherwise LuCI looks up the MAC in OpenWrt host hints when permitted. A missing hint leaves the MAC alone. **Details → Rename** edits the saved name only. Clear it to use the hostname again.
+
+The **IP** column shows IPv4 and falls back to IPv6 when IPv4 is unavailable. Both addresses remain searchable and appear separately in **Details**. Secondary lines show the AP group, tagged VLAN, movement hint and link speed when available. Upload (↑) appears above download (↓) in Kbps. Choose **Details** for first-seen time, evidence, retry and loss rates, and the previous AP, band, slot and age of the most recent mapped endpoint change. The count covers consecutive known bindings. A departure, session loss or reconfiguration breaks continuity. A move can reflect an SSID change. The reports cannot establish that a fast roaming protocol was used.
+
+The four bars beside RSSI use the same display scale in Overview, Clients, Events, Roaming and AP details. In **Recent moves → Details**, the latest signal can be newer than the move. Readings from −127 to −76 show one bar, −75 to −66 two, −65 to −56 three and −55 to −1 four. Ranges show both endpoints. Missing or out-of-range values have no icon. The bars describe the reported sample, independent of warning thresholds and steering policy.
 
 **5 GHz candidate** is advisory. A mapped 2.4 GHz client on a configured Modern AP must have used 5 GHz within the last 30 minutes of continuous observation. Its signal must have been at least −65 dBm in the last two minutes. The controller checks for a matching 5 GHz network definition on that AP and excludes deny-listed clients. This cannot predict 5 GHz coverage or verify spare capacity. No AP command or rejection follows from this suggestion.
 
@@ -400,7 +404,7 @@ The controller and wireless network admission lists suggest addresses from Pipit
 
 **Allow only these clients** uses repeated UCI `list allow_mac` entries or a standalone JSON array. An absent or empty list leaves admission open to unlisted clients. **Adding the first address excludes every other address** from new managed single-link associations. Add all intended clients before applying. Each list accepts up to 256 unique unicast addresses. An explicit decline or temporary block always wins, even for a listed address.
 
-In **Clients**, choose **Block temporarily** for 5 minutes, 1 hour or 24 hours. The temporary block table remains available after a client leaves. Removing a block does not change the configured lists. The CLI accepts `pipit-ctl block_client MAC SECONDS` with 1–86400 seconds, or 0 to remove. Repeating the command replaces the timer. Up to 256 active timers survive a configuration reload and expire using the monotonic clock. Restarting Pipit clears them. Read `allowlist_active` and `temporary_blocks` in status to check the running policy. Keep status private as it includes MAC addresses.
+In **Clients → Details**, choose **Block temporarily** for 5 minutes, 1 hour or 24 hours. The temporary block table remains available after a client leaves. Removing a block does not change the configured lists. The CLI accepts `pipit-ctl block_client MAC SECONDS` with 1–86400 seconds, or 0 to remove. Repeating the command replaces the timer. Up to 256 active timers survive a configuration reload and expire using the monotonic clock. Restarting Pipit clears them. Read `allowlist_active` and `temporary_blocks` in status to check the running policy. Keep status private as it includes MAC addresses.
 
 ## WLAN schedules and admission
 
@@ -432,7 +436,7 @@ For large installations, avoid overlapping status polls. A [synthetic workload](
 
 ## Client traffic history
 
-Click an available **Up / down (Kbps)** value in Clients. The modal shows recent reports with timestamps and AP identities. Upload and download bars share a scale. The browser keeps at most 30 observations per client for up to 256 clients. Polling gaps do not represent zero traffic. Refreshing the page, a controller instance change or loss of status clears the history. No traffic history is written to router flash.
+Open **Clients → Details**. When samples are available, **Traffic history** shows recent reports with timestamps and AP identities. Upload and download bars share a scale. The browser keeps at most 30 observations per client for up to 256 clients. Polling gaps do not represent zero traffic. Refreshing the page, a controller instance change or loss of status clears the history. No traffic history is written to router flash.
 
 ## TX power trials
 

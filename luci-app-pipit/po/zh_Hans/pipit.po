@@ -1354,6 +1354,24 @@ msgstr "上一个槽位"
 msgid "Seconds since last move"
 msgstr "距上次切换（秒）"
 
+msgid "Latest signal"
+msgstr "最近一次信号强度"
+
+msgid "Signal strength (%d/4)"
+msgstr "信号强度（%d/4）"
+
+msgid "Signal / link"
+msgstr "信号 / 链路速率"
+
+msgid "MAC / Name"
+msgstr "MAC / 名称"
+
+msgid "OpenWrt hostname"
+msgstr "OpenWrt 主机名"
+
+msgid "Client details"
+msgstr "终端详情"
+
 msgid "Client movement"
 msgstr "终端切换记录"
 

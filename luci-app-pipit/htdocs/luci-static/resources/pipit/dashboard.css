@@ -302,6 +302,67 @@
 	margin-block: .5rem .75rem;
 }
 
+#pipit-panel-clients .td.cbi-section-actions {
+	width: 1%;
+	min-width: 0;
+}
+
+#pipit-panel-clients .td.cbi-section-actions > div {
+	width: max-content;
+}
+
+#pipit-panel-clients .table .td:not(.cbi-section-actions) {
+	vertical-align: top;
+	line-height: 1.5;
+}
+
+/* MAC, SSID and Band have an optional second line. */
+#pipit-panel-clients .table .td:is(:nth-child(2), :nth-child(5), :nth-child(6)):not(:has(small)) {
+	vertical-align: middle;
+}
+
+/* Center the row number and IP beside the MAC and optional name. */
+#pipit-panel-clients .table .td.pipit-index,
+#pipit-panel-clients .table .pipit-index + .td + .td {
+	white-space: nowrap;
+	vertical-align: middle;
+}
+
+.pipit-signal svg {
+	width: 1.2em;
+	height: 1em;
+	vertical-align: -.08em;
+	margin-inline-end: .4em;
+}
+
+.pipit-client-rates {
+	font-variant-numeric: tabular-nums;
+}
+
+#pipit-panel-clients .td small {
+	overflow-wrap: anywhere;
+	font-size: .9em;
+	color: color-mix(in srgb, currentColor 82%, transparent);
+}
+
+.pipit-view button.pipit-shortcut {
+	overflow-wrap: break-word;
+	word-break: normal;
+	width: max-content;
+	max-width: 14em;
+	white-space: normal;
+	background: none;
+	border: 0;
+	box-shadow: none;
+	padding: 0;
+	color: inherit;
+	font: inherit;
+	text-align: inherit;
+	text-decoration: underline;
+	text-underline-offset: .15em;
+	cursor: pointer;
+}
+
 .pipit-view .pipit-scroll {
 	margin-block: .75rem;
 }
@@ -375,6 +436,10 @@
 	box-sizing: border-box;
 }
 
+.pipit-branches > li:has(details[open]) {
+	flex-basis: 24em;
+}
+
 .pipit-branches > li::after {
 	inset-inline: 0;
 	height: 0;
@@ -398,8 +463,7 @@
 }
 
 .pipit-branches small {
-	display: block;
-	margin-top: .25em;
+	white-space: nowrap;
 	font-weight: normal;
 }
 
@@ -425,12 +489,34 @@
 	font-weight: bold;
 }
 
+.pipit-ap-heading > div {
+	min-inline-size: 0;
+}
+
+.pipit-ap-meta {
+	display: flex;
+	align-items: baseline;
+	gap: .65em;
+}
+
+.pipit-ap-meta > span {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-inline-size: 0;
+}
+
+.pipit-ap-ip:not(:only-child) {
+	flex: none;
+	max-inline-size: 75%;
+}
+
 .pipit-ap-ip span {
 	font-variant-numeric: tabular-nums;
 	user-select: all;
 }
 
-.pipit-ap-ip,
+.pipit-ap-meta,
 .pipit-ap-state {
 	font-size: .95em;
 }
@@ -449,8 +535,32 @@
 
 .pipit-branches details li {
 	margin-top: .65em;
-	border-inline-start: 2px solid var(--line);
-	padding-inline-start: .6em;
+}
+
+.pipit-ssid-heading,
+.pipit-station {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: .5em;
+	padding: .25em .5em;
+}
+
+.pipit-ssid-heading {
+	flex-wrap: wrap;
+	background: color-mix(in srgb, currentColor 7%, transparent);
+	border-radius: .25em;
+}
+
+.pipit-station {
+	padding-inline-start: 1em;
+	font-variant-numeric: tabular-nums;
+}
+
+.pipit-station > span {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .pipit-matrix :is(th,td):not(:first-child),
@@ -502,6 +612,8 @@
 
 @media (max-width: 600px) {
 	.pipit-topology { width: auto; }
+	.pipit-ap-card { padding-inline: .55em; }
+	.pipit-station { padding-inline-start: .75em; }
 	.pipit-root { margin-inline-start: 0; }
 	.pipit-branches {
 		display: block;
@@ -894,21 +1006,6 @@
 .pipit-matrix .tr > :is(th,td) + :is(th,td),
 .pipit-matrix .pipit-bands > th:first-child {
 	border-inline-start: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-}
-
-.pipit-station {
-	display: flex;
-	align-items: center;
-	gap: .5em;
-	flex-wrap: wrap;
-	justify-content: space-between;
-	margin-top: .35em;
-}
-
-.pipit-station small {
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-	margin: 0;
 }
 
 .pipit-editor > input[type="search"] {

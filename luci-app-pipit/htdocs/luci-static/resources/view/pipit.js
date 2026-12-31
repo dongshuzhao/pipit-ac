@@ -12,6 +12,8 @@
 'require pipit.activity as activity';
 'require pipit.batch as batch';
 
+// Same lookup as LuCI network.getHostHints(), without loading interface or UCI state.
+const hostHintsCall = rpc.declare({object:'luci-rpc',method:'getHostHints',expect:{'':{}},reject:true});
 const statusCall = rpc.declare({ object: 'pipit', method: 'status', reject: true });
 const batchCall = rpc.declare({object:'pipit',method:'batch_review',params:['value'],reject:true});
 const pendingConfig = rpc.declare({object:'uci',method:'changes',params:['config'],reject:true});
@@ -26,9 +28,15 @@ function actionFailure(error) {
 
 const freshMetrics = (ap,s)=>ap.connected && s.evidence!=='left' && Number.isFinite(s.metrics_age) &&
 	s.metrics_age>=0 && s.metrics_age<120 ? s.metrics : null;
-function metricCells(m) {
-	const pair = (a,b)=>Number.isFinite(a) && Number.isFinite(b) ? a+' / '+b : null;
-	return [m?.rate_mbps,pair(m?.up_kbps,m?.down_kbps),pair(m?.retry_pct,m?.loss_pct)];
+function clientRates(m) {
+	if (!Number.isFinite(m?.up_kbps) || !Number.isFinite(m?.down_kbps)) return null;
+	const rate=(arrow,label,value)=>E('div',{class:'nowrap'},[
+		E('span',{role:'img','aria-label':label,title:label},[text(arrow)]),text(' '+value)
+	]);
+	return E('div',{class:'pipit-client-rates'},[
+		rate('↑',_('Upload (Kbps)'),m.up_kbps),
+		rate('↓',_('Download (Kbps)'),m.down_kbps)
+	]);
 }
 const connectedClients = ap=>ap.connected ? ap.stations.filter(s=>s.evidence!=='left') : [];
 // Only the AP's effective slots are public. Keep the map and the matrix
@@ -295,7 +303,16 @@ function overview(notice, details, setup) {
 		E('p',{class:'description'},[text(_('Rates use complete radio reports when available. Otherwise, coverage shows reporting clients out of connected clients. Reports expire after two minutes.'))]),
 		traffic
 	]);
+	const signalUpdates = new Map();
 	function branch(ap,expanded) {
+		const readings = new Map();
+		function stationRow(c) {
+			const reading = E('small',{hidden:true});
+			if (c.mac) readings.set(c.mac,reading);
+			return E('div',{class:'pipit-station'},[
+				E('span',{title:c.name||c.mac},[text(c.name||c.mac)]),reading
+			]);
+		}
 		const slots = new Map((ap.networks||[]).map(n=>[n.slot,{slot:n.slot,ssid:n.ssid,clients:[]}]));
 		for (const station of ap.stations) {
 			if (!slots.has(station.slot))
@@ -306,22 +323,23 @@ function overview(notice, details, setup) {
 			const bands = [...new Set(entries.map(n=>band(n.slot)))].sort();
 			const clients = entries.flatMap(n=>n.clients);
 			return E('li',{},[
-				E('strong',{},[text(ssid)]),
-				E('small',{},[text(bands.join(' / '))]),
-				...clients.map(c=>E('div',{class:'pipit-station'},[
-					text(c.name||c.mac),
-					...(bands.length>1 ? [E('small',{},[text(band(c.slot))])] : [])
-				]))
+				E('div',{class:'pipit-ssid-heading'},[
+					E('strong',{},[text(ssid)]),
+					E('small',{},[text(bands.join(' / '))])
+				]),
+				...clients.map(stationRow)
 			]);
 		});
 		const heading = E('div',{class:'pipit-ap-heading'},[
 			deviceIcon(ap.model),
 			E('div',{},[
 				E('div',{class:'pipit-ap-name'},[text(ap.displayName)]),
-				...(ap.groupLabel ? [E('div',{},[text(ap.groupLabel)])] : []),
-				...(ap.source_ip ? [E('div',{class:'pipit-ap-ip'},[
-					...(ap.connected ? [] : [text(_('Last IP')+' ')]),
-					E('span',{dir:'ltr',class:'nowrap'},[text(ap.source_ip)])
+				...(ap.groupLabel || ap.source_ip ? [E('div',{class:'pipit-ap-meta'},[
+					...(ap.source_ip ? [E('span',{class:'pipit-ap-ip',title:ap.source_ip},[
+						...(ap.connected ? [] : [text(_('Last IP')+' ')]),
+						E('span',{dir:'ltr'},[text(ap.source_ip)])
+					])] : []),
+					...(ap.groupLabel ? [E('span',{class:'pipit-ap-group',title:ap.groupLabel},[text(ap.groupLabel)])] : [])
 				])] : []),
 				E('div',{class:'pipit-ap-state'},[text(state(ap) + ', ' +
 					(ap.connected ? _('Clients') + ' ' + ap.stations.length : _('No live data')))])
@@ -333,11 +351,31 @@ function overview(notice, details, setup) {
 				E('summary',{},[model]),
 				E('ul',{},networks)
 			]) : E('div',{},[model]);
+		// Build bars only for expanded APs. Signal-only polls leave the map,
+		// keyboard focus and network matrix intact.
+		if (readings.size) {
+			let latest=ap.stations;
+			function updateReadings() {
+				for (const s of latest) {
+					const cell=readings.get(s.mac);
+					if (!cell) continue;
+					const visible=node.open && s.rssi!=null;
+					cell.hidden=!visible;
+					dom.content(cell,visible ? clientSignal(s) : []);
+				}
+			}
+			node.addEventListener('toggle',updateReadings);
+			signalUpdates.set(ap.identity,stations=>{
+				latest=stations;
+				if (node.open) updateReadings();
+			});
+		}
 		return E('li',{class:ap.connected?'pipit-online':'pipit-offline'},[
 			E('div',{class:'pipit-ap-card'},[heading,node])
 		]);
 	}
 	function drawMap(aps) {
+		signalUpdates.clear();
 		// Polls can change client counts while a disclosure has keyboard focus.
 		const expanded = new Set(Array.from(map.querySelectorAll('details[open]'),el=>el.dataset.ap));
 		const focused = document.activeElement?.closest?.('details[data-ap]')?.dataset.ap;
@@ -378,6 +416,7 @@ function overview(notice, details, setup) {
 		dom.content(noMembers,noMembers.hidden ? [] : text(_('No access points in this group.')));
 		topology.hidden = assignments.hidden = rates.hidden = !adopted.length;
 		if (!adopted.length) {
+			signalUpdates.clear();
 			signature = null;
 			dom.content(map,[]);
 			dom.content(matrix,[]);
@@ -391,6 +430,7 @@ function overview(notice, details, setup) {
 			preserve(matrix,()=>dom.content(matrix,networkMatrix(adopted)));
 			signature = next;
 		}
+		for (const ap of adopted) signalUpdates.get(ap.identity)?.(ap.stations);
 		preserve(traffic,()=>dom.content(traffic,table([_('Access point'),_('State'),_('Clients'),_('Coverage'),
 			_('Upload (Kbps)'),_('Download (Kbps)')],adopted.map(row),_('Wireless traffic by AP'))));
 	}
@@ -410,8 +450,9 @@ const text = v => document.createTextNode(String(v ?? '–'));
 // Keep details on a second line in narrow cells. All values stay plain text.
 function withDetail(primary, detail) {
 	if (primary == null || primary === '') return text(detail ?? primary);
-	if (detail == null || detail === '') return text(primary);
-	return E('span',{},[text(primary),E('br'),E('small',{},[text(detail)])]);
+	const value=primary instanceof Node ? primary : text(primary);
+	if (detail == null || detail === '') return value;
+	return E('span',{},[value,E('br'),E('small',{},[text(detail)])]);
 }
 function lines(values) {
 	return E('div',{},values.filter(Boolean).map(value=>E('div',{},[text(value)])));
@@ -820,6 +861,32 @@ function freshReports(ap) {
 
 const triggerTitle = _('Roaming triggers (88)');
 const rrmTitle = _('RRM neighbor measurements (93)');
+// Display scale only. Weak-client policy and steering use their own criteria.
+function signalReading(rssi,label=rssi) {
+	if (!Number.isInteger(rssi) || rssi < -127 || rssi >= 0) return text(label);
+	const bars=rssi>=-55 ? 4 : rssi>=-65 ? 3 : rssi>=-75 ? 2 : 1;
+	const svgNode=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
+	const icon=svgNode('svg');
+	icon.setAttribute('viewBox','0 0 19 16');
+	icon.setAttribute('aria-hidden','true');
+	icon.setAttribute('fill','currentColor');
+	for (let i=0;i<4;i++) {
+		const bar=svgNode('rect');
+		bar.setAttribute('x',5*i);
+		bar.setAttribute('y',12-4*i);
+		bar.setAttribute('width',4);
+		bar.setAttribute('height',4*(i+1));
+		bar.setAttribute('rx',.7);
+		if (i>=bars) bar.setAttribute('opacity',.2);
+		icon.appendChild(bar);
+	}
+	return E('span',{class:'pipit-signal',title:_('Signal strength (%d/4)').replace('%d',bars)},[icon,text(label)]);
+}
+
+function clientSignal(s) {
+	return signalReading(s.rssi,s.rssi == null ? null : s.rssi+' dBm'+(s.weak ? ' ('+_('Weak')+')' : ''));
+}
+
 const reportHelp = _('Latest AP reports from the last two minutes. RSSI and noise are signed values as reported. These reports cannot confirm a steering decision or a client move.');
 
 // AP Details includes the radio's load and noise. The cross-AP list
@@ -833,7 +900,8 @@ function observationHeaders(trigger,detail=false) {
 
 function observationCells(r,detail=false) {
 	const range = !Number.isInteger(r.rssi_min) || !Number.isInteger(r.rssi_max) ? null :
-		r.rssi_min === r.rssi_max ? r.rssi_min : r.rssi_min+' … '+r.rssi_max;
+		r.rssi_min === r.rssi_max ? signalReading(r.rssi_min) :
+		E('span',{},[signalReading(r.rssi_min),text(' … '),signalReading(r.rssi_max)]);
 	return r.element===88 ?
 		[r.radio,r.station_rows,r.with_neighbors,r.observations,range,...(detail ? [r.load_pct,r.noise_floor] : []),r.age] :
 		[r.radio,r.neighbor_type,r.neighbor_rows,r.with_samples,r.samples,range,r.age];
@@ -874,7 +942,7 @@ function radioObservations(ap) {
 
 function multiLinkSection(requests) {
 	const rows = requests.flatMap(request=>request.links.map(link=>[
-		request.mld, link.peer, link.radio, link.wlan, link.rssi, request.age
+		request.mld, link.peer, link.radio, link.wlan, signalReading(link.rssi), request.age
 	]));
 	return section(_('Multi-link requests'), [
 		E('p',{class:'description'},[text(_('Latest request per device in the last two minutes. Requests do not confirm a connection.'))]),
@@ -1418,7 +1486,7 @@ function resultCount() {
 
 function listing(id, title, headers, filters, placeholder, empty, rows, options, caption, compact=false) {
 	const extra = options?.extra;
-	const groups = options?.groupColumn!=null ? groupFilter(()=>{ page=0; draw(); }) : null;
+	const groups = (options?.groupColumn!=null || options?.inlineGroup) ? groupFilter(()=>{ page=0; draw(); }) : null;
 	const search = E('input', {type:'search', placeholder, value:'',
 		'aria-label':_('Search') + ' ' + title});
 	const hints = searchHints(search,id);
@@ -1458,14 +1526,14 @@ function listing(id, title, headers, filters, placeholder, empty, rows, options,
 		results.update(items.length,all.length);
 		const visible = items.slice(page * 10, page * 10 + 10);
 		const columns = (values,label)=>{
-			if (!groups?.active) return values;
+			if (!groups?.active || options.inlineGroup) return values;
 			const out = values.slice();
 			out.splice(options.groupColumn,0,label);
 			return out;
 		};
 		const titles = columns(typeof headers==='function' ? headers(data) : headers,_('AP group'));
 		dom.content(body, items.length ? table(['#', ...titles], visible
-			.map((r,i) => [page * 10 + i + 1, ...columns(typeof r.cells==='function' ? r.cells() : r.cells,
+			.map((r,i) => [page * 10 + i + 1, ...columns(typeof r.cells==='function' ? r.cells(groups?.label(r.ap)) : r.cells,
 				groups?.label(r.ap))]), title, visible.map(r=>r.key), options?.mobileTitles)
 			: E('p', {class:'pipit-empty'}, [text(all.length ? _('No matching entries') : empty)]));
 		previous.disabled = page===0;
@@ -1588,7 +1656,7 @@ function eventHistory(go, refreshStatus) {
 		return detail ? label+' ('+detail+')' : label;
 	}
 	function details(e) {
-		const rows=[[_('Time'),when(e)],[_('Event'),eventLabel(e)],[_('Event category'),journal.categories[e.category]],
+		const rows=[[_('Time'),when(e)],[_('Event'),signalReading(e.rssi,eventLabel(e))],[_('Event category'),journal.categories[e.category]],
 			[_('Severity'),journal.severities[e.severity]]];
 		const device=(id,label)=>label && label!==id ? withDetail(label,id) : id;
 		if (e.client) rows.push([_('Client'),device(e.client,alias(e.client))]);
@@ -1725,7 +1793,7 @@ function eventHistory(go, refreshStatus) {
 			const n=page*size+i+1;
 			if (legacy) return [n,when(e),e.identity,e.slot && e.title==='WLAN deletion acknowledged but not saved' ?
 				_('The AP confirmed WLAN deletion, but Pipit could not save the change.')+' '+e.slot : e.title];
-			return [n,when(e),withDetail(eventLabel(e),journal.categories[e.category]+' ('+journal.severities[e.severity]+')'),
+			return [n,when(e),withDetail(signalReading(e.rssi,eventLabel(e)),journal.categories[e.category]+' ('+journal.severities[e.severity]+')'),
 				context(_('Access point'),location(e)),
 				...(groups.active ? [context(_('Current AP group'),e.ap && text(currentGroups(e)))] : []),
 				context(_('Client'),e.client && text(alias(e.client))),
@@ -1880,17 +1948,32 @@ function reportedCapabilities(ap) {
 const candidate = (ap,s)=>ap.connected && ap.configured && s.evidence==='join' && s.mapped &&
 	band(s.slot)==='2.4 GHz' && band(s.alternative_slot)==='5 GHz';
 
-function showMovement(data,a,s,events) {
+function movementContent(data,a,s,details=false,hostname='') {
 	const m=s.movement, names=apNames(data.devices);
 	const rows=[[_('Access point'),names(a)],[_('Band'),band(s.slot)]];
+	if (details || s.rssi!=null) rows.push([_('Latest signal'),clientSignal(s)]);
+	if (details) {
+		rows.unshift(['IPv4',s.ip || null],['IPv6',s.ipv6 || null]);
+		if (s.name) rows.unshift(['MAC',s.mac]);
+		else if (hostname) rows.unshift([_('OpenWrt hostname'),hostname]);
+		const metrics=freshMetrics(a,s);
+		const evidence=[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(', ');
+		rows.push(['SSID',s.ssid],['VLAN',s.vlan===0 || s.vlan==='0' ? _('0 (Untagged)') : s.vlan],[_('First seen on AP'),s.since ? new Date(1000*s.since).toLocaleString() : null],
+			[_('Evidence'),evidence || null],[_('Retry / loss (%)'),Number.isFinite(metrics?.retry_pct) && Number.isFinite(metrics?.loss_pct) ? metrics.retry_pct+' / '+metrics.loss_pct : null]);
+	}
 	if (m) {
 		const previous=data.devices.find(other=>other.identity===m.ap);
 		rows.push([_('Current slot'),s.slot],[_('Observed moves'),m.count],[_('Previous access point'),previous?names(previous):m.ap],
 			[_('Previous band'),band(m.slot)],[_('Previous slot'),m.slot],[_('Seconds since last move'),m.age]);
 	}
-	const content=[table([_('Client movement'),s.name||s.mac],rows)];
+	const content=[table([details ? _('Client') : _('Client movement'),s.name||s.mac],rows)];
 	if (candidate(a,s))
 		content.push(E('p',{class:'description'},[text(_('This client previously used 5 GHz and has a strong 2.4 GHz signal. A matching 5 GHz network is configured here. Pipit has not requested a move.'))]));
+	return content;
+}
+
+function showMovement(data,a,s,events) {
+	const content=movementContent(data,a,s);
 	content.push(E('div',{class:'right pipit-toolbar'},[
 		...(events ? [button(_('Client events'),()=>{ ui.hideModal(); events({client:s.mac}); })] : []),
 		cancelButton(_('Close'))
@@ -2971,7 +3054,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 	}};
 	const log = eventHistory(go,refresh);
 	const aps = listing('aps',_('Access points'), [_('Name / MAC'), _('Model'), 'IP', _('State'),
-		_('Band'), _('Configured channel'), _('Clients / limit'), _('Profiles'), _('Apply'), ''],
+		_('Band'), _('Channel'), _('Clients / limit'), _('Profiles'), _('Apply'), ''],
 		[['online', _('Online')], ['offline', _('Offline')], ['pending', _('Pending')]],
 		_('Name, MAC, IP or model'), _('No access points discovered yet'), data => data.devices.map(a => {
 			const actions = [button(_('Details'), () => showDetails(a,undefined,log))];
@@ -2993,10 +3076,14 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 		return index;
 	});
 	// Reuse the band cell so movement history does not widen the client table.
-	function clientBand(data,a,s) {
+	function clientBand(a,s) {
 		if (!s.movement && !candidate(a,s)) return band(s.slot);
 		const label = candidate(a,s) ? _('5 GHz candidate') : _('Observed moves')+' ('+s.movement.count+')';
-		return E('div',{},[text(band(s.slot)),E('div',{},[button(label,()=>showMovement(data,a,s,log.link))])]);
+		return withDetail(band(s.slot),label);
+	}
+	// These shortcuts switch filtered tabs in place, without a destination URL.
+	function shortcut(label,click) {
+		return E('button',{type:'button',class:'pipit-shortcut',click},[text(label)]);
 	}
 	function blockAction(mac,remove) {
 		const title = remove ? _('Remove temporary block') : _('Block temporarily');
@@ -3039,47 +3126,80 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 			if (history.size>256) history.delete(history.keys().next().value);
 		}
 	}
-	function rates(a,s) {
-		const cells=metricCells(freshMetrics(a,s));
+	function clientDetails(data,a,s) {
+		const content=movementContent(data,a,s,true,hostname(s));
 		const points=history.get(s.mac);
-		if (!points) return cells;
-		cells[1]=button(cells[1]??_('Traffic history'),()=>{
+		if (points) {
 			const peak=Math.max(1,...points.flatMap(p=>[p.up,p.down]));
 			const bar=n=>E('div',{},[E('meter',{min:0,max:peak,value:n,'aria-label':n+' Kbps'}),text(' '+n)]);
-			const rows=points.slice().reverse().map(p=>[new Date(p.at).toLocaleTimeString(),p.ap,bar(p.up),bar(p.down)]);
-			ui.showModal(_('Traffic history'),[E('div',{class:'pipit-dialog'},[
-				E('p',{},[text(s.name||s.mac)]),
+			const names=apNames(data.devices);
+			const labels=new Map(data.devices.map(ap=>[ap.identity,names(ap)]));
+			const rows=points.slice().reverse().map(p=>[new Date(p.at).toLocaleTimeString(),labels.get(p.ap)||p.ap,bar(p.up),bar(p.down)]);
+			content.push(E('h4',{},[text(_('Traffic history'))]),
 				E('p',{class:'description'},[text(_('Up to 30 recent reports in this browser tab. Both bars use the same peak rate.'))]),
-				table([_('Time'),_('Access point'),_('Upload (Kbps)'),_('Download (Kbps)')],rows),
-				E('div',{class:'right'},[cancelButton(_('Close'))])
-			])]);
-		});
-		return cells;
-	}
-	function stationActions(data,s) {
+				table([_('Time'),_('Access point'),_('Upload (Kbps)'),_('Download (Kbps)')],rows,_('Traffic history')));
+		}
 		const actions=[], events=log.link;
-		if (events && s.mac) actions.push(button(_('Client events'),()=>events({client:s.mac})));
-		if (admin) {
+		if (events && s.mac) actions.push(button(_('Client events'),()=>{ ui.hideModal(); events({client:s.mac}); }));
+		if (admin && s.mac) {
 			actions.push(stationName(s,refresh));
 			if (!data.discovery_only && Array.isArray(data.temporary_blocks) && !data.temporary_blocks.some(b=>b.mac===s.mac))
 				actions.push(blockAction(s.mac,false));
 		}
-		return actions.length ? actions : null;
+		actions.push(cancelButton(_('Close')));
+		content.push(E('div',{class:'right pipit-toolbar'},actions));
+		ui.showModal(_('Client details'),[E('div',{class:'pipit-dialog'},content)]);
+	}
+	// Keep only matching hostnames in this view. Never copy them into station
+	// aliases, controller data, event exports or the Rename input.
+	const hostnames=new Map();
+	const hostname=s=>hostnames.get(s.mac?.toLowerCase());
+	let snapshot, loadingHints=false, nextHints=0;
+	async function updateHints(data) {
+		snapshot=data;
+		if (data.error) {
+			hostnames.clear();
+			nextHints=0;
+			return;
+		}
+		if (loadingHints || Date.now()<nextHints ||
+			!data.devices.some(a=>a.stations.some(s=>s.mac && !s.name))) return;
+		loadingHints=true;
+		let hints;
+		try { hints=await hostHintsCall(); }
+		catch { hints=null; } // Optional for operators without host-hint access.
+		loadingHints=false;
+		if (snapshot.error) return;
+		nextHints=Date.now()+60000;
+		hostnames.clear();
+		// Status can change during the request. Use only the latest inventory.
+		for (const a of snapshot.devices) for (const s of a.stations) {
+			if (!s.mac) continue;
+			const mac=s.mac.toLowerCase();
+			const name=(hints?.[mac.toUpperCase()] ?? hints?.[mac])?.name;
+			if (typeof name==='string' && name.length<=253 && name.trim() && !/[\x00-\x1f\x7f]/.test(name))
+				hostnames.set(mac,name.trim());
+		}
+		clients.update(snapshot);
 	}
 	const blocks = E('div',{class:'cbi-section'});
-	const clients = listing('clients',_('Clients'), [_('Name'), 'MAC', 'IP', _('Access point'), _('Band'), 'SSID',
-		'VLAN', _('Evidence'), 'RSSI', _('Link (Mbps)'), _('Up / down (Kbps)'), _('Retry / loss (%)'), _('First seen on AP'), ''], [['weak', _('Weak signal')], ['moved',_('Observed moves')], ['candidate',_('5 GHz candidate')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
+	const clients = listing('clients',_('Clients'), [_('MAC / Name'), 'IP', _('Access point'), 'SSID', _('Band'),
+		_('Signal / link'), _('Up / down (Kbps)'), ''], [['weak', _('Weak signal')], ['moved',_('Observed moves')], ['candidate',_('5 GHz candidate')], ['2.4 GHz','2.4 GHz'],['5 GHz','5 GHz']],
 		_('Name, MAC, IP, AP or SSID'), _('No clients reported yet'), data => data.devices.flatMap(a => a.stations.map(s => ({
-			key:a.identity+'/'+s.mac, ap:a, tags:[band(s.slot), s.weak ? 'weak' : '',s.movement?'moved':'',candidate(a,s)?'candidate':''], search:[s.name,s.mac,s.ip,s.ipv6,s.ssid,a.identity,a.name,a.source_ip],
-			cells:()=>[s.name,s.mac,withDetail(s.ip,s.ipv6),button(a.name||a.identity,()=>{go('aps'); aps.find(a.identity);}),clientBand(data,a,s),
-				openNetwork && s.ssid ? button(s.ssid,()=>openNetwork(s.ssid)) : s.ssid,s.vlan,
-				[s.evidence,s.element,s.age == null ? '' : s.age + 's'].filter(Boolean).join(', '),
-				s.rssi == null ? null : s.rssi + ' dBm' + (s.weak ? ' (' + _('Weak') + ')' : ''),
-				...rates(a,s),
-				s.since ? new Date(1000*s.since).toLocaleString() : null,stationActions(data,s)]
-		}))),{groupColumn:4});
+			key:a.identity+'/'+s.mac, ap:a, tags:[band(s.slot), s.weak ? 'weak' : '',s.movement?'moved':'',candidate(a,s)?'candidate':''], search:[s.name || hostname(s),s.mac,s.ip,s.ipv6,s.ssid,a.identity,a.name,a.source_ip],
+			cells:group=>{
+				const metrics=freshMetrics(a,s), link=metrics?.rate_mbps;
+				return [withDetail(s.mac,s.name || hostname(s)),s.ip || s.ipv6 || null,
+					withDetail(shortcut(a.name||a.identity,()=>{go('aps'); aps.find(a.identity);}),group),
+					withDetail(openNetwork && s.ssid ? shortcut(s.ssid,()=>openNetwork(s.ssid)) : s.ssid,
+						s.vlan == null || s.vlan===0 || s.vlan==='0' ? null : 'VLAN '+s.vlan),
+					clientBand(a,s),withDetail(clientSignal(s),link == null ? null : link+' Mbps'),
+					clientRates(metrics),button(_('Details'),()=>clientDetails(data,a,s))];
+			}
+		}))),{inlineGroup:true});
 	return {log, reviews, aps, ports, groups, roaming:roaming(admin,log), clients:{node:E('div',{},[clients.node,blocks]), update(data) {
 		sampleRates(data);
+		updateHints(data);
 		clients.update(data);
 		const rows = data.temporary_blocks || [];
 		blocks.hidden = !rows.length;

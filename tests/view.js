@@ -239,11 +239,17 @@ function batchResponse(data,selection,plans) {
 		targets:rows.map((a,i)=>({identity:a.identity,session:a.session,group:a.ap_group,plan:i%plans.length,
 			selected:!!(selection.all || selection.aps?.includes(a.identity) || selection.group===a.ap_group)}))};
 }
+let hostHints={}, hostReads=0;
 const portCalls=[];
 const eventCalls=[];
 const activityCalls=[];
 const rpc = {declare(spec) {
 	return async (...args) => {
+		if (spec.object==='luci-rpc' && spec.method==='getHostHints') {
+			hostReads++;
+			if (hostHints instanceof Error) throw hostHints;
+			return hostHints;
+		}
 		if (spec.object === 'uci' && args[0]==='network') {
 			networkReads++;
 			if (localNetwork instanceof Error) throw localNetwork;
@@ -311,7 +317,18 @@ const schedule = (fn, delay) => {
 	return timer;
 };
 let dialogLanguage = new Map();
-const mockDocument={createTextNode: s => s, createDocumentFragment: () => E('fragment')};
+function signalLevels(root) {
+	return root.querySelectorAll('.pipit-signal').map(node=>{
+		const icon=node.firstChild;
+		assert.equal(icon['aria-hidden'],'true');
+		assert.equal(icon.children.length,4);
+		return icon.children.filter(bar=>bar.opacity==null).length;
+	});
+}
+const mockDocument={createElementNS(ns,tag){
+	assert.equal(ns,'http://www.w3.org/2000/svg');
+	return new Element(tag);
+},createTextNode: s => s, createDocumentFragment: () => E('fragment')};
 const dom={content(el,content){ el.children=Array.isArray(content) ? content : [content]; }};
 const activity = new Function('baseclass','rpc','dom','E','document','_',
 	fs.readFileSync(resourceRoot+'pipit/activity.js','utf8'))({extend:v=>v},rpc,dom,E,mockDocument,s=>dialogLanguage.get(s) ?? s);
@@ -1156,7 +1173,7 @@ async function testRoaming(monitor) {
 	const a = {...profileAP('Hall','xap1800gi-v1-20211202'),identity:'AP1'}, b = ap('AP2','Study');
 	const move = {mac:'02:00:00:00:00:12',name:'Phone',evidence:'join',mapped:true,slot:'radio2_wlan1',
 		ssid:'Lab',movement:{ap:a.identity,slot:'radio1_wlan1',count:3,age:181}};
-	b.stations=[move,{...move,mac:'02:00:00:00:00:13',name:'Tablet',movement:{...move.movement,ap:b.identity,count:1,age:0}},
+	b.stations=[move,{...move,mac:'02:00:00:00:00:13',name:'Tablet',rssi:-78,weak:true,movement:{...move.movement,ap:b.identity,count:1,age:0}},
 		...['left','sample','unmapped','incomplete'].map((name,i)=>({...move,mac:'ignored'+i,name,
 			evidence:i<2 ? name : 'join',mapped:i!==2,movement:i===3 ? {count:1} : move.movement}))];
 	a.neighbor_reports=[trigger,{...trigger,element:89},{...trigger,age:120,radio:3},neighbors,
@@ -1184,6 +1201,7 @@ async function testRoaming(monitor) {
 		['1','Hall','1','7','1','3','-74 … -60','119','Details'],['2','Study','1','0','0','0','–','0','Details']]);
 	assert.deepEqual(rows('RRM neighbor measurements (93)'),[
 		['1','Hall','2','5','2','0','0','–','0','Details'],['2','Hall','2','6','2','1','2','-54 … -51','0','Details']]);
+	assert.deepEqual(signalLevels(pane),[2,3,4,4]);
 	assert.deepEqual(rows('Recent moves'),[
 		['1','TabletLab','Study2.4 GHz to 5 GHz','Just now','Details'],
 		['2','PhoneLab','Hall to Study2.4 GHz to 5 GHz','3 min ago','Details']]);
@@ -1210,6 +1228,8 @@ async function testRoaming(monitor) {
 	assert(filter.parentNode.parentNode.hidden); // Compact table until paging is necessary.
 	movement.button('Details').click();
 	assert.match(modal.textContent,/Observed moves1.*Previous access pointStudy/);
+	assert.deepEqual(signalLevels(modal),[1]);
+	assert(modal.textContent.includes('Latest signal-78 dBm (Weak)'));
 	filter.value='ap'; filter.onchange();
 	assert.deepEqual(rows('Recent moves').map(r=>r[1]),['PhoneLab']);
 	movement.button('Details').click();
@@ -1587,6 +1607,7 @@ async function testRoaming(monitor) {
 	assert(observations.textContent.includes('confirmed before this event'));
 	assert(observations.textContent.includes('cannot confirm stock admission decisions'));
 	assert.equal(observations.querySelectorAll('button').length,0);
+	assert.deepEqual(signalLevels(observations),[2,3]);
 	assert.deepEqual(observations.querySelectorAll('tbody').map(t=>t.querySelectorAll('tr')
 		.map(row=>row.children.map(cell=>cell.textContent))),[
 		[['1','7','1','3','-74 … -60','0','-96','119']],[['1','4','1','2']],[['2','5','2','0','0','–','0']]
@@ -1614,6 +1635,7 @@ async function testRoaming(monitor) {
 	assert(modal.textContent.includes('Multi-link requests'));
 	assert(modal.textContent.includes('02:00:00:00:00:cd') && modal.textContent.includes('02:00:00:00:00:ef'));
 	assert(modal.textContent.includes('-63'));
+	assert.deepEqual(signalLevels(dialogPanes()[4]),[4,3]);
 	delete currentAP.multi_link_requests;
 	delete currentAP.statistics;
 	// Missing or inconsistent counts stay distinct from a measured zero.
@@ -1997,16 +2019,38 @@ async function testRoaming(monitor) {
 	const reportClient = (age,rate,extra={})=>({slot:'radio1_wlan1',ssid:'Lab',metrics_age:age,
 		metrics:{up_kbps:rate,down_kbps:rate*2},...extra});
 	statusOverride={events:[],devices:[
-		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',configured:true,stations:[reportClient(0,30,{ipv6:'2001:db8::ac',mac:'02:00:00:00:00:ac',mapped:true,evidence:'join',
-			movement:{ap:data.devices[0].identity,slot:'radio2_wlan1',count:1,age:2},alternative_slot:'radio2_wlan1'}),reportClient(119,50),reportClient(120,99),
+		{...data.devices[0],name:'Lobby',source_ip:'192.0.2.11',configured:true,stations:[reportClient(0,30,{rssi:-55,name:'Phone',vlan:20,since:100,ipv6:'2001:db8::ac',mac:'02:00:00:00:00:ac',mapped:true,evidence:'join',
+			movement:{ap:data.devices[0].identity,slot:'radio2_wlan1',count:1,age:2},alternative_slot:'radio2_wlan1'}),reportClient(119,50,{vlan:0}),reportClient(120,99,{vlan:'0'}),
 			reportClient(null,77),reportClient(5,55,{evidence:'left'}),{slot:'radio1_wlan1'}]},
-		{...data.devices[0],name:'Office',source_ip:'192.0.2.12',connected:false,stations:[reportClient(1,77)]},
-		{...data.devices[0],name:'Study',statistics:{...sample,age:120},radios:[{}],stations:[reportClient(2,0)]}
+		{...data.devices[0],identity:'AP1-office',name:'Office',source_ip:'192.0.2.12',connected:false,stations:[reportClient(1,77)]},
+		{...data.devices[0],identity:'AP1-study',name:'Study',statistics:{...sample,age:120},radios:[{}],stations:[reportClient(2,0)]}
 	]};
 	await live.fn();
+	const topology=panel('overview').querySelector('.pipit-topology');
+	const branch=topology.querySelector('details');
+	assert.deepEqual(signalLevels(topology),[]);
+	branch.open=true;
+	branch.toggle();
+	assert.deepEqual(signalLevels(topology),[4]);
+	const sampleStation=statusOverride.devices[0].stations[0];
+	sampleStation.rssi=-78;
+	sampleStation.weak=true;
+	await live.fn();
+	assert.equal(panel('overview').querySelector('.pipit-topology'),topology);
+	assert.deepEqual(signalLevels(topology),[1]);
+	assert(topology.textContent.includes('-78 dBm (Weak)'));
+	sampleStation.rssi=null;
+	await live.fn();
+	assert.deepEqual(signalLevels(topology),[]);
+	branch.open=false;
+	branch.toggle();
+	sampleStation.rssi=-55;
+	sampleStation.weak=false;
+	await live.fn();
+	assert.deepEqual(signalLevels(topology),[]);
 	const radioHeadings=()=>panel('aps').querySelector('thead').firstChild.children.map(h=>h.textContent);
 	const radioCells=i=>panel('aps').querySelector('tbody').children[i].children.slice(5,8);
-	assert.deepEqual(radioHeadings().slice(5,9),['Band','Configured channel','Clients / limit','Profiles']);
+	assert.deepEqual(radioHeadings().slice(5,9),['Band','Channel','Clients / limit','Profiles']);
 	assert.deepEqual(radioCells(0).map(c=>c['data-title']),radioHeadings().slice(5,8));
 	assert.deepEqual(radioCells(1).map(c=>c.textContent),['2.4 GHz','11','– / 16']);
 	assert.deepEqual(radioCells(2).map(c=>c.textContent),['–','–','– / –']);
@@ -2023,27 +2067,48 @@ async function testRoaming(monitor) {
 	assert([...panel('clients').walk()].find(n=>n.id===clientQuery.list).children.some(o=>o.value===clientQuery.value));
 	clientQuery.oninput();
 	assert.equal(panel('clients').querySelector('h3').textContent,'Clients');
-	assert(panel('clients').button('30 / 60'));
-	const addressCell=()=>panel('clients').querySelector('tbody').firstChild.children[3];
+	const clientRow=panel('clients').querySelector('tbody').firstChild;
+	const clientTraffic=clientRow.querySelector('.pipit-client-rates');
+	assert.deepEqual(clientTraffic.children.map(n=>n.textContent),['↑ 30','↓ 60']);
+	assert.deepEqual(clientTraffic.children.map(n=>n.firstChild['aria-label']),['Upload (Kbps)','Download (Kbps)']);
+	assert.deepEqual(panel('clients').querySelector('thead').firstChild.children.map(c=>c.textContent),
+		['#','MAC / Name','IP','Access point','SSID','Band','Signal / link','Up / down (Kbps)','']);
+	assert.deepEqual(signalLevels(clientRow),[4]);
+	assert.equal(clientRow.children[1].firstChild.firstChild,'02:00:00:00:00:ac');
+	assert.equal(clientRow.children[1].querySelector('small').textContent,'Phone');
+	assert.equal(clientRow.children[4].querySelector('small').textContent,'VLAN 20');
+	assert(!clientRow.textContent.includes('join'));
+	assert(!clientTraffic.querySelector('button') && !clientRow.button('5 GHz candidate'));
+	assert.deepEqual(clientRow.querySelectorAll('.pipit-shortcut').map(b=>b.textContent),['Lobby','Lab']);
+	assert.deepEqual(clientRow.querySelectorAll('button').filter(b=>b.class.includes('cbi-button')).map(b=>b.textContent),['Details']);
+	const addressCell=()=>panel('clients').querySelector('tbody').firstChild.children[2];
 	assert.equal(addressCell().textContent,'2001:db8::ac');
+	clientRow.button('Details').click();
+	assert(modal.textContent.includes('IPv4–IPv62001:db8::ac'));
+	modal.button('Close').click();
 	statusOverride.devices[0].stations[0].ip='192.0.2.73';
 	await live.fn();
-	assert.equal(addressCell().firstChild.firstChild,'192.0.2.73');
-	assert.equal(addressCell().querySelector('small').textContent,'2001:db8::ac');
+	assert.equal(addressCell().textContent,'192.0.2.73');
+	assert(!addressCell().querySelector('small'));
+	assert(!addressCell().textContent.includes('2001:db8::ac'));
 	clientQuery.value='';
 	clientQuery.oninput();
-	panel('clients').button('30 / 60').click();
+	panel('clients').button('Details').click();
+	assert.equal(modalTitle,'Client details');
+	assert.deepEqual(signalLevels(modal),[4]);
+	for (const label of ['IPv4192.0.2.73','IPv62001:db8::ac','First seen on AP','Evidencejoin','Retry / loss (%)','VLAN20']) assert(modal.textContent.includes(label),label);
 	assert.equal(modal.querySelectorAll('meter').length,2);
-	modal.button('Close').click();
-	panel('clients').button('5 GHz candidate').click();
+	assert(modal.textContent.includes('Traffic history'));
 	assert(modal.textContent.includes('Previous band') && modal.textContent.includes('has not requested a move'));
 	modal.button('Close').click();
 	statusOverride.devices[0].stations[0].evidence='sample';
 	await live.fn();
 	assert(!panel('clients').button('5 GHz candidate'));
 	assert(panel('clients').textContent.includes('Observed moves (1)'));
-	assert(panel('clients').textContent.includes('50 / 100'));
-	for (const rate of [99,77,55]) assert(!panel('clients').textContent.includes(rate+' / '+rate*2));
+	const clientRows=panel('clients').querySelector('tbody').children;
+	for (const row of clientRows.slice(1,3)) assert.equal(row.children[4].textContent,'Lab');
+	assert.deepEqual(panel('clients').querySelectorAll('.pipit-client-rates').map(n=>n.textContent),
+		['↑ 30↓ 60','↑ 50↓ 100','↑ 0↓ 0']);
 	tab('overview').click();
 	const trafficAP=statusOverride.devices[0];
 	const savedRadios=trafficAP.radios; trafficAP.radios=[{},{}];
@@ -2084,13 +2149,17 @@ async function testRoaming(monitor) {
 	assert.equal(badge(0,3).children.length,1);
 	assert.equal(badge(1,2).firstChild.class,'pipit-assigned');
 	const lobby=[...panel('overview').walk()].find(n=>n.tag==='details');
-	assert(lobby.textContent.includes('2.4 GHz / 5 GHz'));
+	assert(lobby.querySelectorAll('.pipit-ssid-heading').some(h=>h.textContent==='Lab2.4 GHz / 5 GHz'));
+	const stationRows=lobby.querySelectorAll('.pipit-station');
+	assert.equal(stationRows.length,5);
+	assert(stationRows.every(row=>!row.textContent.includes('GHz') && row.children.length===2));
 	assert.equal([...lobby.walk()].filter(n=>n.tag==='strong' && n.textContent==='Lab').length,1);
 	assert.equal(lobby.querySelector('summary').textContent,'<test>');
 	const card=lobby.parentNode;
 	assert.equal(card.firstChild.class,'pipit-ap-heading');
 	assert.equal(card.firstChild.firstChild.class,'pipit-device-icon');
 	assert.equal(card.querySelector('.pipit-ap-name').textContent,'Lobby');
+	assert.equal(card.querySelector('.pipit-ap-meta').children.length,1);
 	assert.equal(card.querySelector('.pipit-ap-state').textContent,'Online, Clients 5');
 	assert.equal(panel('overview').querySelectorAll('.pipit-ap-state')[1].textContent,'Offline, No live data');
 	const addresses=()=>panel('overview').querySelectorAll('.pipit-ap-card').map(n=>n.querySelector('.pipit-ap-ip')?.textContent);
@@ -2634,7 +2703,9 @@ async function testRoaming(monitor) {
 	form.Map = class extends formMap { constructor(){super();this.readonly=true;} };
 	statusOverride={...data,temporary_blocks:[],devices:[{...data.devices[0],stations:[{mac:id,ssid:'Lab',slot:'radio1_wlan1'}]}],
 		events:Array.from({length:11},(_,i)=>({title:'Test '+i,time:i,identity:id}))};
+	hostHints={[id]:{name:'laptop.local'}};
 	const restricted=await view.render();
+	hostHints={};
 	assert(!view.editor);
 	assert.equal(networkReads,1);
 	assert(!restricted.button('Lab'));
@@ -2649,18 +2720,27 @@ async function testRoaming(monitor) {
 	restricted.button('Download events').click();
 	assert(modal.button('Dismiss').hasAttribute('data-modal-cancel'));
 	modal.button('Dismiss').click();
-	restricted.button('Block temporarily').click();
+	const restrictedClients=[...restricted.walk()].find(n=>n.id==='pipit-panel-clients');
+	assert(!restrictedClients.button('Block temporarily'));
+	restrictedClients.button('Details').click();
+	assert(!modal.textContent.includes('Traffic history'));
+	assert(modal.textContent.includes('OpenWrt hostnamelaptop.local'));
+	modal.button('Block temporarily').click();
 	statusOverride.temporary_blocks=[{mac:id,seconds:300}];
 	await modal.button('Block temporarily').click();
 	assert.deepEqual(call,['block_client',id,'300']);
-	assert(!restricted.button('Block temporarily'));
+	restrictedClients.button('Details').click();
+	assert(!modal.button('Block temporarily'));
+	modal.button('Close').click();
 	restricted.button('Remove temporary block').click();
 	statusOverride.temporary_blocks=[];
 	await modal.button('Remove temporary block').click();
 	assert.deepEqual(call,['block_client',id,'0']);
 	assert(!restricted.button('Remove temporary block'));
-	restricted.button('Rename').click();
+	restrictedClients.button('Details').click();
+	modal.button('Rename').click();
 	const newName=modal.querySelector('input');
+	assert.equal(newName.value,'');
 	newName.value='  New name  ';
 	actionError='Cannot persist /private/example';
 	await modal.button('Save').click();
@@ -2710,8 +2790,57 @@ async function testRoaming(monitor) {
 	await testAPSetup();
 	await testAPGroups();
 	await testBatchReview();
+	await testHostHints();
 	console.log('LuCI mock render and actions passed');
 })();
+
+async function testHostHints() {
+	admin=false;
+	// Host hints are per-view labels only, including for a read-only user.
+	const hintMac='02:00:00:00:00:ac';
+	const station={mac:hintMac,slot:'radio1_wlan1',name:''};
+	statusOverride={devices:[{...data.devices[0],stations:[station]}],events:[]};
+	hostHints={[hintMac.toUpperCase()]:{name:'desk.local'},other:{name:'unrelated.local'}};
+	const hintView=await view.render(), hintPoll=polls.at(-1);
+	const hinted=[...hintView.walk()].find(n=>n.id==='pipit-panel-clients');
+	const firstCell=()=>hinted.querySelector('tbody').firstChild.children[1];
+	const reads=hostReads;
+	assert.equal(firstCell().querySelector('small').textContent,'desk.local');
+	assert.equal(station.name,'');
+	assert(!hinted.textContent.includes('unrelated.local'));
+	const lookup=hinted.querySelector('input');
+	lookup.value='desk.local';
+	lookup.oninput();
+	assert(firstCell().textContent.includes(hintMac));
+	lookup.value='';
+	lookup.oninput();
+	station.name='Manual';
+	await hintPoll.fn();
+	assert.equal(firstCell().querySelector('small').textContent,'Manual');
+	assert(!hinted.textContent.includes('desk.local'));
+	station.name='';
+	await hintPoll.fn();
+	assert.equal(firstCell().querySelector('small').textContent,'desk.local');
+	assert.equal(hostReads,reads);
+	hinted.button('Details').click();
+	assert(!modal.button('Rename'));
+	modal.button('Close').click();
+	hostHints=new Error('Permission denied');
+	const limited=await view.render();
+	const limitedClients=[...limited.walk()].find(n=>n.id==='pipit-panel-clients');
+	const unnamed=limitedClients.querySelector('tbody').firstChild.children[1];
+	assert.equal(unnamed.textContent,hintMac);
+	assert(!unnamed.querySelector('small') && !unnamed.querySelector('br'));
+	const samples=[-127,-76,-75,-66,-65,-56,-55,-1];
+	statusOverride.devices[0].stations=samples.map((rssi,i)=>({...station,mac:hintMac.slice(0,-1)+i,rssi}));
+	await polls.at(-1).fn();
+	assert.deepEqual(signalLevels(limitedClients),[1,1,2,2,3,3,4,4]);
+	statusOverride.devices[0].stations=[null,0,15,-128].map((rssi,i)=>({...station,mac:hintMac.slice(0,-1)+i,rssi}));
+	await polls.at(-1).fn();
+	assert.deepEqual(signalLevels(limitedClients),[]);
+	assert(limitedClients.textContent.includes('-128 dBm'));
+	hostHints={};
+}
 
 async function testBatchReview() {
 	for (const key of Object.keys(config)) delete config[key];
@@ -2975,7 +3104,7 @@ async function testAPGroups() {
 	const ap=(identity,name,ap_group='default')=>({identity,name,ap_group,status:'adopted',connected:true,
 		driver:'modern',profiles:['default','office'],networks:[{slot:'radio1_wlan1',ssid:'Wi-Fi '+name}],
 		stations:[{name:'Client '+name,mac:'Station '+identity,slot:'radio1_wlan1',evidence:'join'}]});
-	const aps=[ap('one','Hall'),{...ap('two','Studio'),connected:false,stations:[]},ap('three','Kitchen'),
+	const aps=[{...ap('one','Hall'),source_ip:'192.0.2.10'},{...ap('two','Studio'),connected:false,stations:[]},ap('three','Kitchen'),
 		{...ap('new','New AP'),connected:false,status:'pending',stations:[]}];
 	const group='Upper '+middleDot+' <Floor>';
 	const select=(node,label)=>node.querySelectorAll('select').find(x=>x['aria-label']===label);
@@ -3072,9 +3201,13 @@ async function testAPGroups() {
 	assert(!home.button('Review pending APs').hidden);
 	assert(home.textContent.includes('Wi-Fi Hall') && !home.textContent.includes('Wi-Fi Kitchen'));
 	assert.equal(home.querySelector('.pipit-branches').children.length,1);
+	const meta=home.querySelector('.pipit-ap-meta');
+	assert.deepEqual(meta.children.map(n=>n.textContent),['192.0.2.10','North']);
+	assert.equal(meta.parentNode.children.length,3);
 	assert(home.querySelectorAll('tbody').every(t=>t.children.length===1 && t.textContent.includes('North')));
 	assert.equal(list.querySelector('tbody').children.length,1);
 	assert.match(clients.querySelector('tbody').textContent,/Client Hall/);
+	assert.equal(clients.querySelector('tbody').firstChild.children[3].querySelector('small').textContent,'North');
 	assert(!clients.querySelector('tbody').textContent.includes('Kitchen'));
 	modal.button('Rename').click();
 	setName(group);
@@ -3161,7 +3294,7 @@ async function testAPGroups() {
 		assert.equal(select(translated.home,tr('AP group')).children[0].textContent,tr('All groups'));
 		assert(tr(scope) && toolbar(translated.home).textContent.includes(tr(scope)));
 		const headers=translated.list.querySelector('thead').firstChild.children.map(h=>h.textContent);
-		assert.deepEqual(headers.slice(6,9),['Band','Configured channel','Clients / limit'].map(tr));
+		assert.deepEqual(headers.slice(6,9),['Band','Channel','Clients / limit'].map(tr));
 		translated.list.button(tr('Manage groups')).click();
 		for (const key of ['Create group','Rename','Delete group','Move AP']) assert(modal.button(tr(key)));
 		assert(modal.textContent.includes(tr('Default')) && modal.textContent.includes(group));
@@ -3798,6 +3931,7 @@ async function testJournal() {
 	pane.button('Details').click();
 	assert.match(modal.textContent,/sample alone/);
 	field('Search events','-83');
+	assert.deepEqual(signalLevels(pane),[1]);
 	assert.deepEqual(sequences(),[8]);
 	field('Search events','client.join');
 	assert.deepEqual(sequences(),[7]);
@@ -3819,7 +3953,9 @@ async function testJournal() {
 	assert.equal(control('AP name or MAC').value,a);
 	assert.deepEqual(sequences(),[10,9,2,1]);
 	tab('clients');
-	panel('clients').button('Client events').click();
+	panel('clients').button('Details').click();
+	assert(!modal.button('Rename') && !modal.button('Block temporarily'));
+	modal.button('Client events').click();
 	assert.equal(control('Client name or MAC').value,client);
 	assert.deepEqual(sequences(),[8,7,6,5,4,3,2]);
 	tab('roaming');
@@ -3954,8 +4090,10 @@ async function testJournal() {
 	serve(10);
 	const editor=await view.render();
 	const clientPane=[...editor.walk()].find(n=>n.id==='pipit-panel-clients');
-	assert(clientPane.button('Rename'));
-	clientPane.button('Client events').click();
+	assert(!clientPane.button('Rename'));
+	clientPane.button('Details').click();
+	assert(modal.button('Rename'));
+	modal.button('Client events').click();
 	await flush();
 	assert.equal(eventCalls.length,beforeExpiry+1);
 	const events=[...editor.walk()].find(n=>n.id==='pipit-panel-events');
