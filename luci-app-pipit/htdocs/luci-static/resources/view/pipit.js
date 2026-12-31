@@ -488,7 +488,7 @@ function confirmAction(title, message, accept, cancel, identity, style='cbi-butt
 	ui.showModal(title,[root],...(identity?['cbi-modal']:[]));
 }
 
-function table(headers, rows, label, keys) {
+function table(headers, rows, label, keys, mobileTitles=false) {
 	const columns = headers.map(h => ({
 		title:h, action:h === '', extra:h === '#' ? ' pipit-index nowrap' : ''
 	}));
@@ -499,7 +499,9 @@ function table(headers, rows, label, keys) {
 			return E('td', {class:'td cbi-section-table-cell nowrap cbi-section-actions'}, [
 				E('div', {}, Array.isArray(value) ? value : [value])
 			]);
-		return E('td', {class:'td cbi-value-field' + col.extra}, [value instanceof Node ? value : text(value)]);
+		return E('td', {class:'td cbi-value-field' + col.extra,
+			'data-title':mobileTitles && col.title!=='#' ? col.title : null
+		}, [value instanceof Node ? value : text(value)]);
 	}
 	return E('div', {class:'pipit-scroll', tabindex:'0', role:'region',
 		'aria-label':label || _('Details')}, [
@@ -1453,7 +1455,7 @@ function listing(id, title, headers, filters, placeholder, empty, rows, options,
 		const titles = columns(typeof headers==='function' ? headers(data) : headers,_('AP group'));
 		dom.content(body, items.length ? table(['#', ...titles], visible
 			.map((r,i) => [page * 10 + i + 1, ...columns(typeof r.cells==='function' ? r.cells() : r.cells,
-				groups?.label(r.ap))]), title, visible.map(r=>r.key))
+				groups?.label(r.ap))]), title, visible.map(r=>r.key), options?.mobileTitles)
 			: E('p', {class:'pipit-empty'}, [text(all.length ? _('No matching entries') : empty)]));
 		previous.disabled = page===0;
 		next.disabled = page===pages-1;
@@ -2934,6 +2936,19 @@ function batchManager(editor) {
 	}};
 }
 
+// Keep one AP row and one set of actions. Each column follows the same radio order.
+function radioColumns(ap) {
+	const radios = ap.status==='pending' ? [] : ap.radios || [];
+	const clients = connectedClients(ap);
+	const column = value=>E('div',{class:'pipit-radio-values nowrap'},radios.length ?
+		radios.map(r=>E('div',{},[text(value(r))])) : [text(null)]);
+	return [column(r=>policy.bands[r.radio-1]),column(r=>r.channel),column(r=>{
+		const count = ap.connected && policy.bands[r.radio-1] ?
+			clients.filter(s=>s.slot?.startsWith('radio'+r.radio+'_')).length : '–';
+		return count+' / '+(r.limit ?? '–');
+	})];
+}
+
 function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments, hints=()=>({}), editor) {
 	const reviews = batchManager(editor);
 	let reference = null, catalogRequest;
@@ -2945,14 +2960,9 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 	}};
 	const log = eventHistory(go,refresh);
 	const aps = listing('aps',_('Access points'), [_('Name / MAC'), _('Model'), 'IP', _('State'),
-		_('Band, configured channel and clients / limit'), _('Profiles'), _('Apply'), ''],
+		_('Band'), _('Configured channel'), _('Clients / limit'), _('Profiles'), _('Apply'), ''],
 		[['online', _('Online')], ['offline', _('Offline')], ['pending', _('Pending')]],
 		_('Name, MAC, IP or model'), _('No access points discovered yet'), data => data.devices.map(a => {
-			const radios = (a.radios || []).map(r => {
-				const count = a.connected ? connectedClients(a).filter(s => s.slot?.startsWith('radio' + r.radio + '_')).length : '–';
-				return E('div', {}, [withDetail((r.radio === 1 ? '2.4' : '5')+' GHz '+_('CH')+' '+r.channel,
-					_('Clients')+' '+count+' / '+r.limit)]);
-			});
 			const actions = [button(_('Details'), () => showDetails(a,undefined,log))];
 			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments, ports)));
 			return {key:a.identity,ap:a,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
@@ -2960,9 +2970,9 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
 				apModel(a, catalog.iconFor(reference, a.model)), a.source_ip,
 				!a.awaiting_discovery && failedHandshake(a) ? _('DTLS handshake failed') : a.dtls?.current?.state === 'pending' ? _('Handshake in progress') : state(a),
-				a.status === 'pending' ? null : E('div', {}, radios),
+				...radioColumns(a),
 				a.profiles.join(', '), withDetail(a.driver,a.provision_status ?? a.apply_status), actions]};
-		}),{groupColumn:1,extra:E('div',{class:'pipit-toolbar'},
+		}),{groupColumn:1,mobileTitles:true,extra:E('div',{class:'pipit-toolbar'},
 			[...(groups.button ? [groups.button] : []),reviews.controls])});
 	aps.loadCatalog = () => catalogRequest ??= catalog.load().then(index => {
 		if (index) {

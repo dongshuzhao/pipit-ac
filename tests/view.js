@@ -2004,6 +2004,12 @@ async function testRoaming(monitor) {
 		{...data.devices[0],name:'Study',statistics:{...sample,age:120},radios:[{}],stations:[reportClient(2,0)]}
 	]};
 	await live.fn();
+	const radioHeadings=()=>panel('aps').querySelector('thead').firstChild.children.map(h=>h.textContent);
+	const radioCells=i=>panel('aps').querySelector('tbody').children[i].children.slice(5,8);
+	assert.deepEqual(radioHeadings().slice(5,9),['Band','Configured channel','Clients / limit','Profiles']);
+	assert.deepEqual(radioCells(0).map(c=>c['data-title']),radioHeadings().slice(5,8));
+	assert.deepEqual(radioCells(1).map(c=>c.textContent),['2.4 GHz','11','– / 16']);
+	assert.deepEqual(radioCells(2).map(c=>c.textContent),['–','–','– / –']);
 	const traffic = [...panel('overview').walk()].find(n => n.tag === 'table' && n.textContent.includes('Upload (Kbps)'));
 	assert.deepEqual(traffic.children.map(n => n.tag), ['thead','tbody']);
 	assert(traffic.children[0].children[0].children.every(n => n.tag === 'th' && n.scope === 'col'));
@@ -2101,9 +2107,11 @@ async function testRoaming(monitor) {
 	delete statusOverride.devices[0].source_ip;
 	await live.fn();
 	assert.equal(addresses()[0],undefined);
-	statusOverride.devices[0].radios=[{radio:1,channel:'6'},{radio:2,channel:'44'}];
+	statusOverride.devices[0].radios=[{radio:2,channel:'44',limit:48},{radio:1,channel:'6',limit:16}];
 	statusOverride.devices[1].driver='legacy';
 	await live.fn();
+	assert.deepEqual(radioCells(0).map(c=>c.firstChild.children.map(line=>line.textContent)),
+		[['5 GHz','2.4 GHz'],['44','6'],['0 / 48','5 / 16']]);
 	assert.deepEqual(matrixRows()[0].children.map(c=>c.textContent),['Lobby','0CH 6','5CH 6','0CH 44']);
 	assert.equal(matrixRows()[1].children[2].textContent,'Offline');
 	// A second same-band WLAN with the same SSID is a separate assignment.
@@ -3090,6 +3098,7 @@ async function testAPGroups() {
 	assert.equal(filter(list).value,'');
 	assert.equal(state.value,'pending');
 	assert.match(list.querySelector('tbody').textContent,/New AP/);
+	assert.deepEqual(list.querySelector('tbody').firstChild.children.slice(6,9).map(c=>c.textContent),['–','–','–']);
 	choose(state,'');
 	choose(filter(list),'g1');
 	manage.click();
@@ -3151,6 +3160,8 @@ async function testAPGroups() {
 		const translated=views(await view.render());
 		assert.equal(select(translated.home,tr('AP group')).children[0].textContent,tr('All groups'));
 		assert(tr(scope) && toolbar(translated.home).textContent.includes(tr(scope)));
+		const headers=translated.list.querySelector('thead').firstChild.children.map(h=>h.textContent);
+		assert.deepEqual(headers.slice(6,9),['Band','Configured channel','Clients / limit'].map(tr));
 		translated.list.button(tr('Manage groups')).click();
 		for (const key of ['Create group','Rename','Delete group','Move AP']) assert(modal.button(tr(key)));
 		assert(modal.textContent.includes(tr('Default')) && modal.textContent.includes(group));

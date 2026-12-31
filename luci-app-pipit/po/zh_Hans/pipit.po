@@ -414,9 +414,6 @@ msgstr "接入点"
 msgid "Name / MAC"
 msgstr "名称 / MAC"
 
-msgid "Band, configured channel and clients / limit"
-msgstr "频段、设置信道及客户端数 / 上限"
-
 msgid "Profiles"
 msgstr "配置组"
 

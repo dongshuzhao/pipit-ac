@@ -559,6 +559,13 @@
 	.pipit-toolbar input[type="search"] {
 		flex-basis: 100%;
 	}
+
+	/* LuCI stacks cells on phones. Keep the three per-radio columns aligned
+	   even when a translated field label wraps onto a second line. */
+	#pipit-panel-aps .td:has(> .pipit-radio-values) {
+		flex: 1 1 33%;
+		align-self: flex-end;
+	}
 }
 
 .pipit-view,

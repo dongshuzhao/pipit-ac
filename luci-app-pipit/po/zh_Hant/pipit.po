@@ -414,9 +414,6 @@ msgstr "存取點"
 msgid "Name / MAC"
 msgstr "名稱 / MAC"
 
-msgid "Band, configured channel and clients / limit"
-msgstr "頻段、設定頻道及用戶端數 / 上限"
-
 msgid "Profiles"
 msgstr "設定檔"
 
