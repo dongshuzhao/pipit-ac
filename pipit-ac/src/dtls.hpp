@@ -92,7 +92,7 @@ struct Handshake {
     J d = {{"state", complete ? "established" : failure ? "failed" : "pending"},
            {"stage", stage}, {"retransmits", retransmits},
            {"elapsed_ms", chrono::duration_cast<chrono::milliseconds>(until - start).count()}};
-    if (offered == DTLS1_VERSION) d["client_version"] = "DTLSv1";
+    if (offered == DTLS1_VERSION) d["client_version"] = "DTLSv1.0";
     if (offered == DTLS1_2_VERSION) d["client_version"] = "DTLSv1.2";
     if (failure) d["reason"] = failure;
     if (alert >= 0) {

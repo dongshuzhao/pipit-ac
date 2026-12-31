@@ -343,8 +343,9 @@ void serve(Config cfg, string file, string dir, string path) {
 J checkDtls() {
   auto server = serverContext("", true);
   Context client(SSL_CTX_new(DTLS_client_method()), SSL_CTX_free);
-  require(client && SSL_CTX_set_min_proto_version(client.get(), DTLS1_2_VERSION) &&
-              SSL_CTX_set_max_proto_version(client.get(), DTLS1_2_VERSION) &&
+  require(client && SSL_CTX_set_min_proto_version(client.get(), DTLS1_VERSION) &&
+              SSL_CTX_set_max_proto_version(client.get(), DTLS1_VERSION) &&
+              SSL_CTX_set_cipher_list(client.get(), "DEFAULT@SECLEVEL=0") &&
               X509_STORE_add_cert(SSL_CTX_get_cert_store(client.get()),
                                   SSL_CTX_get0_certificate(server.get())),
           "DTLS self-test client setup failed");
