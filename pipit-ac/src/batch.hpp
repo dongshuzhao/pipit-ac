@@ -183,7 +183,7 @@ inline J Controller::batchReview(const J &input, time_t wall) const {
     const bool unresolved = !plan.block.empty();
     if (!unresolved) {
       try {
-        validateDriver(a.driver, val(a.info, "model"), next.merge(t.names, id));
+        validateDriver(a.driver, a.info, next.merge(t.names, id));
       } catch (const runtime_error &) {
         plan.block = "driver";
       }

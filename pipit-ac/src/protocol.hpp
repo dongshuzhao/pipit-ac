@@ -91,12 +91,27 @@ string discovery(int id, string ip) {
          hexbin("04180005000000002f04180005010000003f") + tlv(10, ip + be(4)) +
          tlv(5, byte1(0) + model + byte1(0));
 }
+// One label-matched discovery profile. Never substitute it for reported
+// model text, element 81, a firmware database ID or a capability.
+constexpr auto panelHint = "TL-AP306I-PoE";
 J parseAP(const string &s) {
   require(s.size() >= 21 && s[0] == 0 && (u(s, 1) >> 3) == 2 && wide(s, 8) == 1);
   J d = {{"model", ""}, {"hardware", ""}, {"firmware", ""}};
+  bool candidate = num(s, 13) == s.size() - 13;
+  unsigned boards = 0, models = 0, descriptors = 0, hardware = 0, builds = 0;
+  unsigned vendor0 = 0, vendor26 = 0;
   for (auto &[t, v] : fields(s, 21)) {
+    if (t == 38) {
+      ++boards;
+      candidate &= v.size() >= 4 && wide(v, 0) == 0x12345678;
+    }
+    if (t == 0) candidate = false;
     if ((t == 38 || t == 0) && v.size() >= 4)
       for (auto &[k, b] : fields(v, 4)) {
+        if (k == 0) {
+          ++models;
+          candidate &= b.size() == 4 && wide(b, 0) == 0x2a126218;
+        }
         if (k == 4) {
           require(b.size() == 6 && !(u(b, 0) & 1) && b != string(6, 0),
                   "Invalid board MAC");
@@ -104,10 +119,17 @@ J parseAP(const string &s) {
                   "Conflicting board MACs");
           d["base_mac"] = mac(b);
         }
-        if (k == 2 || k == 3)
+        if (k == 2 || k == 3) {
+          candidate = false; // Competing version source.
           d[k == 2 ? "hardware" : "firmware"] = b.substr(0, b.find(char(0)));
+        }
       }
     if (t == 37) {
+      if (v.size() < 10 || wide(v, 0) != 0x12345678 || num(v, 8) != v.size()-10)
+        candidate = false;
+      else if (num(v, 6) == 0) ++vendor0;
+      else if (num(v, 6) == 26) ++vendor26;
+      else candidate = false;
       if (v.size() >= 8 && wide(v, 0) == 0x12345678 && num(v, 6) == 81)
         continue;
       auto p = v.find("TL-");
@@ -118,11 +140,15 @@ J parseAP(const string &s) {
         d["model"] = v.substr(p, e - p);
       }
     }
-    if (t == 39)
-      for (size_t p = 6; p + 8 <= v.size();) {
+    if (t == 39) {
+      ++descriptors;
+      size_t p = 6;
+      while (p + 8 <= v.size()) {
         auto k = num(v, p + 4), n = num(v, p + 6);
         p += 8;
         require(p + n <= v.size());
+        if (k == 0) ++hardware;
+        if (k == 1) ++builds;
         if (k == 0 && n == 4)
           d["hardware"] = to_string(num(v, p)) + "." + to_string(num(v, p + 2));
         if (k == 1 && n == 14) {
@@ -134,7 +160,14 @@ J parseAP(const string &s) {
         }
         p += n;
       }
+      candidate &= p == v.size();
+    }
   }
+  if (candidate && boards == 1 && models == 1 && descriptors == 1 &&
+      hardware == 1 && builds == 1 && vendor0 == 1 && vendor26 == 1 &&
+      d["model"] == "" && d["hardware"] == "3.0" &&
+      d["firmware"] == "1.0.9 Build 20200812 Rel.2603")
+    d["discovery_model_hint"] = panelHint;
   require(d.contains("base_mac"), "Missing board MAC");
   d["identity"] = d["base_mac"];
   return d;
@@ -616,13 +649,13 @@ using Queue = deque<string>;
 bool singleBand(const string &modelName) {
   return modelName.find("TL-AP306I-PoE") != string::npos;
 }
-void validateDriver(const string &driver, const string &modelName,
+void validateDriver(const string &driver, const J &info,
                     const Nets &nets) {
   require(driver == "probe" || driver == "legacy" || driver == "modern",
           "Select probe, legacy or modern");
   if (driver == "probe")
     return;
-  if (singleBand(modelName))
+  if (singleBand(val(info, "model")) || val(info, "discovery_model_hint") == panelHint)
     require(driver == "legacy", "Use the legacy driver for AP306I");
   if (driver == "legacy")
     for (auto &[s, w] : nets) {

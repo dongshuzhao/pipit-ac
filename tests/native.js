@@ -243,21 +243,21 @@ function discoveryElement(id, value) {
  header.writeUInt16BE(value.length,2);
  return Buffer.concat([header,value]);
 }
-function discover(extra=Buffer.alloc(0),modelName='',revision=0,identity=id,tx=udp,address=host,type=1){
+function discover(extra=Buffer.alloc(0),modelName='',revision=0,identity=id,tx=udp,address=host,type=1,profile={}){
  const h=Buffer.from('00104300000000000000000101000000','hex');
  h.writeUInt32BE(type,8);
  const tlv=discoveryElement;
  // Use the field lengths observed in stock discovery, with synthetic values.
- const board=Buffer.concat([Buffer.alloc(4),tlv(0,Buffer.alloc(4)),
+ const board=Buffer.concat([profile.vendor||Buffer.alloc(4),tlv(0,profile.code||Buffer.alloc(4)),...(profile.board||[]),
   tlv(1,Buffer.alloc(16)),tlv(4,Buffer.from(identity.replaceAll(':',''),'hex'))]);
  const descriptorField=(id,value)=>Buffer.concat([Buffer.alloc(4),tlv(id,value)]);
  const descriptor=Buffer.concat([Buffer.alloc(6),
   descriptorField(0,revision?Buffer.from([0,revision,0,0]):Buffer.from('00030002','hex')),
-  descriptorField(1,Buffer.from('00010002000307e8010200000007','hex')),
-  descriptorField(2,Buffer.alloc(4))]);
+  descriptorField(1,profile.build||Buffer.from('00010002000307e8010200000007','hex')),
+  descriptorField(2,Buffer.alloc(4)),...(profile.descriptor||[])]);
  const vendor=(subtype,value)=>Buffer.concat([Buffer.from('123456780000','hex'),tlv(subtype,value)]);
  const model=Buffer.alloc(Math.max(24,Buffer.byteLength(modelName)+1));
- model.write(modelName||(driver==='modern'?'TL-XAP3000GI-PoE':'TL-AP306I-PoE'));
+ if(!profile.code || modelName) model.write(modelName||(driver==='modern'?'TL-XAP3000GI-PoE':'TL-AP306I-PoE'));
  const message=Buffer.concat([h,tlv(20,Buffer.alloc(1)),tlv(38,board),tlv(39,descriptor),
   tlv(41,Buffer.alloc(1)),tlv(1048,Buffer.alloc(5)),tlv(1048,Buffer.alloc(5)),
   tlv(44,Buffer.alloc(1)),tlv(37,vendor(0,Buffer.alloc(4))),tlv(37,vendor(26,model)),extra]);
@@ -467,6 +467,46 @@ async function exercise(){
  assert.equal(discovered.capabilities,undefined);
  assert.equal(discovered.ethernet_ports.count,null);
  const build=value=>discoveryElement(38,Buffer.concat([Buffer.alloc(4),discoveryElement(3,Buffer.from(value))]));
+ // Invent the entire packet around public product fields. No text model or 81.
+ const number32=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b;};
+ const panel={vendor:number32(0x12345678),code:number32(0x2a126218),build:Buffer.alloc(14)};
+ [1,0,9,2020].forEach((n,i)=>panel.build.writeUInt16BE(n,i*2));
+ panel.build[8]=8;panel.build[9]=12;panel.build.writeUInt16BE(2603,12);
+ const panelName='TL-AP306I-PoE';
+ async function pendingPanel(opts={}){
+  const before=(await call('status')).counters.discovery_requests;
+  discover(opts.extra,opts.text,opts.revision||3,id,udp,host,1,{...panel,...opts});
+  for(let i=0;i<50;i++){
+   const state=await call('status');
+   if(state.counters.discovery_requests>before)return state.devices[0];
+   await delay(10);
+  }
+  assert.fail('Missing synthetic panel discovery');
+ }
+ if(driver==='probe'){
+  const match=await pendingPanel();
+  assert.equal(match.model,'');
+  assert.equal(match.discovery_model_hint,panelName);
+  assert.equal(match.hardware,'3.0');
+  assert.equal(match.firmware,'1.0.9 Build 20200812 Rel.2603');
+  assert.equal(match.capabilities,undefined);
+  assert.equal(match.ethernet_ports.count,null);
+  assert((await call('adopt','modern')).error);
+  assert((await call('preview','modern')).error);
+  const field=(k,b)=>Buffer.concat([Buffer.alloc(4),discoveryElement(k,b)]);
+  const otherBuild=Buffer.from(panel.build);otherBuild[13]++;
+  for(const opts of [{vendor:number32(1)},{code:number32(50732547)},{code:Buffer.alloc(3)},
+    {revision:2},{build:otherBuild},{build:panel.build.subarray(1)},
+    {board:[discoveryElement(0,panel.code)]},{board:[discoveryElement(0,number32(1))]},
+    {extra:build(match.firmware)},{descriptor:[field(0,number32(0))]},
+    {descriptor:[field(1,panel.build)]},{descriptor:[Buffer.from([1])]},
+    {extra:report()},{extra:discoveryElement(37,Buffer.alloc(6))},
+    {text:'TL-Other'},{text:panelName}]){
+   const ap=await pendingPanel(opts);
+   assert.equal(ap.discovery_model_hint,undefined);
+   assert.equal(ap.model,opts.text||'');
+  }
+ }
  const portProfiles=[
   ['TL-AP306I-PoE',3,'1.0.6 Build 20200813 Rel.54798',50732547,2],
   ['TL-XAP3000GI-PoE',1,'1.0.13 Build 20211209 Rel.59759',1943370824,1],
@@ -593,7 +633,13 @@ async function exercise(){
  assert((await request({method:'group_create',value:123})).error);
  await failedWrites([['adopt',driver]]);
  assert.deepEqual(JSON.parse(readState() || '{"devices":{}}').devices,{});
+ if(driver==='probe')assert.equal((await pendingPanel()).discovery_model_hint,panelName);
  assert((await call('adopt')).ok);
+ if(driver==='probe'){
+  assert.equal((await device()).discovery_model_hint,panelName);
+  assert.equal(JSON.parse(readState()).devices[id].info.discovery_model_hint,panelName);
+  assert((await call('driver','modern')).error);
+ }
  const offline=await request({method:'activity',identity:id});
  assert.equal(offline.now,'offline');
  assert.equal(offline.hours.length,336);
@@ -605,7 +651,16 @@ async function exercise(){
  assert.equal((await call('status')).devices[0].driver,'probe');
  assert((await call('default_led','on')).error);
  if(driver!=='probe')assert((await call('driver',driver)).ok);
- discover(report());await delay(250);assert.equal(responses,1);
+ if(driver==='modern'){
+  // A later matching discovery must fail validation before a Modern reply.
+  await pendingPanel();
+  assert.equal((await call('status')).counters.discovery_responses,0);
+ }
+ if(driver==='probe'){
+  assert.equal((await pendingPanel()).discovery_model_hint,panelName);
+  assert((await call('driver','modern')).error);
+ }else discover(report());
+ await delay(250);assert.equal(responses,1);
  assert((await call('firmware')).error);
  await failedWrites([['rename','Draft'],['forget',id],['driver','probe']]);
  assert((await call('rename','Office')).ok);
@@ -622,8 +677,13 @@ async function exercise(){
  await stop();assert(!fs.readFileSync(dir+'/native.json','utf8').includes(wlan.key));
  config([{...main,discovery_only:1},...rows.slice(1)]);
  await start();assert.equal((await device()).capabilities,undefined);
+ if(driver==='probe'){
+  assert.equal((await device()).discovery_model_hint,panelName);
+  assert((await call('preview','modern')).error);
+ }
  assert.equal((await device()).ap_group,localGroup);
  discover(report());await delay(200);
+ assert.equal((await device()).discovery_model_hint,undefined);
  assert.equal((await call('status')).counters.discovery_responses,0);
  assert((await call('reboot',id)).error);
  fs.writeFileSync(file,malformed);

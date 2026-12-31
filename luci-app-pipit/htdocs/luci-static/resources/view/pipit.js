@@ -327,7 +327,7 @@ function overview(notice, details, setup) {
 					(ap.connected ? _('Clients') + ' ' + ap.stations.length : _('No live data')))])
 			])
 		]);
-		const model = text(catalog.displayModel(ap.model) || _('Unknown'));
+		const model = text(modelLabel(ap) || _('Unknown'));
 		const node = networks.length ?
 			E('details',{'data-ap':ap.identity,open:expanded.has(ap.identity)?'open':null},[
 				E('summary',{},[model]),
@@ -384,7 +384,7 @@ function overview(notice, details, setup) {
 			dom.content(traffic,[]);
 			return;
 		}
-		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.groupLabel,a.source_ip,a.awaiting_discovery,a.connected,a.model,a.networks,a.driver,a.radios,
+		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.groupLabel,a.source_ip,a.awaiting_discovery,a.connected,a.model,discoveryHint(a),a.networks,a.driver,a.radios,
 			a.stations.map(s=>[s.slot,s.mac,s.name,s.ssid])]));
 		if (next!==signature) {
 			drawMap(adopted);
@@ -591,9 +591,20 @@ function previewWarning(w) {
 	return E('li', {}, [withDetail(label, w.reported == null ? context : context+', '+w.requested+' / '+w.reported)]);
 }
 
+// Presentation only. Catalog and capability lookups always take raw model text.
+function discoveryHint(ap) {
+	return !ap.model && ap.discovery_model_hint==='TL-AP306I-PoE' &&
+		ap.hardware==='3.0' && ap.firmware==='1.0.9 Build 20200812 Rel.2603' ?
+		ap.discovery_model_hint : '';
+}
+function modelLabel(ap) {
+	const hint=discoveryHint(ap);
+	return hint ? hint+' ('+_('Inferred from discovery profile')+')' : catalog.displayModel(ap.model);
+}
+
 function apModel(ap, icon) {
 	return E('span', {class:'pipit-ap-model'}, [
-		apIcon(icon), text(catalog.displayModel(ap.model) || _('Unknown'))
+		apIcon(icon), text(modelLabel(ap) || _('Unknown'))
 	]);
 }
 
@@ -664,9 +675,9 @@ function deviceHeader(ap) {
 	return E('div',{class:'pipit-device-header'},[
 		deviceIcon(ap.model),
 		E('div',{},[
-			E('strong',{},[text(ap.name || catalog.displayModel(ap.model) || id)]),
+			E('strong',{},[text(ap.name || modelLabel(ap) || id)]),
 			text(' ('+state(ap)+')'),
-			E('div',{class:'description'},[text([ap.name && catalog.displayModel(ap.model),(ap.name || ap.model) && id,ap.source_ip].filter(Boolean).join(', '))])
+			E('div',{class:'description'},[text([ap.name && modelLabel(ap),(ap.name || modelLabel(ap)) && id,ap.source_ip].filter(Boolean).join(', '))])
 		])
 	]);
 }
@@ -1115,7 +1126,7 @@ function manage(ap, data, refresh, openRadio, moveAssignments, ports) {
 		await refresh();
 	}
 	const modes = [['probe', _('Probe (no provisioning)')], ['legacy', _('Legacy (2.4 GHz, 4 slots)')]];
-	if (!(ap.model || '').includes('TL-AP306I-PoE'))
+	if (!discoveryHint(ap) && !(ap.model || '').includes('TL-AP306I-PoE'))
 		modes.push(['modern', _('Modern (dual band)')]);
 	const driver = select(modes, pending ? 'probe' : ap.driver || 'probe');
 	const modeTitle = pending ? _('Adopt AP') : _('Change mode');
@@ -2966,7 +2977,7 @@ function monitoring(refresh, admin, go, openRadio, openNetwork, moveAssignments,
 			const actions = [button(_('Details'), () => showDetails(a,undefined,log))];
 			if (admin) actions.push(button(_('Manage'), () => manage(a, data, refresh, openRadio, moveAssignments, ports)));
 			return {key:a.identity,ap:a,tags:[a.status === 'pending' ? 'pending' : a.connected ? 'online' : 'offline'],
-				search:[a.name,a.identity,a.model,catalog.displayModel(a.model),a.source_ip], cells:[
+				search:[a.name,a.identity,a.model,modelLabel(a),a.source_ip], cells:[
 				E('div', {}, [text(a.name || a.identity), ...(a.name ? [E('br'), text(a.identity)] : [])]),
 				apModel(a, catalog.iconFor(reference, a.model)), a.source_ip,
 				!a.awaiting_discovery && failedHandshake(a) ? _('DTLS handshake failed') : a.dtls?.current?.state === 'pending' ? _('Handshake in progress') : state(a),
@@ -3351,12 +3362,12 @@ function editors(getStatus,goWireless,getVlanHints,edited) {
 	const label = id => {
 		const ap = find(id);
 		const duplicate = ap?.name && known.some(other=>other!==ap && other.name===ap.name);
-		return ap ? [policy.name(ap),catalog.displayModel(ap.model),duplicate ? id.slice(-8) : ''].filter(Boolean).join(', ') +
+		return ap ? [policy.name(ap),modelLabel(ap),duplicate ? id.slice(-8) : ''].filter(Boolean).join(', ') +
 			' ('+(getStatus().error?_('Unavailable'):state(ap))+')' : id+' ('+_('Unavailable')+')';
 	};
 	function targetLabel(id, ap=find(id)) {
 		if (!ap) return id+' ('+_('Unavailable')+')';
-		return [ap.name,catalog.displayModel(ap.model),ap.source_ip,id].filter(Boolean).join(', ') +
+		return [ap.name,modelLabel(ap),ap.source_ip,id].filter(Boolean).join(', ') +
 			' ('+(getStatus().error?_('Unavailable'):state(ap))+')';
 	}
 	const apHelp = _('Select an AP or enter its MAC or unique IP address and press Enter. Assignments use the MAC address.');

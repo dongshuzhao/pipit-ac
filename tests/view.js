@@ -3250,6 +3250,35 @@ async function testAPSetup() {
 			assert(modal.button('Adopt AP'));
 			modal.button('Close').click();
 		}
+		// A hint is searchable but cannot grant catalog support or Modern.
+		const panelAP={...peers[0],model:'',driver:'probe',hardware:'3.0',
+			firmware:'1.0.9 Build 20200812 Rel.2603',discovery_model_hint:'TL-AP306I-PoE'};
+		await poll(status([panelAP]));
+		search.value='ap306i'; search.oninput();
+		assert.match(list.querySelector('tbody').textContent,/TL-AP306I-PoE .*Inferred from discovery profile/);
+		assert([...list.walk()].some(n=>n.class==='pipit-ap-icon pipit-ap-icon-generic'));
+		list.button('Details').click();
+		await new Promise(resolve=>setImmediate(resolve));
+		assert(modal.textContent.includes('Inferred from discovery profile'));
+		assert(!modal.textContent.includes('Hardware reference'));
+		modal.button('Close').click();
+		if (admin) {
+			list.button('Manage').click();
+			const mode=[...modal.walk()].find(n=>n.id==='pipit-field-driver');
+			assert.equal(mode.value,'probe');
+			assert.deepEqual(mode.children.map(n=>n.value),['probe','legacy']);
+			modal.button('Close').click();
+		}
+		await poll(status([{...panelAP,status:'adopted',name:'Hall'}]));
+		assert(home.querySelector('.pipit-topology').textContent.includes('Inferred from discovery profile'));
+		filter.value=''; filter.onchange();
+		assert(rows()[0].textContent.includes('Inferred from discovery profile'));
+		search.value=''; search.oninput();
+		for (const change of [{firmware:'other'},{hardware:'2.0'},{model:'TL-Other'},{discovery_model_hint:'unknown'}]) {
+			await poll(status([{...panelAP,...change}]));
+			assert.equal(list.querySelector('.pipit-ap-model').textContent,change.model || 'Unknown');
+		}
+		filter.value='pending'; filter.onchange();
 		// Keep an unrelated filter, search, pagination and native tab badge
 		// on discovery. Only an explicit shortcut opens page one of Pending.
 		const badge=E('span',{class:'badge'},['1']);

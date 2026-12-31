@@ -923,6 +923,12 @@ try {
   require("./lab-ft")(run,secret,xapBuilds);
   require("./lab-restore")(run,secret,xapBuilds);
   require("./lab-reconcile")(run,secret);
+  for (const [fields,source] of [[{},'unknown'],[{discovery_model_hint:secret},'inferred_discovery'],
+    [{model:secret,discovery_model_hint:secret},'reported']]) {
+    const device=observer()({...state,devices:[{...state.devices[0],...fields}]}).devices[0];
+    assert.equal(device.model_source,source);
+    assert(!JSON.stringify(device).includes(secret));
+  }
   state.devices[0].dtls = {attempts: 2, failures: 1, timeouts: 0,
     current: {state:'established',stage:'finished',client_version:'DTLSv1.2',elapsed_ms:30},
     last_failure: {attempt:1,state:'failed',stage:'certificate',reason:'certificate',

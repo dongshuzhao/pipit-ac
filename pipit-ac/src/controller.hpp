@@ -218,7 +218,7 @@ struct Controller {
       a.profiles.erase(remove_if(a.profiles.begin(), a.profiles.end(),
                                  [&](auto &p) { return !cfg.groups.count(p); }),
                        a.profiles.end());
-      validateDriver(a.driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+      validateDriver(a.driver, a.info, cfg.merge(a.profiles, id));
     }
     // Forget may have been interrupted between the two file replacements.
     auto &points = history.samples;
@@ -836,7 +836,7 @@ struct Controller {
     for (auto &[id, a] : aps)
       if (a.adopted) {
         auto target = resolveReload(id, a, next, current);
-        validateDriver(a.driver, val(a.info, "model"), next.merge(target.names, id));
+        validateDriver(a.driver, a.info, next.merge(target.names, id));
         names[id] = move(target.names);
         if (!target.skip.empty()) {
           // A policy-only reload may overlap an outstanding queue. Keep
@@ -934,7 +934,7 @@ struct Controller {
     require(a.driver != "probe" && a.online() && a.session->started,
             "Managed session required");
     require(a.session->q.empty(), "AP busy");
-    validateDriver(a.driver, val(a.info, "model"), nets);
+    validateDriver(a.driver, a.info, nets);
     bool legacy = a.driver == "legacy";
     require(legacy || widthReady(a, cfg), "160 MHz needs a matching join report");
     const auto &result = a.session->provisionResult;
@@ -1041,7 +1041,7 @@ struct Controller {
       require(aps.count(id), "Unknown AP");
       auto &a = aps.at(id);
       string driver = v.empty() ? a.driver : v;
-      validateDriver(driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+      validateDriver(driver, a.info, cfg.merge(a.profiles, id));
       auto nets = cfg.merge(a.profiles, id, Window::current(wall));
       J plan = J::array();
       if (driver != "probe") {
@@ -1150,7 +1150,7 @@ struct Controller {
     if (op == "adopt" || op == "driver") {
       require(a.adopted == (op == "driver"), "Check adoption state");
       string driver = v.empty() ? "probe" : v;
-      validateDriver(driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+      validateDriver(driver, a.info, cfg.merge(a.profiles, id));
       require(driver == "probe" || !a.session || a.session->q.empty(),
               "AP busy");
       APSettings next = a;
@@ -1194,7 +1194,7 @@ struct Controller {
         while (getline(in, n, ','))
           if (!n.empty() && find(names.begin(), names.end(), n) == names.end())
             names.push_back(n);
-        validateDriver(a.driver, val(a.info, "model"), cfg.merge(names, id));
+        validateDriver(a.driver, a.info, cfg.merge(names, id));
         const bool busy = a.session && !a.session->q.empty();
         int target = busy ? a.minute : Window::current(wall);
         auto nets = cfg.merge(names, id, target);
@@ -1585,7 +1585,7 @@ struct Controller {
       if (moved && (a.online() || !a.session->handshake.waitingForCookie))
         return;
       if (a.adopted && !cfg.discoveryOnly)
-        validateDriver(a.driver, val(d, "model"), cfg.merge(a.profiles, id));
+        validateDriver(a.driver, d, cfg.merge(a.profiles, id));
       if (moved && a.session->remote.ss_family == remote.ss_family)
         a.closeSession("replaced");
       if (a.session)
@@ -1632,7 +1632,7 @@ struct Controller {
       if (!hello || !a.discovered(remote, now) ||
           (a.session && (a.online() || !a.session->handshake.waitingForCookie)))
         return;
-      validateDriver(a.driver, val(a.info, "model"), cfg.merge(a.profiles, id));
+      validateDriver(a.driver, a.info, cfg.merge(a.profiles, id));
       auto next = make_unique<Session>(ctx, fd, remote);
       a.closeSession("replaced");
       invalidate(id);

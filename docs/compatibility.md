@@ -19,6 +19,14 @@ Each row records one TP-Link hardware revision and firmware image. Build and rel
 | TL-XAP1807GC-PoE/DC | V1.0 | 1.0.7 Build 20211202 Rel.60892 | Synthetic discovery and preview | Untested | Start in Probe and determine which configuration path the AP accepts |
 | TL-7AP5100HI-PoE 易展版 | V1.0 | 1.0.17 Build 20250305 Rel.13495 | Synthetic capability report and shared codecs | Untested | Probe first. Verify DTLS and radio reports before testing a single link |
 
+### AP306I discovery hint
+
+One operator-confirmed TL-AP306I-PoE V3.0 running **1.0.9 Build 20200812 Rel.2603** sent repeated discovery requests without a text model or element 81. The WTP Board Data vendor was `0x12345678`. Subelement 0 carried the four-byte network-order WTP model number `0x2a126218`. This is separate from AP database ID 50732547. No other mapping for this number is documented here. It may be shared, and repeated requests from one unit are only one observation.
+
+Pipit requires a single matching board and model field, a single descriptor with the exact hardware and firmware, and the observed vendor subtypes 0 and 26. It leaves `model` empty and adds `discovery_model_hint` for display. The AP list labels the inference and supports searching for AP306I. Probe adoption saves that discovery snapshot. A subsequent accepted discovery replaces it. Reported model text takes precedence. Missing or conflicting evidence cannot generate a hint.
+
+The hint blocks Modern like the reported AP306I name. It confers no capability, hardware reference, port count or driver approval. The firmware row above covers a different build. The 1.0.9 Probe attempt encountered a DTLS version mismatch. Join and provisioning remain unverified.
+
 ### Passive transport observations
 
 The [TL-XAP1800GI-PoE V1.0 report](reports/tl-xap1800gi-poe.md#stock-controller-observations) records two captures with a stock controller on **1.0.11 Build 20220704 Rel.57012**. The 1.0.9 image above is older. Neither the handler table nor the roaming path has been verified on 1.0.11. The cold start negotiated DTLS 1.0 on UDP 5246. All five Pipit stages remain untested for this AP.

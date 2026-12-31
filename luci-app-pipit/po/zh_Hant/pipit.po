@@ -111,6 +111,9 @@ msgstr "該射頻回報不支援 WPA3"
 msgid "Model"
 msgstr "型號"
 
+msgid "Inferred from discovery profile"
+msgstr "依探索資訊比對推斷"
+
 msgid "Hardware revision"
 msgstr "硬體版本"
 

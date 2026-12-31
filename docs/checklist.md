@@ -54,7 +54,7 @@ For D01–D02, [check the setup guide and Pending prompt](testing.md#luci-discov
 
 | ID | Action | Expected observation and measurement | Result / evidence |
 | --- | --- | --- | --- |
-| D01 | Power one AP. Check link, address acquisition and new requests. | Correct pending AP appears. Compare identity locally against the label. Record first request time, request delta and any absent model, hardware or firmware fields. | U |
+| D01 | Power one AP. Check link, address acquisition and new requests. | Correct pending AP appears. Check [reported or inferred model](compatibility.md#ap306i-discovery-hint) against the label. Compare identity locally against the label. Record first request time, request delta and any absent model, hardware or firmware fields. | U |
 | D02 | Remain passive through the observation window. | Reply delta zero, no session or provisioning. If mirrored, compare both directions. Investigate any unexpected responder before adoption. | U |
 | J01 | Check saved adoptions again. Follow the guide to disable passive mode and adopt only the observed AP in Probe. | Active discovery reply and session for that AP. Record time to first reply and any repeated discovery. | U |
 | J02 | Inspect negotiated transport and join progress. | Connected, phase run over DTLS. Record [DTLS diagnostics](testing.md#diagnose-a-dtls-join), negotiated version and cipher, attempt number, last message, elapsed time and retransmissions. For failures include reason, alert direction and code when available. Packet record versions alone are insufficient. | U |
