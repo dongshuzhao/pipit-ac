@@ -143,7 +143,7 @@ function apSetup(admin, review, openSettings) {
 		const actions = E('div',{class:'pipit-toolbar pipit-setup-actions'+(modal ? ' right' : '')},[
 			...(modal ? [dismiss] : [add]),...(configure ? [configure] : []),pending
 		]);
-		return {message,nodes:[message,actions],update() {
+		return {message,actions,update() {
 			const value = modal ? state.guide : state.overview;
 			if (message.textContent!==value) dom.content(message,text(value));
 			message.hidden = !value;
@@ -171,7 +171,7 @@ function apSetup(admin, review, openSettings) {
 			E('li',{},[text(_('Connect the AP uplink by Ethernet to a router LAN port or a switch port on the same network as the controller.'))]),
 			E('li',{},[text(_('Use compatible PoE or the power supply specified for your AP. Check power and the Ethernet link.'))])
 		]);
-		ui.showModal(_('Add new AP'),[E('div',{class:'pipit-dialog pipit-setup'},[steps,...dialog.nodes])],'cbi-modal');
+		ui.showModal(_('Add new AP'),[E('div',{class:'pipit-dialog pipit-setup'},[steps,dialog.message,dialog.actions])],'cbi-modal');
 	}
 	function update(data, canEdit, status) {
 		const count = data.error || data.stale ? 0 :
@@ -203,7 +203,7 @@ function apSetup(admin, review, openSettings) {
 		if (dialog?.message.isConnected) dialog.update();
 		else dialog = null;
 	}
-	return {nodes:panel.nodes,update,tab(key) {
+	return {message:panel.message,actions:panel.actions,update,tab(key) {
 		inController = key==='controller';
 		panel.update();
 	}};
@@ -235,7 +235,7 @@ function groupFilter(change) {
 	input.setAttribute('aria-label',_('AP group'));
 	input.onchange = change;
 	let labels, signature, instance;
-	return {node,
+	return {node,input,
 		get active() { return labels?.size>1; },
 		get value() { return input.value; },
 		matches(ap) { return !input.value || (ap && groupId(ap)===input.value); },
@@ -262,7 +262,14 @@ function overview(notice, details, setup) {
 	const matrix = E('div'), traffic = E('div');
 	let scale = 100, signature, snapshot;
 	const groups = groupFilter(()=>update(snapshot));
-	groups.node.classList.add('pipit-toolbar');
+	groups.input.id = 'pipit-overview-group';
+	groups.input.setAttribute('aria-describedby','pipit-overview-scope');
+	const filter = E('div',{class:'pipit-toolbar pipit-overview-filter',hidden:true},[
+		E('label',{for:groups.input.id},[text(_('AP group'))]),groups.node,
+		E('span',{class:'description',id:'pipit-overview-scope'},[
+			text(_('Filters the topology, network assignments and AP traffic.'))
+		])
+	]);
 	const noMembers = E('p',{class:'pipit-empty',hidden:true});
 	function zoom(delta) {
 		scale = Math.max(75,Math.min(175,scale+delta));
@@ -272,7 +279,9 @@ function overview(notice, details, setup) {
 		E('h3',{},[text(_('Wireless topology'))]),
 		E('div',{class:'pipit-toolbar'},[
 			E('span',{class:'description'},[text(_('Lines show management relationships. Expand an AP to see networks and clients.'))]),
-			button(_('Zoom in'),()=>zoom(25)),button(_('Zoom out'),()=>zoom(-25))
+			E('div',{class:'pipit-zoom'},[
+				button(_('Zoom in'),()=>zoom(25)),button(_('Zoom out'),()=>zoom(-25))
+			])
 		]),
 		map
 	]);
@@ -361,6 +370,7 @@ function overview(notice, details, setup) {
 	function update(data) {
 		snapshot = data;
 		groups.update(data);
+		filter.hidden = !groups.active;
 		const all = data.devices.filter(a=>a.status==='adopted'), names = apNames(all);
 		const adopted = all.filter(groups.matches).map(a=>({...a,stations:connectedClients(a),
 			displayName:names(a),groupLabel:groups.label(a)}));
@@ -385,7 +395,11 @@ function overview(notice, details, setup) {
 			_('Upload (Kbps)'),_('Download (Kbps)')],adopted.map(row),_('Wireless traffic by AP'))));
 	}
 	return {node:E('div',{class:'cbi-section pipit-overview'},[
-		E('h3',{},[text(_('Controller status'))]),notice,details,...setup.nodes,groups.node,noMembers,topology,assignments,rates
+		E('h3',{},[text(_('Controller status'))]),
+		E('div',{class:'pipit-toolbar pipit-overview-status'},[
+			E('div',{},[notice,details,setup.message]),setup.actions
+		]),
+		filter,noMembers,topology,assignments,rates
 	]),update};
 }
 

@@ -3008,7 +3008,12 @@ async function testAPGroups() {
 	const unchanged=()=>[saves,applies,configReads,networkReads,JSON.stringify(config),draft.value,polls.length];
 	const prior=unchanged();
 	const manage=list.button('Manage groups'), filter=node=>select(node,'AP group');
-	const hidden=()=>{for(const node of [home,list,clients]) assert(!filter(node));};
+	const scope='Filters the topology, network assignments and AP traffic.';
+	const toolbar=node=>[...node.walk()].find(n=>n.class?.split(' ').includes('pipit-overview-filter'));
+	const hidden=()=>{
+		for(const node of [home,list,clients]) assert(!filter(node));
+		assert(toolbar(home).hidden);
+	};
 	hidden();
 	assert(manage && !manage.disabled && !manage.parentNode.hidden);
 	manage.click();
@@ -3026,6 +3031,16 @@ async function testAPGroups() {
 	modal.button('Close').click();
 	await poll({...statusOverride,discovery_only:false,devices:aps});
 	for(const node of [home,list,clients]) assert.equal(filter(node).children.length,3);
+	const bar=toolbar(home), summary=home.button('Add new AP').parentNode.parentNode;
+	assert(!bar.hidden && bar.contains(filter(home)));
+	assert.equal(bar.querySelector('label').for,filter(home).id);
+	assert.equal(bar.querySelector('label').textContent,'AP group');
+	assert.equal(bar.querySelector('span').id,filter(home)['aria-describedby']);
+	assert.equal(bar.querySelector('span').textContent,scope);
+	assert(summary.contains(home.button('Review pending APs')) && !summary.contains(bar));
+	assert.equal(summary.parentNode,bar.parentNode);
+	assert(bar.parentNode.children.indexOf(bar)<bar.parentNode.children.indexOf(home.querySelector('section')));
+	assert.equal(home.button('Zoom in').parentNode,home.button('Zoom out').parentNode);
 	assert.equal(list.querySelector('h3').textContent,'Access points');
 	assert.equal(clients.querySelector('h3').textContent,'Clients');
 	manage.click();
@@ -3042,7 +3057,11 @@ async function testAPGroups() {
 	await move('one','g1');
 	await move('two','g1');
 	await move('two','default');
+	const totals=summary.textContent;
+	assert.match(totals,/2 APs online, 2 clients/);
 	for(const node of [home,list,clients]) choose(filter(node),'g1');
+	assert.equal(summary.textContent,totals);
+	assert(!home.button('Review pending APs').hidden);
 	assert(home.textContent.includes('Wi-Fi Hall') && !home.textContent.includes('Wi-Fi Kitchen'));
 	assert.equal(home.querySelector('.pipit-branches').children.length,1);
 	assert(home.querySelectorAll('tbody').every(t=>t.children.length===1 && t.textContent.includes('North')));
@@ -3119,6 +3138,7 @@ async function testAPGroups() {
 	choose(filter(reader.home),'g1');
 	await reader.poll({...populated,devices:aps});
 	assert.match(reader.home.textContent,/No access points in this group/);
+	assert(!toolbar(reader.home).hidden && !filter(reader.home).disabled);
 	await reader.poll({...initial,devices:aps});
 	assert(!filter(reader.list) && !filter(reader.clients) && !filter(reader.home));
 	assert.deepEqual(access(),baseline);
@@ -3130,6 +3150,7 @@ async function testAPGroups() {
 		statusOverride=populated;
 		const translated=views(await view.render());
 		assert.equal(select(translated.home,tr('AP group')).children[0].textContent,tr('All groups'));
+		assert(tr(scope) && toolbar(translated.home).textContent.includes(tr(scope)));
 		translated.list.button(tr('Manage groups')).click();
 		for (const key of ['Create group','Rename','Delete group','Move AP']) assert(modal.button(tr(key)));
 		assert(modal.textContent.includes(tr('Default')) && modal.textContent.includes(group));

@@ -838,6 +838,31 @@
 	margin-inline-end: auto;
 }
 
+.pipit-overview-status > :first-child {
+	flex: 1 1 22rem;
+	min-inline-size: 0;
+}
+
+.pipit-overview-status .pipit-setup-actions {
+	margin-block: 0;
+}
+
+.pipit-overview-filter {
+	border-block-start: 1px solid var(--border-color-low, #ccc);
+	margin-block-start: 1rem;
+	padding-block-start: 1rem;
+}
+
+.pipit-overview-filter > label {
+	margin: 0;
+}
+
+.pipit-zoom {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .65rem;
+}
+
 .pipit-matrix tr:not(.pipit-bands) > th:first-child {
 	position: sticky;
 	inset-inline-start: 0;

@@ -2506,6 +2506,9 @@ msgstr "当前 AP 分组"
 msgid "AP group"
 msgstr "AP 分组"
 
+msgid "Filters the topology, network assignments and AP traffic."
+msgstr "筛选拓扑图、网络分配和 AP 流量。"
+
 msgid "All groups"
 msgstr "所有分组"
 

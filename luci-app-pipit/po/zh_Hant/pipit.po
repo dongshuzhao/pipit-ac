@@ -2506,6 +2506,9 @@ msgstr "目前 AP 群組"
 msgid "AP group"
 msgstr "AP 群組"
 
+msgid "Filters the topology, network assignments and AP traffic."
+msgstr "篩選拓撲圖、網路分配和 AP 流量。"
+
 msgid "All groups"
 msgstr "所有群組"
 

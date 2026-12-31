@@ -219,6 +219,8 @@ Run these host commands with Node.js 22 or 24. Keep status, device identifiers, 
 
 ### Local AP groups
 
+On Overview, check the **AP group** filter below controller status at desktop and phone widths. Selecting a group should narrow the topology, network assignments and AP traffic together. The controller totals and pending AP prompt should stay unchanged. Select an empty group and confirm you can switch back to **All groups**. Removing the last custom group should hide the entire filter row.
+
 For E47, run `make -j1 test-groups` to exercise [AP groups](openwrt.md#ap-groups) with two adopted APs and a pending device. Check the existing busy queue and the idle AP after each edit. Expect no changes to adoption, profiles, radio overrides, sessions or other saved settings. Restart with and without custom groups. A failed save must leave membership and names unchanged on disk and in memory.
 
 Run `make -j1 test` for the loopback, lab and LuCI checks. Verify the same group survives a switch between UCI and standalone configuration. Check a connected client keeps its binding and no additional AP commands arrive. The sanitized `node tools/lab.js snapshot` summary reports `apGroups.unassigned` for adopted APs in Default and `apGroups.custom` as descending group sizes, including empty groups. Missing or inconsistent group evidence yields `null`. No names or group IDs are included.
