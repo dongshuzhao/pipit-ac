@@ -25,17 +25,20 @@ Pipit leaves DHCP, routing and firewall policy to the host. The [first stable re
 
 ## LuCI screenshots
 
-The Overview shows how APs and wireless networks are assigned. Select a device in **Access points → Details** to compare requested settings, acknowledgements and recent traffic. These screenshots use the LuCI app with simulated data.
+Explore all nine tabs with three simulated APs and eight clients across two floors. In **Access points → Details → Activity**, select an hour to see the events retained for that AP.
 
-![Three APs, per-band channel and client counts, and wireless traffic](screenshots/overview.png)
+[![Overview of AP groups, network assignments, per-band client counts and traffic](screenshots/overview.png)](screenshots/overview.png)
 
 | Access points | Wireless networks |
 | --- | --- |
-| [![AP inventory with models and addresses](screenshots/access-points.png)](screenshots/access-points.png) | [![Network profiles, security and assignments](screenshots/wireless-networks.png)](screenshots/wireless-networks.png) |
+| [![AP inventory with group filters and review controls](screenshots/access-points.png)](screenshots/access-points.png) | [![Network profiles, bands, security and assignments](screenshots/wireless-networks.png)](screenshots/wireless-networks.png) |
 
-[Wireless editor](screenshots/edit-wireless.png) · [Radio override](screenshots/radio-override.png) · [AP management](screenshots/ap-management.png)
-
-[AP details and traffic history](screenshots/ap-details.png) · [Channel planner](screenshots/channel-planner.png) · [Clients](screenshots/clients.png)
+| Task | Screenshots |
+| --- | --- |
+| Set up APs | [Add new AP](screenshots/add-ap.png), [Manage groups](screenshots/manage-groups.png), [AP management](screenshots/ap-management.png), [Ethernet ports](screenshots/ethernet-ports.png) |
+| Check connectivity | [Clients](screenshots/clients.png), [AP traffic](screenshots/ap-details.png), [14-day activity](screenshots/ap-activity.png), [Events](screenshots/events.png) |
+| Plan changes | [Roaming preview](screenshots/roaming.png), [Channel planner](screenshots/channel-planner.png), [Batch configuration review](screenshots/batch-review.png) |
+| Review settings | [Wireless editor](screenshots/edit-wireless.png), [Radio overrides](screenshots/radio-overrides.png), [Radio editor](screenshots/radio-override.png), [Controller](screenshots/controller.png) |
 
 ## Start with a simulation
 
