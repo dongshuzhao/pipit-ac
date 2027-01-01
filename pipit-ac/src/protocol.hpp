@@ -94,7 +94,9 @@ string discovery(int id, string ip) {
 // One label-matched discovery profile. Never substitute it for reported
 // model text, element 81, a firmware database ID or a capability.
 constexpr auto panelHint = "TL-AP306I-PoE";
-J parseAP(const string &s) {
+// Return the current packet match separately. Saved display text cannot
+// substitute for discovery evidence on a new connection.
+pair<J, bool> parseAP(const string &s) {
   require(s.size() >= 21 && s[0] == 0 && (u(s, 1) >> 3) == 2 && wide(s, 8) == 1);
   J d = {{"model", ""}, {"hardware", ""}, {"firmware", ""}};
   bool candidate = num(s, 13) == s.size() - 13;
@@ -163,14 +165,15 @@ J parseAP(const string &s) {
       candidate &= p == v.size();
     }
   }
-  if (candidate && boards == 1 && models == 1 && descriptors == 1 &&
-      hardware == 1 && builds == 1 && vendor0 == 1 && vendor26 == 1 &&
-      d["model"] == "" && d["hardware"] == "3.0" &&
-      d["firmware"] == "1.0.9 Build 20200812 Rel.2603")
+  const bool panel = candidate && boards == 1 && models == 1 && descriptors == 1 &&
+                     hardware == 1 && builds == 1 && vendor0 == 1 && vendor26 == 1 &&
+                     d["model"] == "" && d["hardware"] == "3.0" &&
+                     d["firmware"] == "1.0.9 Build 20200812 Rel.2603";
+  if (panel)
     d["discovery_model_hint"] = panelHint;
   require(d.contains("base_mac"), "Missing board MAC");
   d["identity"] = d["base_mac"];
-  return d;
+  return {move(d), panel};
 }
 string patch(string m, string ip, string country = "") {
   size_t p = 16;
@@ -261,20 +264,20 @@ struct Window {
   }
 };
 
-set<string> admissionList(const J &r, const string &key) {
+set<string> macList(const J &r, const string &key) {
   set<string> list;
   if (!r.contains(key))
     return list;
   auto ids = r.at(key);
   if (ids.is_string())
     ids = J::array({ids});
-  require(ids.is_array() && ids.size() <= 256, "Invalid admission list");
+  require(ids.is_array() && ids.size() <= 256, "Invalid MAC list");
   for (auto &entry : ids) {
-    require(entry.is_string(), "Invalid client MAC");
+    require(entry.is_string(), "Invalid MAC address");
     auto addr = deviceId(entry.get<string>());
     const auto bytes = rawmac(addr);
     require(bytes != string(6, 0) && !(u(bytes, 0) & 1) &&
-                list.insert(addr).second, "Invalid or repeated client MAC");
+                list.insert(addr).second, "Invalid or repeated MAC address");
   }
   return list;
 }
@@ -283,8 +286,8 @@ struct Rule {
   Window window;
   set<string> allow, deny;
   explicit Rule(const J &row)
-      : window(val(row, "schedule")), allow(admissionList(row,"allow_mac")),
-        deny(admissionList(row,"deny_mac")) {}
+      : window(val(row, "schedule")), allow(macList(row,"allow_mac")),
+        deny(macList(row,"deny_mac")) {}
   bool declines(const string &addr, int minute) const {
     return !window.open(minute) || deny.count(addr) || (!allow.empty() && !allow.count(addr));
   }
@@ -310,7 +313,7 @@ struct Config {
     require(bw < 3 || mode == 8 || mode == 10, "80/160 MHz require 5 GHz AC or AX");
     require(val(d, "channel") != "165", "Channel 165 requires 20 MHz or auto");
   }
-  set<string> deny, allow;
+  set<string> deny, allow, legacyReportAPs;
   map<pair<string, int>, J> overrides;
   int rebootDay = -1, rebootSecond = 0;
   int warn[2] = {-65, -70};
@@ -355,8 +358,9 @@ struct Config {
         dtlsVersion = val(r, "dtls_version", "1.0");
         require(dtlsVersion == "1.0" || dtlsVersion == "1.2",
                 "Invalid DTLS version");
-        deny = admissionList(r, "deny_mac");
-        allow = admissionList(r, "allow_mac");
+        deny = macList(r, "deny_mac");
+        allow = macList(r, "allow_mac");
+        legacyReportAPs = macList(r, "legacy_report_aps");
         monitor = number(val(r, "monitor", "0"), 0, 1);
         for (int i = 0; i < 2; i++)
           warn[i] = number(
@@ -669,11 +673,17 @@ void validateDriver(const string &driver, const J &info,
               "Legacy profile supports radio 1, slots 1-4, up to 16 clients");
     }
 }
-string handshakeReply(int t, int seq, const string &ip, bool legacy) {
-  if (t == 5)
-    return msg(6, seq,
-               tlv(16, hexbin("010078")) + tlv(40, byte1(1)) + tlv(2, ip) +
-                   tlv(12, be(0x141e)));
+string handshakeReply(int t, int seq, const string &ip, bool legacy,
+                      bool stationReports = false) {
+  if (t == 5) {
+    string body = tlv(16, hexbin("010078")) + tlv(40, byte1(1)) + tlv(2, ip) +
+                  tlv(12, be(0x141e));
+    // R5010 Configuration Status Response. This can make association
+    // depend on timely controller replies. Never include it by default.
+    if (legacy && stationReports)
+      body += tlv(37, string(6, 0) + tlv(38, word(0x6f) + word(0x2e)));
+    return msg(6, seq, body);
+  }
   string body;
   for (auto &[k, v] : fields(patch(JOIN_RESPONSE_TEMPLATE, ip), 16)) {
     if (k == 37 || (legacy && k == 1048 && u(v, 0) == 2))

@@ -196,6 +196,17 @@ J readCapabilities(const string &m, size_t start, unsigned &invalid, PortReport 
   return result;
 }
 
+// Independent Join evidence on the AP306I V3 panel. Other releases can
+// use a different database ID even on the same hardware revision.
+bool panelJoin(const J &report) {
+  if (!report.is_object() || val(report, "source") != "join" ||
+      report.at("version") != 1 || report.at("vendor") != 0 ||
+      report.at("model_id") != 0x2a126218 || val(report, "hardware") != "3.0")
+    return false;
+  const auto &radios = report.at("radios");
+  return radios.size() == 1 && radios.at(0).at("band_ghz") == "2.4";
+}
+
 // CAPWAP Radio Operational State reported in a Change State Event Request.
 J readRadioState(const string &message) {
   J radios = J::array();

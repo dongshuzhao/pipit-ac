@@ -1394,13 +1394,19 @@ try {
     neighbor_reports:[{...trigger,station:secret,bssid:secret},{...rrm,rssi_min:secret,source_match:secret},
       null,{...trigger,age:120},{...rrm,radio:32},{...trigger,observations:13},
       {...rrm,samples:1},{...rrm,element:89},{...trigger,station_rows:secret}],
-    vendor_elements:{87:2,88:0,89:secret,93:5,123:1,135:-1,136:2,155:1,156:7,999:secret}};
+    vendor_elements:{2:3,3:0,87:2,88:0,89:secret,93:5,123:1,135:-1,136:2,155:1,156:7,999:secret}};
   const discovery={...joined,identity:'other',capabilities:{...caps,source:'discovery'}};
   const devices=[joined,discovery,{...joined,identity:'offline',connected:false}];
   const inv=JSON.parse(run(['snapshot'],JSON.stringify({...state,devices})).stdout);
   assert.deepEqual(inv.meshInventory,{reported:1,with2GHz:1,with5GHz:1});
   assert.deepEqual(inv.devices[0].indicators,{source:'join',mesh:true,trunk:false,
     cloud_upgrade:null,large_fw_upgrade:null});
+  assert.deepEqual(inv.devices[0].stationElements,{2:3,3:0});
+  for(const vendor_elements of [undefined,{2:-1,3:secret},{2:1.5,3:[]}]){
+    const snap=observer()({...state,devices:[{...joined,vendor_elements}]});
+    assert.deepEqual(snap.devices[0].stationElements,{2:null,3:null});
+    assert(!JSON.stringify(snap).includes(secret));
+  }
   assert.deepEqual(inv.devices[0].roamingElements,{
     87:2,88:0,89:null,92:null,93:5,123:1,124:null,135:null,136:2,155:1,156:7,157:null});
   assert.deepEqual(inv.devices[0].neighborReports,[trigger,rrm]);

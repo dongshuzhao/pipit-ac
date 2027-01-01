@@ -25,7 +25,7 @@ One operator-confirmed TL-AP306I-PoE V3.0 running **1.0.9 Build 20200812 Rel.260
 
 Pipit requires a single matching board and model field, a single descriptor with the exact hardware and firmware, and the observed vendor subtypes 0 and 26. It leaves `model` empty and adds `discovery_model_hint` for display. LuCI shows the plain model name and matching icon, supports searching for AP306I and identifies the source under **Details → Overview → Model source**. Probe adoption saves that discovery snapshot. A subsequent accepted discovery replaces it. Reported model text takes precedence. Missing or conflicting evidence cannot generate a hint.
 
-The hint blocks Modern like the reported AP306I name. It confers no capability, hardware reference, port count or driver approval. The firmware row above covers a different build. The initial 1.0.9 Probe attempt encountered a DTLS version mismatch and provided no Join or provisioning evidence. Check [client observations](testing.md#single-wlan-client-check) separately from AP discovery and provisioning.
+The hint blocks Modern like the reported AP306I name. It confers no capability, hardware reference, port count or driver approval. The firmware row above covers a different build. The initial 1.0.9 Probe attempt encountered a DTLS version mismatch and provided no Join or provisioning evidence. Check [client observations](testing.md#single-wlan-client-check) separately from AP discovery and provisioning. The [optional reporting path](protocol.md#legacy-association-reporting) additionally requires an explicit AP selection and current Join evidence. It does not extend to 1.0.6 or to other Legacy builds.
 
 ### Passive transport observations
 

@@ -397,6 +397,14 @@ A rejected WLAN deletion stops the queue. Pipit retains the slot for recovery ev
 
 After a provisioning failure, inspect the failed step, completed commands and skipped commands. Preview the intended settings in **Manage** before choosing **Reapply configuration**. This retries the full desired configuration and can interrupt service. It cannot restore an earlier configuration automatically.
 
+## Optional Legacy association reports
+
+**Lab use only.** On the wired TL-AP306I-PoE V3.0 with **1.0.9 Build 20200812 Rel.2603**, a radio signal report alone cannot tell Pipit which of two WLANs a client joined. The optional R5010 reporting setting requests association and departure events for the AP. **New connections on every WLAN can depend on timely controller replies.** Review the admission rules first and arrange local access to the AP for recovery. Leave this off on production networks.
+
+The controller list `legacy_report_aps` is empty by default. For an authorized trial add one `list legacy_report_aps '02:00:00:00:00:01'` entry under `config controller 'main'` using the test AP's own identity. Standalone JSON accepts `"legacy_report_aps": ["02:00:00:00:00:01"]` in the controller section. These examples use an invented AP address. The list accepts up to 256 distinct unicast addresses.
+
+Loading the list sends no immediate command. Pipit checks it on the next Join under Legacy, together with the [exact live profile](protocol.md#legacy-association-reporting). Probe and Modern never request it. Removing the entry and reloading prevents further requests. The AP may retain the setting in RAM even after a controller rollback. Follow the [two-WLAN check](testing.md#two-wlan-association-check) and arrange a manual power cycle with the operator if recovery requires it.
+
 ## Experimental client admission
 
 In **Controller → Client admission**, add a client MAC to decline new single-link associations on managed APs. The controller section accepts repeated UCI entries such as `list deny_mac '02:00:00:00:00:ab'`. Standalone JSON accepts a `deny_mac` array. Use at most 256 unique unicast addresses. Remove an entry and apply to stop declining requests. No AP reprovisioning is required for this change.

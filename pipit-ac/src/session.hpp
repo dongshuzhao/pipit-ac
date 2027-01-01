@@ -175,6 +175,7 @@ struct Session {
   unsigned sendErrors = 0;
   J provisionFailure;
   J joinReport, statistics;
+  bool stationReports = false;
   // A descriptor change also retires the previous Join's profile comparison.
   std::optional<PortReport> joinPorts;
   // Reserved for independent, verified observations only. No current

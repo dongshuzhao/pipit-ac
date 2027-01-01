@@ -195,6 +195,16 @@ Use one isolated, adopted AP with a confirmed untagged test WLAN. Record the sou
 
 The loopback Legacy regression in `tests/native.js` covers the outer report, duplicates, malformed lists, two assignments and an existing binding. `make -j1 test-churn` covers the single assignment, missing prerequisites, expiry and Probe. `node tests/view.js build/pipit-ac` checks the display and the filtered event shortcut.
 
+### Two-WLAN association check
+
+For S01–S05, keep A and B on two confirmed untagged slots of one authorized AP. Verify each association on the client independently. Follow one client A → B → A. At each stop compare the exact network and radio privately with a single current `pipit-ctl associations` row and a mapped join in status. Hold B beyond the previous display grace interval. Compare the CLI and ubus histories before a restart. A departure followed by a new join is a reconnect. Expect a move only for consecutive active bindings without a gap.
+
+On the [exact AP306I profile](protocol.md#legacy-association-reporting), collect the default control first. Only with explicit permission to make all WLANs on that AP depend on controller replies, repeat with [Legacy reporting](openwrt.md#optional-legacy-association-reports) selected for that AP and a fresh Join. Compare `stationElements` 2 and 3 in `node tools/lab.js snapshot` within the same session. These are incoming association and departure envelopes. Retransmissions and malformed bodies can contribute. Check `node tools/lab.js journal` for accepted joins, moves and departures. No count proves effective settings, a received reply or successful Wi-Fi service.
+
+On final disconnect, time the loss of active ownership separately from removal of the display row. For R01–R03, restart only Pipit, verify fresh discovery and provisioning of both slots, then repeat the B check. Record untested IP reachability separately for an unaddressed station. Restore the original policy, WLANs and binary within the authorized scope. Check A again. If the AP retains reporting, record that fact and leave power control to the operator.
+
+Run `PIPIT_TEST_DRIVER=legacy node tests/native.js build/pipit-ac` after building. The loopback checks compare the complete response with and without consent, repeat it and vary discovery, Join and policy independently. `make -j1 test` also checks Probe, Modern, the UCI adapter and anonymous summaries.
+
 ### LuCI discovery and list checks
 
 Run `node tests/view.js` for the [setup guide](openwrt.md#add-a-wired-ap-in-luci), Pending shortcut, filters, network help and read-only role. The mock exercises the status poll with synthetic APs. It cannot verify theme rendering or physical switch positions.

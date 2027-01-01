@@ -153,6 +153,15 @@ function indicators(d) {
   return flags;
 }
 
+// Received vendor envelopes only. Retransmissions and rejected bodies
+// can contribute here. Check active bindings and journal entries separately.
+function receivedElements(d, types) {
+  return Object.fromEntries(types.map(k=>{
+    const count=number(d.vendor_elements?.[k]);
+    return [k,count!==null && count>=0 ? count : null];
+  }));
+}
+
 // Keep only the bounded numeric fields emitted by the two AP report readers.
 // Zero rows is an observation. No fresh sample is unknown.
 function neighborReports(d) {
@@ -376,10 +385,8 @@ function observer() {
         indicators: indicators(d),
         neighborReports: neighborReports(d),
         roamingJoin: s.discovery_only ? null : joinFlags(d),
-        roamingElements: Object.fromEntries([87,88,89,92,93,123,124,135,136,155,156,157].map(k=>{
-          const count=number(d.vendor_elements?.[k]);
-          return [k,count>=0 ? count : null];
-        })),
+        stationElements: receivedElements(d,[2,3]),
+        roamingElements: receivedElements(d,[87,88,89,92,93,123,124,135,136,155,156,157]),
         transport: version(d.transport?.version), cipher_id: number(d.transport?.cipher_id),
         dtls: diagnostics(d.dtls),
         apply: outcome(d.apply_status), provisioning: outcome(d.provision_status),

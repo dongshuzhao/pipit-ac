@@ -73,14 +73,14 @@ For AP306I V3 use Legacy, radio 1, slot 1, 2.4 GHz, WPA2-PSK/AES and VLAN 0. Mod
 
 ### Station tracking
 
-Before S01, run the [single-WLAN client check](testing.md#single-wlan-client-check) twice. Record link, AP observation, WLAN inference, confirmed binding and disappearance separately. A signal-only row or its removal cannot pass S01–S05.
+Before S01, run the [single-WLAN client check](testing.md#single-wlan-client-check) twice. Record link, AP observation, WLAN inference, confirmed binding and disappearance separately. A signal-only row or its removal cannot pass S01–S05. Follow the [two-WLAN check](testing.md#two-wlan-association-check). Record the default and any separately authorized AP306I reporting trial independently, including whether reporting continues after rollback.
 
 | ID | Action | Expected observation and measurement | Result / evidence |
 | --- | --- | --- | --- |
 | S01 | Add B on radio 1 slot 2, keeping A. Reconnect C1 to A after provisioning. | Both WLANs available. Exactly one active C1 binding to A, mapped join on slot 1. An IP or statistics sample alone is insufficient. | U |
 | S02 | Move C1 to B and wait for a stable association. | One active binding to slot 2. Record time to update and whether generation changed within the same instance. | U |
 | S03 | Check again after the previous connection has cleared. | B still active. No duplicate ownership. Record any observed late departure for A. Leave delayed-event coverage untested if none occurred. | U |
-| S04 | Move C1 back to A. Compare CLI, LuCI Clients, Roaming and Overview. | Active binding returns to slot 1. Check both assignments in **Recent moves → Details** if both bindings were observed continuously. Record movement time and stale counts after refresh. | U |
+| S04 | Move C1 back to A. Compare CLI, LuCI Clients, Roaming and Overview. | Active binding returns to slot 1. Check both assignments in **Recent moves → Details** if both bindings were observed continuously. With a departure, check the new join in **Client events** instead. Record timing and stale counts after refresh. | U |
 | S05 | Disconnect C1 with AP still running. Check active bindings and display separately. | Active binding disappears on departure. Display history may remain for the configured grace interval. Record both times and whether a leave was observed. | U |
 
 ### Recovery

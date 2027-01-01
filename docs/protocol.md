@@ -77,7 +77,7 @@ Each draft targets one AP. A current adopted session, consistent direct Join cou
 | 3 | Departure | Match AP, radio, slot and client before marking a departure. |
 | 9, 99 | WLAN security | Encode PSK settings and client limit. Mixed mode requires type 99 and AES. |
 | 31 | Station list | Add observations without replacing a newer join on another endpoint. |
-| 38 | Stock message switches | R5010 supplies a mask and value. AP1200GI V3 can [add a FIT bit](roaming.md#can-r5010-keep-a-fresh-report-from-restarting-btm) from saved AC capabilities. Static evidence only. |
+| 38 | Stock message switches | [Opt-in AP306I reporting](#legacy-association-reporting) in the Configuration Status Response. Separate static evidence on AP1200GI V3 shows it can [add a FIT bit](roaming.md#can-r5010-keep-a-fresh-report-from-restarting-btm) from saved AC capabilities. |
 | 56, 57 | LED report and command | Distinguish observed state from a requested default. |
 | 77 | Address list | Decode all IPv4 and IPv6 records after validating the full list. |
 | 81 | AP database report | Registered in all seven AP and both AC images. Decode [reported capabilities](compatibility.md#ap-database-evidence) during discovery and join. Synthetic tests only. |
@@ -94,6 +94,14 @@ Each draft targets one AP. A current adopted session, consistent direct Join cou
 Legacy type 2 starts with radio and slot bytes followed by a six-byte MAC. The optional signed 32-bit measurement precedes a 32-bit length and opaque data. The decoder requires exactly one length layout to match. Preserving the returned bytes matters because AP firmware can use the first halfword as the management subtype.
 
 Type 138 has a 17-byte prefix containing the same identity, a measurement, a reassociation flag and a nested data length. Request subelement 0 maps to result subelement 1. Malformed requests receive no station success element. The generic event acknowledgement can still be sent. Managed mode returns success for understood single-link station requests. This is not a full authorization policy.
+
+### Legacy association reporting
+
+On TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n, the Configuration Status Response (6) can include private message switches. The envelope is outer 37 with six zero prefix bytes, then private 38 containing two network-order 32-bit words, mask `0x6f` and value `0x2e`. This is separate from outer 38 (WTP Board Data) in discovery. The Join Response is unchanged.
+
+On the related TL-AP306I-PoE V3.0 **1.0.6 Build 20200813 Rel.54798** the handler merges the selected bits. The value selects association, reassociation, disassociation and deauthentication reports and can make association depend on a controller decision. Applying that driver interpretation to **1.0.9 Build 20200812 Rel.2603** is an inference. No independent effective flag readback or clear operation is available.
+
+Pipit requires an [explicit per-AP selection](openwrt.md#optional-legacy-association-reports), adopted Legacy operation, a fresh [matching discovery](compatibility.md#ap306i-discovery-hint) from the session host and a current Join with a single valid private 81. The latter must report version 1, vendor 0, product `0x2a126218`, hardware 3.0 and one 2.4 GHz radio. Saved display labels never qualify. A replacement Join, conflicting discovery or removal from the list invalidates the previous decision. Repeating a Configuration Status Request under the same selection returns the same switches. Only a matching accepted station event can create a binding.
 
 ### Single-link admission
 

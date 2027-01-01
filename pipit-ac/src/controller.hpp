@@ -32,6 +32,7 @@ struct APSettings {
 struct DiscoveryAddress {
   sockaddr_storage address{};
   long seen = 0;
+  bool panel = false;
   bool fresh(long now) const {
     return address.ss_family != AF_UNSPEC && now - seen <= 120;
   }
@@ -40,9 +41,9 @@ struct DiscoveryAddress {
 struct AP : APSettings {
   DiscoveryAddress hints[2];
   unsigned latest = 0;
-  void rememberAddress(const sockaddr_storage &remote, long now) {
+  void rememberAddress(const sockaddr_storage &remote, long now, bool panel) {
     latest = remote.ss_family == AF_INET6;
-    hints[latest] = {remote, now};
+    hints[latest] = {remote, now, panel};
     last = now;
   }
   void clearAddresses() { hints[0] = hints[1] = {}; }
@@ -912,11 +913,14 @@ struct Controller {
     }
     const bool trackingChanged = cfg.discoveryOnly != next.discoveryOnly;
     cfg = move(next);
-    for (auto &[id, a] : aps)
+    for (auto &[id, a] : aps) {
+      if (a.session && !cfg.legacyReportAPs.count(id))
+        a.session->stationReports = false;
       if (a.adopted && (!a.session || a.session->q.empty())) {
         a.minute = current;
         a.scheduleRetry = 0;
       }
+    }
     if (cfg.discoveryOnly)
       for (auto &[id, a] : aps) {
         a.session.reset();
@@ -1466,6 +1470,12 @@ struct Controller {
         s.roamingJoin = readRoamingJoin(m);
         s.portBaseline.reset();
         s.joinReport = readCapabilities(m, 16, a.invalidReports, s.joinPorts.emplace());
+        // Require both live reports and explicit consent for this AP.
+        // A saved discovery label or an earlier Join cannot enable it.
+        const auto &hint = a.hints[a.latest];
+        s.stationReports = a.adopted && a.driver == "legacy" && !cfg.discoveryOnly &&
+                           cfg.legacyReportAPs.count(id) && hint.panel && hint.fresh(sampled) &&
+                           sameHost(hint.address, s.remote) && panelJoin(s.joinReport);
       }
       if (t == 11) {
         try {
@@ -1478,7 +1488,7 @@ struct Controller {
       }
       s.phase = t == 3 ? "join" : t == 5 ? "configure" : "change_state";
       s.sendControl(t == 11 ? msg(12, x)
-                            : handshakeReply(t, x, ip, a.driver != "modern"));
+                            : handshakeReply(t, x, ip, a.driver != "modern", s.stationReports));
       return;
     }
     if (t != 9 && t != 13)
@@ -1612,7 +1622,7 @@ struct Controller {
   void packet(int fd, SSL_CTX *ctx, string m, sockaddr_storage remote) {
     long now = nowSec();
     if (m.size() >= 21 && m[0] == 0 && wide(m, 8) == 1) {
-      auto d = parseAP(m);
+      auto [d, panel] = parseAP(m);
       string id = d["identity"];
       requests++;
       if (!aps.count(id) && aps.size() >= 512)
@@ -1632,8 +1642,9 @@ struct Controller {
             a.session->portBaseline.reset();
           }
       a.discoveryReport = readCapabilities(m, 21, a.invalidReports, a.discoveryPorts);
+      if (a.session && !panel) a.session->stationReports = false;
       a.info = d;
-      a.rememberAddress(remote, now);
+      a.rememberAddress(remote, now, panel);
       if (!a.adopted || cfg.discoveryOnly)
         return;
       string resp = discovery(u(m, 12), ip);

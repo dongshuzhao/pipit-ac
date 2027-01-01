@@ -296,6 +296,8 @@ async function exercise(){
   [main,{...rf,mode:'a',width:'auto'}],[main,{...rf,width:40,channel:165}],
   [main,{...rf,width:80,ap:id},{...rf,mode:'an'}],[main,{...rf,radio:1,width:80}],
   [{...main,allow_mac:[id,id]}],[{...main,allow_mac:"bad"}],[{...main,deny_mac:[id,id]}],[{...main,deny_mac:id.replace(/^02/, '01')}],
+  [{...main,legacy_report_aps:[id,id]}],[{...main,legacy_report_aps:'invalid'}],
+  [{...main,legacy_report_aps:[Array(6).fill('00').join(':')]}],[{...main,legacy_report_aps:[42]}],
   [main,{...paired,slot_5g:'radio1_wlan3'}],
   [main,{...paired,slot:'radio2_wlan1'}],[main,{...paired,slot_5g:'radio2_wlan8'}],
   [main,paired,{...wlan,slot:paired.slot_5g}],
@@ -324,6 +326,10 @@ async function exercise(){
  const old=process.env.PATH;
  process.env.PATH=dir+':'+old;
  assert.equal(run('--uci','--check').status,0);
+ for(const [list,rc] of [[[id],0],[id,0],[[id,id],1]]){
+  fs.writeFileSync(dir+'/uci',JSON.stringify({values:{...values,main:{...values.main,legacy_report_aps:list}}}));
+  assert.equal(run('--uci','--check').status,rc);
+ }
  const logical={...values,main:{'.type':'controller','.name':'main',network:'lab'}};
  fs.writeFileSync(dir+'/uci',JSON.stringify({values:logical}));
  assert.equal(run('--uci','--check').status,0);
@@ -1115,6 +1121,80 @@ async function exercise(){
    await sendJoin(body);
    assert.deepEqual((await device()).roaming_join,expected);
    assert.equal((await device()).ethernet_ports.count,null);
+ }
+ // The R5010 message switches belong only to a Configuration Status
+ // Response for an explicitly selected, independently identified panel.
+ {
+  function panelReport(radios=1){
+   const body=report(radios,1);
+   panel.code.copy(body,18);
+   return body;
+  }
+  const joined=panelReport();
+  const switches=discoveryElement(37,Buffer.concat([Buffer.alloc(6),
+   discoveryElement(38,Buffer.concat([number32(111),number32(46)]))]));
+  async function configReply(){
+   tls.stdin.write(Buffer.from('00104300000000000000000505000300','hex'));
+   const reply=await take();
+   assert.equal(reply.readUInt32BE(8),6);
+   assert.equal(reply[12],5);
+   assert.equal(reply.readUInt16BE(13),reply.length-13);
+   return reply;
+  }
+  async function select(aps){
+   const before=(await call('status')).reload_revision;
+   config([{...main,legacy_report_aps:aps},...rows.slice(1)]);
+   server.kill('SIGHUP');
+   for(let i=0;i<80;i++){
+    await delay(20);
+    if((await call('status')).reload_revision>before)return;
+   }
+   assert.fail('Missing reporting policy reload');
+  }
+  if(driver!=='modern')await pendingPanel();
+  await sendJoin(joined);
+  const plain=await configReply();
+  assert(!plain.includes(switches));
+  await select(['02:00:00:00:00:02']);
+  await sendJoin(joined);
+  assert.deepEqual(await configReply(),plain);
+  await select([id]);
+  assert.deepEqual(await configReply(),plain); // Wait for a new Join.
+  await sendJoin(joined);
+  if(driver==='legacy'){
+   const expected=Buffer.concat([plain,switches]);
+   expected.writeUInt16BE(expected.length-13,13);
+   assert.deepEqual(await configReply(),expected);
+   assert.deepEqual(await configReply(),expected);
+   const otherVendor=panelReport(),otherRevision=panelReport(),older=panelReport();
+   otherVendor[15]=1;otherRevision[16]=2;older[14]=0;
+   for(const body of [Buffer.alloc(0),report(1,1),otherVendor,otherRevision,older,
+      panelReport(2),Buffer.concat([joined,joined]),joined.subarray(0,-1)]){
+    await sendJoin(body);
+    assert.deepEqual(await configReply(),plain);
+   }
+   await sendJoin(joined);
+   assert.deepEqual(await configReply(),expected);
+   const otherBuild=Buffer.from(panel.build);otherBuild[13]++;
+   for(const opts of [{build:otherBuild},{code:number32(50732547)},
+     {board:[discoveryElement(0,panel.code)]},{extra:report()}]){
+    await pendingPanel(opts);
+    assert.deepEqual(await configReply(),plain);
+    await sendJoin(joined);
+    assert.deepEqual(await configReply(),plain);
+    await pendingPanel();
+    assert.deepEqual(await configReply(),plain); // No reuse of a stale Join.
+    await sendJoin(joined);
+    assert.deepEqual(await configReply(),expected);
+   }
+  }else assert.deepEqual(await configReply(),plain);
+  await select([]);
+  assert.deepEqual(await configReply(),plain);
+  await select([id]);
+  assert.deepEqual(await configReply(),plain); // Re-enabling also needs a fresh Join.
+  await select([]);
+  config(rows);
+  discover(report());await delay(100);
  }
  for(const t of [3,5,11]){
    const req=Buffer.from('00104300000000000000000005000300','hex');req[11]=t;
