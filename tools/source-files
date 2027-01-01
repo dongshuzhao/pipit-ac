@@ -187,6 +187,7 @@ tools/build-apk.sh
 tools/build-musl.sh
 tools/check-source.sh
 tools/ci-openwrt.sh
+tools/cloud-install.sh
 tools/lab-air.js
 tools/lab-btm.js
 tools/lab-ft.js
@@ -198,8 +199,10 @@ tools/lab-restore.js
 tools/lab-sim.js
 tools/lab-xap.js
 tools/lab.js
+tools/local-openwrt.sh
 tools/package-static.sh
 tools/port-rehearsal.hpp
+tools/prepare-openwrt-sdk.sh
 tools/sdk-download.sh
 tools/source-files
 tools/source.sh

@@ -42,6 +42,19 @@ make -j1 package/luci-app-pipit/compile V=s
 
 The SDK recipe links system libssl, libcrypto and liblzma. Check that the actual OpenSSL build supports DTLS. Install through the package manager for that target. The service uses procd and ubus. Neither APK variant requires curl or ca-bundle for firmware management.
 
+## Local OpenWrt SDK cache
+
+On an x86-64 Linux host with the CI packages installed, cache the pinned SDKs and rebuild without downloading them again:
+
+```sh
+bash tools/cloud-install.sh
+PIPIT_TEST_APK_DTLS=1 bash tools/local-openwrt.sh standard qualcommax/ipq60xx
+PIPIT_TEST_APK_DTLS=1 bash tools/local-openwrt.sh bundled qualcommax/ipq60xx
+PIPIT_TEST_APK_DTLS=1 bash tools/local-openwrt.sh standard ath79/nand
+```
+
+`tools/cloud-install.sh` installs the host packages and prepares both SDKs under `/opt/pipit-openwrt` by default. Override the cache with `PIPIT_SDK_CACHE`. `tools/local-openwrt.sh` copies a prepared SDK into a temporary work directory, builds the same four APKs as CI, and runs the APK audit. The first prepare downloads about 243 MiB for qualcommax/ipq60xx and 219 MiB for ath79/nand, then updates feeds. Later builds reuse that cache. `tools/ci-openwrt.sh` still downloads a disposable SDK for CI.
+
 ## Direct ARM64 lab build
 
 The helper scripts target musl on aarch64_cortex-a53. They are separate from the SDK recipe. Use a compatible OpenWrt cross-toolchain and set these inputs.
