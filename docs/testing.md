@@ -205,6 +205,8 @@ Hold each link for at least three minutes. On the opted-in panel compare the ind
 
 On final disconnect, time the loss of active ownership separately from removal of the display row. For R01–R03, restart only Pipit, verify fresh discovery and provisioning of both slots, then repeat the B check. Record untested IP reachability separately for an unaddressed station. Restore the original policy, WLANs and binary within the authorized scope. Check A again. If the AP retains reporting, record that fact and leave power control to the operator.
 
+If authorized, compare A alone after removing the option and again after a fresh AP Join without it. Check for an actual type 2 station join in the new session. If one arrives, hold the link for at least three minutes and compare both ages as above. A signal alone must remain an unmapped observation. Check that a second managed or confirmed slot prevents this single-WLAN extension in `make -j1 test-churn`. Continued reports cannot establish the effective switch value or a successful clear.
+
 Run `PIPIT_TEST_DRIVER=legacy node tests/native.js build/pipit-ac` after building. The loopback checks compare the complete response with and without consent, repeat it and vary discovery, Join and policy independently. `make -j1 test` also checks Probe, Modern, the UCI adapter and anonymous summaries.
 
 ### LuCI discovery and list checks

@@ -159,6 +159,10 @@ struct ReloadProgress {
   }
 };
 
+// The AP may continue reporting after a new Join without a request.
+// Only Request may add the stock switches to a configuration response.
+enum class PanelReports { None, SingleWlan, Request };
+
 struct Session {
   Handshake handshake;
   unique_ptr<SSL, decltype(&SSL_free)> ssl;
@@ -175,9 +179,13 @@ struct Session {
   unsigned sendErrors = 0;
   J provisionFailure;
   J joinReport, statistics;
-  bool stationReports = false;
-  // Only joins after requesting association reports qualify for radio liveness.
+  PanelReports panelReports = PanelReports::None;
+  // Require an actual station join after this session's configuration response.
   std::optional<uint64_t> reportsAfter;
+  void clearPanelReports() {
+    panelReports = PanelReports::None;
+    reportsAfter.reset();
+  }
   // A descriptor change also retires the previous Join's profile comparison.
   std::optional<PortReport> joinPorts;
   // Reserved for independent, verified observations only. No current

@@ -941,8 +941,9 @@ struct Controller {
     const bool trackingChanged = cfg.discoveryOnly != next.discoveryOnly;
     cfg = move(next);
     for (auto &[id, a] : aps) {
-      if (a.session && !cfg.legacyReportAPs.count(id))
-        a.session->stationReports = false;
+      if (a.session && a.session->panelReports == PanelReports::Request &&
+          !cfg.legacyReportAPs.count(id))
+        a.session->clearPanelReports();
       if (a.adopted && (!a.session || a.session->q.empty())) {
         a.minute = current;
         a.scheduleRetry = 0;
@@ -1315,14 +1316,17 @@ struct Controller {
     const auto &a = aps.at(id);
     const auto &s = *a.session;
     const long now = nowSec();
-    const bool track = clean && s.stationReports && s.reportsAfter && a.currentSession(now) &&
+    // Without a request this session, require a single unambiguous WLAN.
+    // A radio sample cannot choose a slot or create a client binding.
+    const bool eligible = (s.panelReports == PanelReports::Request && cfg.legacyReportAPs.count(id)) ||
+                          (s.panelReports == PanelReports::SingleWlan &&
+                           s.confirmedWlans.size() == 1 && a.managed.slots.size() == 1);
+    const bool track = clean && eligible && s.reportsAfter && a.currentSession(now) &&
                        s.phase == "run" && s.provisionResult == "confirmed" && !a.scheduleRetry &&
-                       a.adopted && a.driver == "legacy" && !cfg.discoveryOnly &&
-                       cfg.legacyReportAPs.count(id) && list.radio == 1 &&
+                       a.adopted && a.driver == "legacy" && !cfg.discoveryOnly && list.radio == 1 &&
                        !(configReload.is_object() && configReload.at("result") == "failed");
     for (const auto &[addr, signal] : list.rows) {
-      // The opted-in panel sends periodic radio samples between type 2 joins.
-      // Keep the slot timestamp, ownership and generation strictly join-driven.
+      // Keep slot timestamp, ownership and generation tied to the type 2 join.
       auto it = track && signal >= -95 && signal < 0 ? clients.find(addr) : clients.end();
       if (it != clients.end()) {
         auto &c = it->second;
@@ -1515,13 +1519,14 @@ struct Controller {
         s.roamingJoin = readRoamingJoin(m);
         s.portBaseline.reset();
         s.joinReport = readCapabilities(m, 16, a.invalidReports, s.joinPorts.emplace());
-        // Require both live reports and explicit consent for this AP.
-        // A saved discovery label or an earlier Join cannot enable it.
+        // Match both live reports. A saved label or an earlier Join cannot
+        // qualify the panel. Only explicit selection enables a request.
         const auto &hint = a.hints[a.latest];
-        s.reportsAfter.reset();
-        s.stationReports = a.adopted && a.driver == "legacy" && !cfg.discoveryOnly &&
-                           cfg.legacyReportAPs.count(id) && hint.panel && hint.fresh(sampled) &&
-                           sameHost(hint.address, s.remote) && panelJoin(s.joinReport);
+        s.clearPanelReports();
+        if (a.adopted && a.driver == "legacy" && !cfg.discoveryOnly && hint.panel &&
+            hint.fresh(sampled) && sameHost(hint.address, s.remote) && panelJoin(s.joinReport))
+          s.panelReports = cfg.legacyReportAPs.count(id) ? PanelReports::Request
+                                                       : PanelReports::SingleWlan;
       }
       if (t == 11) {
         try {
@@ -1534,9 +1539,9 @@ struct Controller {
       }
       s.phase = t == 3 ? "join" : t == 5 ? "configure" : "change_state";
       const auto errors = s.sendErrors;
-      s.sendControl(t == 11 ? msg(12, x)
-                            : handshakeReply(t, x, ip, a.driver != "modern", s.stationReports));
-      if (t == 5 && s.stationReports && !s.reportsAfter && s.sendErrors == errors)
+      s.sendControl(t == 11 ? msg(12, x) : handshakeReply(
+          t, x, ip, a.driver != "modern", s.panelReports == PanelReports::Request));
+      if (t == 5 && s.panelReports != PanelReports::None && !s.reportsAfter && s.sendErrors == errors)
         s.reportsAfter = generation;
       return;
     }
@@ -1692,7 +1697,7 @@ struct Controller {
             a.session->portBaseline.reset();
           }
       a.discoveryReport = readCapabilities(m, 21, a.invalidReports, a.discoveryPorts);
-      if (a.session && !panel) a.session->stationReports = false;
+      if (a.session && !panel) a.session->clearPanelReports();
       a.info = d;
       a.rememberAddress(remote, now, panel);
       if (!a.adopted || cfg.discoveryOnly)

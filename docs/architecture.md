@@ -47,7 +47,9 @@ A radio signal list can create a display row with `evidence: "sample"`, `element
 
 A join identifies an AP session, radio, slot and client MAC. The controller resolves the actual slot after profile merging. A move replaces the previous binding. A departure for another endpoint cannot retire it. Statistics and IP reports supply observations without independently establishing a binding.
 
-On the [opted-in Legacy panel](protocol.md#legacy-association-reporting), a valid outer 51 report can keep an existing type 2 binding alive. The join must follow this session’s reporting request and still belong to the same client, AP and radio with a confirmed slot. The 120-second inactivity timer runs from the latest qualifying observation. A signal cannot revive an expired or departed client, change the slot, advance the generation or emit a watch refresh. Identical cached retries do not renew the timer.
+On the [exact Legacy panel profile](protocol.md#legacy-association-reporting), a valid outer 51 report can keep an existing type 2 binding alive. The station join must follow this session’s Configuration Status Response and still belong to the same client, AP and radio with a confirmed slot. If Pipit did not request association reporting, the managed and confirmed slot sets must each contain just that slot. Removing an active request from the controller configuration retires that session’s eligibility until a fresh AP Join.
+
+The 120-second inactivity timer runs from the latest qualifying observation. A signal cannot revive an expired or departed client, change the slot, advance the generation or emit a watch refresh. Identical cached retries do not renew the timer.
 
 Status and association snapshots keep `age` for the slot report. The optional `radio_presence_age` gives the separate age of a supporting radio observation in seconds. A missed departure or slot change on the same radio can leave the last WLAN stale. Verify the client link independently.
 

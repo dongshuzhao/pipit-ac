@@ -1133,7 +1133,7 @@ void triggerSources(const string &path) {
 
 // Send complete synthetic datagrams through discovery and DTLS dispatch.
 // The low byte alone must never select a handler.
-void dispatchTypes(const string &path, const string &driver) {
+void dispatchTypes(const string &path, const string &driver, bool unsolicited = false) {
   fs::remove(path);
   Config cfg(J::array({J{{"type","controller"},{"interface","lo"}},network(first,"Base")}));
   Controller ac(cfg,path,hexbin("7f000001"));
@@ -1173,10 +1173,18 @@ void dispatchTypes(const string &path, const string &driver) {
   p.drain(false);
   string joinReport;
   if (driver == "legacy") {
-    // The native suite covers exact discovery matching. Start this fixture
-    // with its matching address hint and supply independent synthetic Join data.
-    ac.cfg.legacyReportAPs.insert(id);
-    ap.rememberAddress(s.remote, nowSec(), true);
+    // Exercise the textless discovery match and independent Join report
+    // on the same loopback endpoint, with and without a reporting request.
+    if (!unsolicited) ac.cfg.legacyReportAPs.insert(id);
+    const auto board = word(0x12345678) + tlv(0,word(0x2a126218)) + tlv(4,rawmac(id));
+    const auto build = be(1)+be(0)+be(9)+be(2020)+byte1(8)+byte1(12)+be(0)+be(2603);
+    const auto desc = string(6,0)+word(0)+tlv(0,be(3)+be(0))+word(0)+tlv(1,build);
+    const auto prefix = word(0x12345678)+be(0);
+    p.send(ac,msg(1,2,tlv(20,byte1(0))+tlv(38,board)+tlv(39,desc)+
+                      tlv(37,prefix+tlv(0,word(0)))+tlv(37,prefix+tlv(26,string(24,0)))));
+    p.drain(false);
+    check(ap.info.at("model")=="" && ap.info.at("discovery_model_hint")==panelHint,
+          "textless Legacy panel");
     auto radio = hexbin("00040000");
     for (int limit : {7, 256, 22, 3})
       radio += byte1(radio.size() / 4) + byte1(2) + be(limit);
@@ -1191,7 +1199,7 @@ void dispatchTypes(const string &path, const string &driver) {
     check(quiet(p) && s.phase==phase && s.observedRadios.empty(),"onboarding");
     valid(frame);
     check(s.reportsAfter.has_value() == (driver == "legacy" && type != 3),
-          "report request boundary");
+          "panel configuration boundary");
     require(s.phase==(type==3 ? "join" : type==5 ? "configure" : "change_state"),
             "valid onboarding failed");
   }
@@ -1247,6 +1255,24 @@ void dispatchTypes(const string &path, const string &driver) {
     const auto heard = row.heard;
     signal(25, 2);
     check(!row.radioPresence && row.heard == heard, "other radio renewed a binding");
+    if (unsolicited) {
+      // A panel can still send type 2 after a new Join with no reporting
+      // request. Without opt-in, never extend a multi-WLAN assignment.
+      check(s.panelReports == PanelReports::SingleWlan, "unrequested switch");
+      auto boundary = s.reportsAfter;
+      s.reportsAfter = owner;
+      signal(39);
+      check(!row.radioPresence, "earlier station generation");
+      s.reportsAfter = boundary;
+      s.confirmedWlans[added] = "Other";
+      signal(40);
+      check(!row.radioPresence, "ambiguous confirmed WLANs");
+      s.confirmedWlans.erase(added);
+      ap.managed.slots.insert(added);
+      signal(41);
+      check(!row.radioPresence, "ambiguous managed WLANs");
+      ap.managed.slots.erase(added);
+    }
     signal(26);
     if (driver == "legacy") {
       auto binding = ac.associations()["associations"].at(0);
@@ -1271,6 +1297,22 @@ void dispatchTypes(const string &path, const string &driver) {
       signal(30);
       check(row.signalAt > recent && row.generation == owner && ac.sequence == seq,
             "periodic presence lost");
+      if (unsolicited) {
+        // Advance report ages locally without waiting or changing the
+        // system clock. No second association or watch event is expected.
+        int nextSignal = 42;
+        for (int age : {179, 209, 239}) {
+          row.heard = nowSec() - age;
+          row.signalAt = nowSec() - 30;
+          ac.tick();
+          signal(nextSignal++);
+          auto active = ac.associations().at("associations").at(0);
+          check(active.at("age") >= age && active.at("radio_presence_age") < 5 &&
+                active.at("generation") == owner && active.at("slot") == first &&
+                reading().at("mapped") == true && ac.sequence == seq,
+                "single-WLAN binding expired or moved");
+        }
+      }
       row.signalAt = nowSec() - 120;
       signal(31);
       ac.tick();
@@ -1289,9 +1331,15 @@ void dispatchTypes(const string &path, const string &driver) {
       check(!row.confirmed() && ac.associations()["associations"].empty(),
             "radio observation revived a departure");
       joinAgain(36);
-      ac.cfg.legacyReportAPs.clear();
+      if (unsolicited) {
+        // A later generic discovery invalidates the exact panel match.
+        p.discover(ac,id,modelName);
+        p.drain(false);
+      } else {
+        ac.cfg.legacyReportAPs.clear();
+      }
       signal(37);
-      check(!row.radioPresence, "opt-out ignored");
+      check(!row.radioPresence, unsolicited ? "superseded profile" : "opt-out ignored");
     } else {
       check(!row.radioPresence && row.heard == heard && row.rssi == -48,
             "unexpected radio presence");
@@ -1309,7 +1357,7 @@ void dispatchTypes(const string &path, const string &driver) {
   send(msg(18,11));
   require(!s.last && s.q.empty() && ac.associations().at("associations").empty(),
           "valid reset failed");
-  cout << driver << " full control type dispatch passed" << endl;
+  cout << driver << (unsolicited ? " unsolicited reports" : "") << " full control type dispatch passed" << endl;
 }
 
 // Branch from the same crash snapshot with a newer external configuration.
@@ -1826,6 +1874,7 @@ int main(int argc, char **argv) {
       neighborBounds();
       triggerSources(path);
       for (auto driver : {"legacy","modern","probe"}) dispatchTypes(path,driver);
+      dispatchTypes(path,"legacy",true);
       for (bool modern : {false,true})
         for (unsigned code : {0u,3u}) retiredReply(path,modern,code);
       for (bool modern : {false,true}) fragmentedReport(path,modern);

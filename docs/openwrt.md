@@ -411,7 +411,7 @@ The controller list `legacy_report_aps` is empty by default. For an authorized t
 
 Loading the list sends no immediate command. Pipit checks it on the next Join under Legacy, together with the [exact live profile](protocol.md#legacy-association-reporting). Probe and Modern never request it. Removing the entry and reloading prevents further requests. The AP may retain the setting in RAM even after a controller rollback. Follow the [two-WLAN check](testing.md#two-wlan-association-check) and arrange a manual power cycle with the operator if recovery requires it.
 
-On this panel, **Clients → Details** shows the age of a radio report separately when it keeps a confirmed client visible. The WLAN comes from the last association. A radio report cannot identify a change between WLANs on the same band. Check the client itself if the network is in doubt.
+On this panel, **Clients → Details** shows the age of a radio report separately when it keeps a confirmed client visible. The WLAN comes from the last association. After a fresh Join without the option, Pipit can still use incoming signals to keep an independently reported association visible on a single confirmed managed WLAN. This sends no reporting request. A radio report cannot identify a change between WLANs on the same band. Check the client itself if the network is in doubt.
 
 ## Experimental client admission
 
