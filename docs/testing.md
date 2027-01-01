@@ -184,6 +184,17 @@ A timing pair needs one request with an Ethernet Calling-Station-Id, one reverse
 
 The signed gap in milliseconds is the first DHCP time minus the observed Access-Accept time. Negative means DHCP appeared earlier. beforeRequest is a subset of beforeAccept. Missing packets, independent DHCP renewals and unrelated RADIUS exchanges can invalidate a trial. The tool does not verify RADIUS authenticity or infer AP enforcement. No RADIUS server, admission hook, VLAN assignment or DHCP policy is enabled by this test.
 
+### Single-WLAN client check
+
+Use one isolated, adopted AP with a confirmed untagged test WLAN. Record the source revision, package revisions and which binary is running. For a temporary RAM build, compare its digest with the running executable and retain the installed binary and configuration checksums for rollback. Check the controller instance and AP session throughout each cycle. Stop if either changes, isolation is lost or another device appears.
+
+1. Verify the idle baseline. Connect only the authorized lab client. An unused router radio can act as the client using a temporary, unbridged station interface with no IP configuration. Keep its credentials on the test host. Check the client independently for association, negotiated security, band and exact test SSID.
+2. Compare the same client and AP privately in `pipit-ctl status`, `ubus call pipit status`, **Clients → Details** and **Overview**. Allow at least a minute for periodic reports. Pipe status to `node tools/lab.js snapshot` for an anonymous summary. An outer 51 sample can report a radio and a `slot_hint` while `mapped` remains false. Compare the suggested network against the independent client link. With two assigned WLANs the hint must disappear. Check `pipit-ctl associations` separately.
+3. Stop only the temporary client, remove its interface and temporary files, then watch for an explicit empty report or expiry. Compare `pipit-ctl events 64` and `ubus call pipit events '{"limit":64}'` using `node tools/lab.js journal`. Compare **Client events** and **Events → Refresh history**. Expect one sample per observation interval. Record `signal_ends` and `signal_expiries` separately from `departures`. A collection gap is inconclusive.
+4. Repeat once. After a RAM trial, restore the prior binary and LuCI assets, check their digests, confirm the saved configuration is intact and wait for the AP to rejoin. Restart clears the journal, so collect the results first.
+
+The loopback Legacy regression in `tests/native.js` covers the outer report, duplicates, malformed lists, two assignments and an existing binding. `make -j1 test-churn` covers the single assignment, missing prerequisites, expiry and Probe. `node tests/view.js build/pipit-ac` checks the display and the filtered event shortcut.
+
 ### LuCI discovery and list checks
 
 Run `node tests/view.js` for the [setup guide](openwrt.md#add-a-wired-ap-in-luci), Pending shortcut, filters, network help and read-only role. The mock exercises the status poll with synthetic APs. It cannot verify theme rendering or physical switch positions.

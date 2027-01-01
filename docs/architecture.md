@@ -43,6 +43,8 @@ The last accepted reload retains one ordered result per adopted AP, with step ki
 
 ## Station ownership
 
+A radio signal list can create a display row with `evidence: "sample"`, `element: 51`, a `reported_radio` and no slot, SSID, VLAN or generation. When the AP has a single confirmed, managed WLAN on the reported radio, status can include `slot_hint`. Resolve that hint against the same AP and snapshot only. Failed reloads, stale sessions, deferred changes and ambiguous assignments suppress it. The hint never enters the binding or admission paths.
+
 A join identifies an AP session, radio, slot and client MAC. The controller resolves the actual slot after profile merging. A move replaces the previous binding. A departure for another endpoint cannot retire it. Statistics and IP reports supply observations without independently establishing a binding.
 
 The associations method exposes the controller instance, session, generation, join time and resolved WLAN. Compare the instance before comparing generations. Joins observed before a confirmed configuration, samples, closed sessions and departed clients are excluded. Display history may still show clients during departure grace. The snapshot is not proof of client authorization or a synchronization barrier for DHCP.
@@ -80,6 +82,7 @@ Paged rows add a stable `code`, `category`, `severity` and journal `sequence` to
 
 - `controller`, `ap` and `wlan` cover reloads, operator actions, session and provisioning outcomes, schedules and `wlan.delete_unsaved`. A queued action does not establish device success.
 - `client.sample` records an initial observation. `client.report` lacks a confirmed mapping. `client.join` and `client.move` require a mapped association. A move can be a slot change on the same AP. It proves no 802.11k/v/r outcome. A refresh of the same binding adds no move.
+- `client.signal_end` closes a signal-only row after an explicit zero count from that AP and radio. `client.signal_expired` closes it after 120 seconds without a fresh observation. Both leave confirmed bindings alone. Neither records a departure.
 - `client.departure`, `client.expired`, `client.invalidated` and `client.unmapped` distinguish a reported leave from three local reasons for ending a binding. Display grace adds no second departure. `signal.weak` records entry into a warning condition.
 - `admission.allowed` and `admission.refused` describe controller decisions for decoded single-link requests on managed drivers. A refusal can reflect a temporary block, controller list, WLAN list or schedule. An approval does not prove connection, and a refusal does not establish an authentication failure. A cached retry adds a decision only if it changes. Aggregate statistics create no individual records.
 

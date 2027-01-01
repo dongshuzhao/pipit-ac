@@ -19,6 +19,39 @@ struct StationEvent {
 };
 
 struct EventBatch {
+  // Outer 51 is a radio RSSI list, distinct from vendor 51. It has
+  // neither a WLAN number nor an association or departure operation.
+  struct SignalList {
+    int radio = 0;
+    vector<pair<string, int>> rows;
+  };
+  vector<SignalList> signals;
+
+  bool radioSignals(const string &v, set<string> &seen) {
+    if (v.size() < 5 || !u(v, 0) || u(v, 0) > 31)
+      return false;
+    const auto count = wide(v, 1);
+    if (count > 1000 - seen.size() || v.size() != 5 + 7 * count)
+      return false;
+    const int radio = u(v, 0);
+    for (const auto &list : signals)
+      if (list.radio == radio)
+        return false;
+    SignalList list{radio, {}};
+    for (size_t pos = 5; pos < v.size(); pos += 7) {
+      const int signal = int8_t(v[pos + 6]);
+      if ((u(v, pos) & 1) || v.compare(pos, 6, string(6, 0)) == 0 ||
+          signal >= 0 || signal == -128)
+        return false;
+      string addr = mac(v.substr(pos, 6));
+      if (!seen.insert(addr).second)
+        return false;
+      list.rows.emplace_back(move(addr), signal);
+    }
+    signals.push_back(move(list));
+    return true;
+  }
+
   function<bool(const StationEvent &)> deny;
   unsigned declined = 0;
   vector<StationEvent> events;
@@ -218,7 +251,18 @@ struct EventBatch {
              const NeighborReports::SourceCheck &check = {}) : deny(move(blocked)) {
     const auto type = wide(m, 8);
     if (type != 9 && type != 13) return;
+    bool invalidSignals = false;
+    set<string> seenSignals;
     for (auto &[k, b] : fields(m, 16)) {
+      if (k == 51 && type == 9) {
+        // Never apply part of a malformed or ambiguous set of lists.
+        if (!invalidSignals && !radioSignals(b, seenSignals)) {
+          ++rejected;
+          signals.clear();
+          invalidSignals = true;
+        }
+        continue;
+      }
       if (k != 37 || b.size() < 10)
         continue;
       int p = num(b, 6);

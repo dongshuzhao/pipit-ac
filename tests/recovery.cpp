@@ -1193,11 +1193,38 @@ void dispatchTypes(const string &path, const string &driver) {
   check(quiet(p) && ac.clients.empty() && !s.started && s.q.empty(),"event");
   valid(msg(9,9));
   require(s.started && s.phase=="run","valid event failed");
+  auto signal = [&](int seq, int radio = 1, int type = 9) {
+    valid(msg(type, seq, tlv(51,byte1(radio)+word(1)+rawmac(client)+byte1(-54))));
+  };
+  signal(21);
+  check(ac.clients.empty(), "signal in Probe or before provisioning");
   if (driver!="probe") {
     Inventory inventory;
     expect(s,plan(driver=="modern",{"+"+first}));
     finish(ac,inventory);
+    signal(22, 1, 13);
+    check(ac.clients.empty(), "signal in echo");
+    signal(23);
+    auto reading = [&]() { return ac.status()["devices"][0]["stations"].at(0); };
+    auto sample = reading();
+    check(sample.at("slot_hint")==first && sample.at("ssid")=="" &&
+          sample.at("slot")=="" && sample.at("reported_radio")==1 &&
+          sample.at("rssi")==-54 && sample.at("mapped")==false &&
+          ac.associations().at("associations").empty(), "display hint");
+    auto confirmed = s.confirmedWlans;
+    s.confirmedWlans.clear();
+    check(!reading().contains("slot_hint"), "unconfirmed slot");
+    s.confirmedWlans = confirmed;
+    ac.configReload = {{"result","failed"}};
+    check(!reading().contains("slot_hint"), "failed reload");
+    ac.configReload = nullptr;
+    ac.clients.at(client).heard = nowSec() - 120;
+    ac.tick();
+    check(ac.clients.empty(), "stale signal");
+    signal(24, 2);
+    check(!reading().contains("slot_hint"), "wrong radio");
     valid(event);
+    check(!reading().contains("reported_radio"), "join supersedes signal");
     require(ac.associations().at("associations").size()==1,"missing live binding");
     ac.call({{"method","led"},{"identity",id},{"value","on"}});
     require(!s.q.empty(),"missing pending command");

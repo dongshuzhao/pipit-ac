@@ -360,6 +360,8 @@ The list uses the same status refresh as the pair review. A new snapshot replace
 
 ## Client movement
 
+**Signal only** means the AP reported a client on a radio without identifying its WLAN. **Inferred WLAN** shows the single confirmed assignment when it matches that radio. The hint is for display only. It cannot verify a join, VLAN, move or permission to use the network. Overview distinguishes inferred counts from confirmed assignments. Open **Clients → Details → Client events** to check observations. This shortcut reloads an older history when status has reported new events. Normal polling keeps the open history pinned.
+
 Under **Clients**, the AP name and SSID open the corresponding filtered lists when available. The first column shows the MAC address with an optional name below. A saved Pipit name takes priority. Otherwise LuCI looks up the MAC in OpenWrt host hints when permitted. A missing hint leaves the MAC alone. **Details → Rename** edits the saved name only. Clear it to use the hostname again.
 
 The **IP** column shows IPv4 and falls back to IPv6 when IPv4 is unavailable. Both addresses remain searchable and appear separately in **Details**. Secondary lines show the AP group, tagged VLAN, movement hint and link speed when available. Upload (↑) appears above download (↓) in Kbps. Choose **Details** for first-seen time, evidence, retry and loss rates, and the previous AP, band, slot and age of the most recent mapped endpoint change. The count covers consecutive known bindings. A departure, session loss or reconfiguration breaks continuity. A move can reflect an SSID change. The reports cannot establish that a fast roaming protocol was used.

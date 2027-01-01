@@ -20,7 +20,7 @@ public:
     WidthUnverified, ScheduleDeferred, ScheduleChanged, DeleteUnsaved,
     Reloaded, ReloadFailed, ClientName, Block, Unblock,
     Sample, Report, Join, Move, Departure, Expired, Invalidated, Unmapped,
-    Weak, Allowed, Refused, KindCount
+    Weak, Allowed, Refused, SignalEnd, SignalExpired, KindCount
   };
   enum Detail : uint8_t {
     None, Legacy, Modern, Probe, Provision, Indicator, Restart, Reset,
@@ -127,7 +127,9 @@ private:
     {"client.unmapped", "client", "Association no longer mapped", "info"},
     {"signal.weak", "signal", "Weak signal on ", "warning"},
     {"admission.allowed", "admission", "Admission allowed", "info"},
-    {"admission.refused", "admission", "Admission refused", "warning"}
+    {"admission.refused", "admission", "Admission refused", "warning"},
+    {"client.signal_end", "client", "AP reported no clients on this radio", "info"},
+    {"client.signal_expired", "client", "Signal observation expired", "info"}
   };
   static_assert(size(definitions) == KindCount);
   static constexpr const char *details[] = {
@@ -155,7 +157,8 @@ private:
     case Rejected: title += detail + " (" + to_string(e.value) + ")"; break;
     case BadResult: case Timeout: title += detail; break;
     case Sample: case Report: case Join: case Move:
-      title += ap + " " + e.service.text();
+      title += ap;
+      if (e.service.present) title += " " + e.service.text();
       break;
     case Weak: title += ap; break;
     default: break;

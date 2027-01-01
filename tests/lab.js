@@ -982,7 +982,8 @@ try {
   assert.equal(observer()({...state,journal:{...journal,oldest:1}}).journal,null);
   const page={...journal,snapshot:1028,instance:secret,next:secret,gap:true,lost:1,stale:false,
     events:['client.move','client.sample','admission.refused','signal.weak','ap.joined','wlan.delete_unsaved',
-      'controller.reload','client.join','client.departure','admission.allowed'].map((code,i)=>({
+      'controller.reload','client.join','client.departure','admission.allowed',
+      'client.signal_end','client.signal_expired'].map((code,i)=>({
         code,category:code.split('.')[0],sequence:1028-i,client:secret,ap:secret,identity:secret,
         title:secret,time:123,previous_ap:secret,reason:secret,slot:secret}))};
   const readPage=(data,ok=true)=>{
@@ -991,9 +992,9 @@ try {
     return JSON.parse(r.stdout);
   };
   assert.deepEqual(readPage(page),{status:'decoded',capacity:1024,retained:1024,evicted:5,
-    returned:10,more:true,stale:false,gap:true,lost:1,
-    categories:{controller:1,ap:1,wlan:1,client:4,signal:1,admission:2},
-    counts:{joins:1,moves:1,departures:1,samples:1,allowed:1,refused:1}});
+    returned:12,more:true,stale:false,gap:true,lost:1,
+    categories:{controller:1,ap:1,wlan:1,client:6,signal:1,admission:2},
+    counts:{joins:1,moves:1,departures:1,samples:1,signal_ends:1,signal_expiries:1,allowed:1,refused:1}});
   assert(readPage({...page,events:[],snapshot:0,next:'',gap:false,lost:0,stale:true}).stale);
   assert.equal(readPage({...page,events:[],next:''}).lost,1);
   assert.equal(readPage({...page,events:[{...page.events[0],sequence:6}],next:''}).more,false);
@@ -1051,6 +1052,13 @@ try {
   assert.equal(snapshotDevice.reconciliation[1].action,null);
   assert.deepEqual(snapshotDevice.power_levels,[6,null]);
   assert.equal(snapshotDevice.stations[0].signal_age,7);
+  const radioSample=(radio,hint)=>observer()({...state,devices:[{...state.devices[0],stations:[{
+    element:51,mac:secret,ssid:secret,name:secret,evidence:'sample',slot:'',mapped:false,
+    reported_radio:radio,slot_hint:hint}]}]}).devices[0].stations[0];
+  const seen=radioSample(1,'radio1_wlan1');
+  assert.deepEqual([seen.reported_radio,seen.slot_hint,seen.slot,seen.mapped],[1,'radio1_wlan1',null,false]);
+  assert.equal(radioSample(2,'radio1_wlan1').slot_hint,null);
+  assert(!JSON.stringify([seen,radioSample(secret,secret)]).includes(secret));
   assert.deepEqual(snapshotDevice.channel_checks,[{radio:1,match:false}]);
   assert.deepEqual(snapshotDevice.scheduled_off,['radio1_wlan1',null]);
   assert.equal(snapshotDevice.schedule_deferred,true);

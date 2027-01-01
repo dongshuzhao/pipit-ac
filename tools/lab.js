@@ -247,9 +247,10 @@ function journalPage(input) {
     return bad;
   }
   const categories={controller:0,ap:0,wlan:0,client:0,signal:0,admission:0};
-  const counts={joins:0,moves:0,departures:0,samples:0,allowed:0,refused:0};
+  const counts={joins:0,moves:0,departures:0,samples:0,signal_ends:0,signal_expiries:0,allowed:0,refused:0};
   const selected=new Map([['client.join','joins'],['client.move','moves'],
     ['client.departure','departures'],['client.sample','samples'],
+    ['client.signal_end','signal_ends'],['client.signal_expired','signal_expiries'],
     ['admission.allowed','allowed'],['admission.refused','refused']]);
   let previous;
   for (const e of p.events) {
@@ -424,6 +425,9 @@ function observer() {
           signal_age: number(c.signal_age), moves: number(c.movement?.count), previous_slot: slot(c.movement?.slot),
           last_move: lastMove(d,c), alternative_slot: slot(c.alternative_slot),
           client: alias(clients, c.mac), slot: slot(c.slot), mapped: c.mapped === true,
+          ...(c.element===51 && c.evidence==='sample' && c.mapped===false && !c.slot ?
+            {reported_radio:pick(c.reported_radio,[1,2]),
+             slot_hint:slot(c.slot_hint)?.[5]===String(pick(c.reported_radio,[1,2])) ? slot(c.slot_hint) : null} : {}),
           evidence: pick(c.evidence, ['join','sample','left'])
         }))
       })),

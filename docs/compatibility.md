@@ -23,9 +23,9 @@ Each row records one TP-Link hardware revision and firmware image. Build and rel
 
 One operator-confirmed TL-AP306I-PoE V3.0 running **1.0.9 Build 20200812 Rel.2603** sent repeated discovery requests without a text model or element 81. The WTP Board Data vendor was `0x12345678`. Subelement 0 carried the four-byte network-order WTP model number `0x2a126218`. This is separate from AP database ID 50732547. No other mapping for this number is documented here. It may be shared, and repeated requests from one unit are only one observation.
 
-Pipit requires a single matching board and model field, a single descriptor with the exact hardware and firmware, and the observed vendor subtypes 0 and 26. It leaves `model` empty and adds `discovery_model_hint` for display. The AP list labels the inference and supports searching for AP306I. Probe adoption saves that discovery snapshot. A subsequent accepted discovery replaces it. Reported model text takes precedence. Missing or conflicting evidence cannot generate a hint.
+Pipit requires a single matching board and model field, a single descriptor with the exact hardware and firmware, and the observed vendor subtypes 0 and 26. It leaves `model` empty and adds `discovery_model_hint` for display. LuCI shows the plain model name and matching icon, supports searching for AP306I and identifies the source under **Details → Overview → Model source**. Probe adoption saves that discovery snapshot. A subsequent accepted discovery replaces it. Reported model text takes precedence. Missing or conflicting evidence cannot generate a hint.
 
-The hint blocks Modern like the reported AP306I name. It confers no capability, hardware reference, port count or driver approval. The firmware row above covers a different build. The 1.0.9 Probe attempt encountered a DTLS version mismatch. Join and provisioning remain unverified.
+The hint blocks Modern like the reported AP306I name. It confers no capability, hardware reference, port count or driver approval. The firmware row above covers a different build. The initial 1.0.9 Probe attempt encountered a DTLS version mismatch and provided no Join or provisioning evidence. Check [client observations](testing.md#single-wlan-client-check) separately from AP discovery and provisioning.
 
 ### Passive transport observations
 

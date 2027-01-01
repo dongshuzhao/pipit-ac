@@ -31,6 +31,8 @@ const titles = {
 	'controller.reload':_('Configuration reloaded'), 'controller.reload_failed':_('Configuration reload failed'),
 	'client.name':_('Client name changed'), 'client.block':_('Temporary block set'),
 	'client.unblock':_('Temporary block removed'), 'client.sample':_('Client observed'),
+	'client.signal_end':_('AP reported no clients on this radio'),
+	'client.signal_expired':_('Signal observation expired'),
 	'client.report':_('Association reported without a confirmed mapping'),
 	'client.join':_('Client joined'), 'client.departure':_('Client left'),
 	'client.expired':_('Association expired'), 'client.invalidated':_('Association invalidated'),

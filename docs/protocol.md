@@ -127,6 +127,10 @@ The one-byte global MLO switch (182) and per-service extension (192) have differ
 
 ### Radio and station statistics
 
+**Outer element 51.** The TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n station RSSI parser reads a radio byte, a big-endian 32-bit count and seven bytes per station (six address bytes and signed RSSI). Its event handler updates RSSI. This format contains no WLAN ID. Keep it separate from vendor subtype 51 and the station information list in outer 52.
+
+Pipit accepts this observation in a type 9 event after managed provisioning. It requires exact lengths, radio IDs 1–31, distinct radios, at most 1,000 distinct unicast stations across the event and RSSI from −127 to −1 dBm. An ambiguous or malformed list discards the event's entire set of radio lists. The generic event reply is unchanged. A missing row in a nonempty list cannot establish departure. An explicit empty list removes only signal observations on that AP and radio. See [station ownership](architecture.md#station-ownership).
+
 Type 84 uses a packed 42-byte header, followed by 32 bytes per radio and 28 per WLAN. This layout was cross-checked against the 7AP writer and R5010 controller reader. At offsets 0, 1 and 2 are the radio, WLAN and CPU counts. Multi-byte fields are big-endian. Association success, failure, authentication failure and DHCP failure increments start at offsets 14, 18, 22 and 30.
 
 Both records start with radio ID followed by channel or WLAN ID. Byte 9 of a radio is load. Bytes 8–9 of a WLAN are client count. Retry and loss percentages occupy bytes 10–11 and upstream and downstream rates in Kbps start at 12 and 16. Ignore the WLAN BSSID. Reject incorrect lengths, duplicate record IDs and counts over 8 radios, 64 WLANs or 8 CPUs. Out-of-range percentages are unknown. Keep only the last accepted full sample in the session and omit it from status after 120 seconds. AP history retains separate rate sums. The reconciliation table compares numeric IDs with configured slots for inspection only. A missing report never proves removal. Measurements never establish ownership, configuration success or a slot mapping.

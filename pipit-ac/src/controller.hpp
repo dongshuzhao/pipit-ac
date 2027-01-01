@@ -119,7 +119,7 @@ struct AP : APSettings {
 struct Client {
   string owner, ip, ip6, service;
   uint64_t generation = 0;
-  int codec = 0;
+  int codec = 0, sampleRadio = 0;
   bool reassociated = false, mapped = false;
   int64_t joinedMs = 0;
   J rssi, metrics;
@@ -423,7 +423,8 @@ struct Controller {
     }
   }
   void checkWlans(RoamingPreflight &check, int device, const AP &a, long sampled,
-                  const Nets &nets, bool layoutChanged, const J &off) const {
+                  const Nets &nets, bool layoutChanged, const J &off,
+                  string &soleWlan) const {
     if (cfg.discoveryOnly || !a.adopted || !a.online()) return;
     if (a.driver == "probe") return check.block(device, "probe");
     const auto &s = *a.session;
@@ -449,8 +450,13 @@ struct Controller {
       if (!a.managed.slots.count(slot) || applied == s.confirmedWlans.end() ||
           applied->second != net.at("ssid"))
         check.block(device, "unconfirmed", slot);
-      else
+      else {
         check.add(device, slot, net);
+        // Display hint only. A radio signal list contains no WLAN ID.
+        if (nets.size() == 1 && a.managed.slots.size() == 1 &&
+            s.confirmedWlans.size() == 1 && off.empty())
+          soleWlan = slot;
+      }
     }
   }
   J status(string *line = nullptr, size_t limit = 0, time_t wall = time(nullptr)) {
@@ -583,8 +589,9 @@ struct Controller {
         if (!rule->window.open(current))
           d["scheduled_off"].push_back(key);
       d["schedule_deferred"] = a.scheduleRetry != 0;
+      string soleWlan;
       checkWlans(roaming, device, a, sampled, nets, deferred && nets != desired,
-                 d.at("scheduled_off"));
+                 d.at("scheduled_off"), soleWlan);
       ++device;
       if (a.session && !a.session->provisionFailure.is_null() && a.driver != "probe") {
         J restore = J::array(), remove = J::array();
@@ -705,6 +712,11 @@ struct Controller {
         sta["vlan"] = net != nets.end() ? net->second.at("vlan") : J(nullptr);
         sta["slot"] = c.service;
         sta["ssid"] = net != nets.end() ? val(net->second, "ssid") : "";
+        if (c.sampleRadio) {
+          sta["reported_radio"] = c.sampleRadio;
+          if (!soleWlan.empty() && soleWlan[5] - '0' == c.sampleRadio)
+            sta["slot_hint"] = soleWlan;
+        }
         sta["signal_age"] = c.signalAt ? J(sampled - c.signalAt) : J(nullptr);
         sta["rssi"] = c.rssi;
         if (c.moves)
@@ -1254,6 +1266,23 @@ struct Controller {
         retire(addr, c, Log::Invalidated);
       }
   }
+  // A radio-only observation cannot refresh a binding, displace a slot
+  // report, decide admission or cause a move. A zero count ends only
+  // these observations. Nonempty lists may be partial.
+  void observeSignals(const string &id, const EventBatch::SignalList &list) {
+    if (list.rows.empty()) {
+      for (auto it = clients.begin(); it != clients.end();) {
+        auto &c = it->second;
+        if (c.owner == id && c.sampleRadio == list.radio && c.heard) {
+          journal.add(Log::SignalEnd, id, it->first);
+          it = clients.erase(it);
+        } else ++it;
+      }
+      return;
+    }
+    for (const auto &[addr, signal] : list.rows)
+      station(id, {Evidence::Sample, addr, list.radio, 0, signal, "", 51});
+  }
   void station(const string &id, const StationEvent &e) {
     if (e.kind == Evidence::MultiLink) {
       aps.at(id).session->observeRequest(e.multiLink);
@@ -1269,7 +1298,8 @@ struct Controller {
       }
       return;
     }
-    const auto service = slot(e.radio, e.network);
+    const int sampleRadio = e.kind == Evidence::Sample && e.codec == 51 ? e.radio : 0;
+    const auto service = sampleRadio ? string() : slot(e.radio, e.network);
     if (e.kind == Evidence::Leave) {
       if (it != clients.end() && it->second.owner == id &&
           it->second.service == service && !it->second.left) {
@@ -1296,10 +1326,12 @@ struct Controller {
       clients.erase(victim);
     }
     auto &c = clients[addr];
-    bool moved = c.owner != id || c.service != service;
+    bool moved = c.owner != id || c.service != service || sampleRadio != c.sampleRadio;
     bool joining = e.kind == Evidence::Join;
-    if (!joining && ((c.heard && moved) ||
-                     (c.left && (c.heard || nowSec() - c.left < 120))))
+    const bool stronger = c.sampleRadio && !sampleRadio && c.owner == id &&
+                          c.sampleRadio == e.radio;
+    if (!joining && ((c.heard && moved && !stronger) ||
+                     (c.left && !c.sampleRadio && (c.heard || nowSec() - c.left < 120))))
       return;
     const bool wasActive = c.confirmed();
     const auto previous = c.generation;
@@ -1341,6 +1373,7 @@ struct Controller {
       c.owner = id;
       c.service = service;
       c.codec = e.codec;
+      c.sampleRadio = sampleRadio;
     }
     if (joining) {
       c.generation = ++generation;
@@ -1549,6 +1582,9 @@ struct Controller {
     string out = batch.reply(x, a.driver == "modern");
     for (auto &e : batch.events)
       station(id, e);
+    if (s.started && s.configured && a.driver != "probe")
+      for (const auto &list : batch.signals)
+        observeSignals(id, list);
     s.sendControl(out);
     s.remember(m, out, move(decisions), generation);
     if (!s.started) {
@@ -1753,6 +1789,11 @@ struct Controller {
     for (auto it = clients.begin(); it != clients.end();) {
       auto &c = it->second;
       if (c.heard && !c.left && now - c.heard >= 120) {
+        if (c.sampleRadio) {
+          journal.add(Log::SignalExpired, c.owner, it->first);
+          it = clients.erase(it);
+          continue;
+        }
         c.left = c.heard + 120;
         retire(it->first, c, Log::Expired);
       }

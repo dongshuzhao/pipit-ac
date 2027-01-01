@@ -1494,6 +1494,48 @@ async function exercise(){
   assert.equal((await device()).networks.length,2);
   config(rows);
  }
+ // Radio RSSI lists are outer 51, not vendor 51. Two confirmed WLANs
+ // share radio 1 here, so even a matching client has no slot hint.
+ const radioList=async (body,extra='',seq=sequence++)=>{
+  const field=hex=>discoveryElement(51,Buffer.from(hex,'hex'));
+  const frame=Buffer.concat([Buffer.from('00104300000000000000000900000000','hex'),
+   field(body),...(extra?[field(extra)]:[])]);
+  frame.writeUInt16BE(frame.length-13,13);
+  frame[12]=seq;
+  tls.stdin.write(frame);
+  const reply=await take();
+  assert.equal(reply[11],10);
+  assert.equal(reply[12],seq);
+  assert.equal(reply.length,24); // Generic event ACK only
+ };
+ if(driver==='legacy'){
+  const sample='01000000010200000000f9ca',empty='0100000000';
+  const before=await device(), seq=sequence++;
+  assert.equal(before.networks.length,2);
+  await radioList(sample,'',seq);
+  await radioList(sample,'',seq);
+  const [seen]=(await device()).stations;
+  assert.deepEqual([seen.evidence,seen.element,seen.reported_radio,seen.rssi,seen.slot,
+   seen.slot_hint,seen.ssid,seen.vlan,seen.generation,seen.mapped],
+   ['sample',51,1,-54,'',undefined,'',null,0,false]);
+  assert.equal((await recent('client.sample')).filter(e=>e.client===seen.mac).length,1);
+  const bad=[sample+'00',sample.slice(0,-2),'01ffffffff',empty+sample,
+   '01000000020200000000f9ca0200000000f9cb','0100000001010000000001ca',
+   '0100000001000000000000ca','01000000010200000000f900'];
+  for(const body of bad)await radioList(body);
+  await radioList(empty,sample);
+  await radioList(empty,'01');
+  await radioList('0200000000');
+  const unchanged=await device();
+  assert.equal(unchanged.rejected,before.rejected+bad.length+2);
+  assert.equal(unchanged.stations.length,1);
+  assert.equal(unchanged.stations[0].rssi,-54);
+  assert.equal((await call('associations')).associations.length,0);
+  await radioList(empty);
+  assert.equal((await device()).stations.length,0);
+  assert.equal((await recent('client.signal_end'))[0].client,seen.mac);
+  assert(!(await recent('client.departure')).some(e=>e.client===seen.mac));
+ }
  tls.stdin.write(Buffer.from('001043000000000000000009070021000025001a123456780002000200100101020000000003ffffffb000000000','hex'));
  const firstJoin=await take();
  assert.equal(firstJoin.toString('hex'),'00104300000000000000000a0700290000210004000000000025001a1234567800040004001001010200000000030000000000000000');
@@ -1501,6 +1543,13 @@ async function exercise(){
  const station=(await call('status')).devices[0].stations[0];
  const live=await expectEvent('join');
  assert.equal(live.generation,station.generation);
+ if(driver==='legacy'){
+  await radioList('0100000001020000000003d0');
+  await radioList('0100000000');
+  const [bound]=(await device()).stations;
+  assert.deepEqual([bound.mapped,bound.generation,bound.rssi,bound.slot],
+   [true,live.generation,station.rssi,station.slot]);
+ }
  // A different message type ending in 18 cannot reset this live AP.
  tls.stdin.write(Buffer.from('00104300000000000100001205000300','hex'));
  udp.send(staleHello,5246,host);

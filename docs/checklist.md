@@ -73,6 +73,8 @@ For AP306I V3 use Legacy, radio 1, slot 1, 2.4 GHz, WPA2-PSK/AES and VLAN 0. Mod
 
 ### Station tracking
 
+Before S01, run the [single-WLAN client check](testing.md#single-wlan-client-check) twice. Record link, AP observation, WLAN inference, confirmed binding and disappearance separately. A signal-only row or its removal cannot pass S01–S05.
+
 | ID | Action | Expected observation and measurement | Result / evidence |
 | --- | --- | --- | --- |
 | S01 | Add B on radio 1 slot 2, keeping A. Reconnect C1 to A after provisioning. | Both WLANs available. Exactly one active C1 binding to A, mapped join on slot 1. An IP or statistics sample alone is insufficient. | U |

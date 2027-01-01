@@ -2791,8 +2791,93 @@ async function testRoaming(monitor) {
 	await testAPGroups();
 	await testBatchReview();
 	await testHostHints();
+	await testRadioSamples();
 	console.log('LuCI mock render and actions passed');
 })();
+
+async function testRadioSamples() {
+	const mac='02:00:00:00:00:77', slot='radio1_wlan1', ssid='Lab signal';
+	const client={mac,element:51,evidence:'sample',mapped:false,generation:0,rssi:-57,
+		reported_radio:1,signal_age:0,age:0,slot:'',ssid:'',vlan:null,slot_hint:slot};
+	const ap={...data.devices[0],identity:'AP1',driver:'legacy',connected:true,configured:true,
+		status:'adopted',provision_status:'confirmed',networks:[{slot,ssid,vlan:0}],
+		radios:[{radio:1,limit:16}],stations:[]};
+	const state=rows=>{
+		const newest=rows.length, instance='sample', journal={capacity:1024,retained:newest,
+			evicted:0,newest,oldest:newest?1:0};
+		eventRequest=()=>({...journal,instance,snapshot:newest,next:'',stale:false,lost:0,gap:false,
+			events:rows.map((code,i)=>({code,sequence:i+1,category:'client',severity:'info',title:code,
+				time:100+i,identity:mac,ap:ap.identity,client:mac})).reverse()});
+		statusOverride={instance,journal,devices:[ap],events:[],discovery_only:false};
+	};
+	const initial=[actionCalls,saves,applies];
+	admin=false;
+	state([]);
+	const tree=await view.render(), poll=polls.at(-1);
+	const find=id=>[...tree.walk()].find(n=>n.id==='pipit-'+id);
+	const tab=key=>find('tab-'+key).click(), panel=key=>find('panel-'+key);
+	const clients=panel('clients'), log=panel('events'), overview=panel('overview');
+	const flush=()=>new Promise(resolve=>setImmediate(resolve));
+	tab('events'); await flush();
+	assert.match(log.textContent,/No events recorded yet/);
+	const reads=eventCalls.length;
+	ap.stations=[client];
+	state(['client.sample']);
+	await poll.fn();
+	assert.equal(eventCalls.length,reads);
+	assert.match(log.textContent,/New events are available/);
+	assert.match(overview.querySelector('.pipit-station').textContent,/Inferred WLAN/);
+	assert.match(overview.textContent,/1 inferred/);
+	assert.equal(overview.querySelectorAll('.pipit-active').length,0);
+	assert.match(panel('aps').textContent,/1 \/ 16/);
+	tab('clients');
+	assert.match(clients.textContent,/Lab signalInferred WLAN2.4 GHz/);
+	assert(!clients.button(ssid));
+	clients.button('Details').click();
+	assert.match(modal.textContent,/association is unconfirmed/);
+	assert(!modal.button('Rename'));
+	modal.button('Client events').click(); await flush();
+	assert.equal(eventCalls.length,reads+1);
+	assert.match(log.textContent,/Client observed/);
+	assert(!log.textContent.includes('Client joined'));
+	for (const change of [{slot_hint:undefined},{reported_radio:2}]) {
+		ap.stations=[{...client,...change}];
+		await poll.fn();
+		assert.match(clients.textContent,/Signal only/);
+		assert(!clients.textContent.includes(ssid));
+		assert.match(overview.textContent,/Unknown network/);
+	}
+	ap.stations=[client];
+	ap.networks.push({slot:'radio1_wlan2',ssid:'Another'});
+	await poll.fn();
+	assert(!clients.textContent.includes(ssid));
+	ap.networks.pop();
+	for (const lang of ['zh_Hans','zh_Hant']) {
+		const po=fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
+		dialogLanguage=new Map([...po.matchAll(/^msgid "(.+)"\nmsgstr "(.+)"$/gm)].map(m=>[m[1],m[2]]));
+		const tr=key=>dialogLanguage.get(key);
+		const translated=await view.render();
+		const pane=[...translated.walk()].find(n=>n.id==='pipit-panel-clients');
+		assert(pane.textContent.includes(tr('Inferred WLAN')));
+		pane.button(tr('Details')).click();
+		assert(modal.textContent.includes(tr('The AP reported a signal on this radio. Pipit suggests the only configured WLAN. The association is unconfirmed.')));
+		modal.button(tr('Close')).click();
+		const history=new Function('baseclass','_',fs.readFileSync(resourceRoot+'pipit/journal.js','utf8'))({extend:v=>v},tr);
+		for (const code of ['client.sample','client.signal_end','client.signal_expired'])
+			assert(history.title({code}));
+		dialogLanguage.clear();
+	}
+	ap.stations=[];
+	state(['client.sample','client.signal_end']);
+	await poll.fn();
+	assert(!overview.querySelector('.pipit-station'));
+	assert.match(clients.textContent,/No clients reported yet/);
+	await log.button('Refresh history').click();
+	assert.match(log.textContent,/no clients on this radio/);
+	log.button('Details').click();
+	assert.match(modal.textContent,/No client departure was confirmed/);
+	assert.deepEqual([actionCalls,saves,applies],initial);
+}
 
 async function testHostHints() {
 	admin=false;
@@ -3388,11 +3473,20 @@ async function testAPSetup() {
 			firmware:'1.0.9 Build 20200812 Rel.2603',discovery_model_hint:'TL-AP306I-PoE'};
 		await poll(status([panelAP]));
 		search.value='ap306i'; search.oninput();
-		assert.match(list.querySelector('tbody').textContent,/TL-AP306I-PoE .*Inferred from discovery profile/);
-		assert([...list.walk()].some(n=>n.class==='pipit-ap-icon pipit-ap-icon-generic'));
+		function checkModel(node) {
+			assert(node.textContent.includes('TL-AP306I-PoE'));
+			assert(!node.textContent.includes('(?)'));
+			assert(!node.textContent.includes('Inferred from discovery profile'));
+		}
+		checkModel(list.querySelector('tbody'));
+		const checkPanelIcon=node=>assert([...node.walk()].some(n=>n.class==='pipit-ap-icon' && n.style?.includes('wall-two.svg')));
+		checkPanelIcon(list);
 		list.button('Details').click();
 		await new Promise(resolve=>setImmediate(resolve));
+		checkModel(modal.querySelector('.pipit-device-header'));
+		assert(modal.textContent.includes('Model source'));
 		assert(modal.textContent.includes('Inferred from discovery profile'));
+		checkPanelIcon(modal);
 		assert(!modal.textContent.includes('Hardware reference'));
 		modal.button('Close').click();
 		if (admin) {
@@ -3403,13 +3497,21 @@ async function testAPSetup() {
 			modal.button('Close').click();
 		}
 		await poll(status([{...panelAP,status:'adopted',name:'Hall'}]));
-		assert(home.querySelector('.pipit-topology').textContent.includes('Inferred from discovery profile'));
+		checkModel(home.querySelector('.pipit-topology'));
 		filter.value=''; filter.onchange();
-		assert(rows()[0].textContent.includes('Inferred from discovery profile'));
+		checkModel(rows()[0]);
+		await new Promise(resolve=>setImmediate(resolve));
+		checkPanelIcon(home.querySelector('.pipit-topology'));
 		search.value=''; search.oninput();
-		for (const change of [{firmware:'other'},{hardware:'2.0'},{model:'TL-Other'},{discovery_model_hint:'unknown'}]) {
+		for (const change of [{firmware:'other'},{hardware:'2.0'},{model:'TL-Other'},{model:'TL-AP306I-PoE'},{discovery_model_hint:'unknown'}]) {
 			await poll(status([{...panelAP,...change}]));
 			assert.equal(list.querySelector('.pipit-ap-model').textContent,change.model || 'Unknown');
+			if (change.model==='TL-AP306I-PoE') {
+				list.button('Details').click();
+				assert(!modal.textContent.includes('Model source'));
+				modal.button('Close').click();
+			}
+			if (!change.model) assert([...list.walk()].some(n=>n.class==='pipit-ap-icon pipit-ap-icon-generic'));
 		}
 		filter.value='pending'; filter.onchange();
 		// Keep an unrelated filter, search, pagination and native tab badge

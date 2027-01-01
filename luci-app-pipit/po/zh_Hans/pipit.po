@@ -111,6 +111,9 @@ msgstr "该射频上报不支持 WPA3"
 msgid "Model"
 msgstr "型号"
 
+msgid "Model source"
+msgstr "型号来源"
+
 msgid "Inferred from discovery profile"
 msgstr "根据发现信息匹配推断"
 
@@ -2826,3 +2829,27 @@ msgstr "截至 %s"
 
 msgid "The controller restarted. Reopen Activity to select an hour from the new session."
 msgstr "控制器已重启。请重新打开“活动”以选择本次运行中的时段。"
+
+msgid "%d inferred"
+msgstr "推测有 %d 台"
+
+msgid "Inferred WLAN"
+msgstr "推测的无线网络"
+
+msgid "Signal only"
+msgstr "仅有信号报告"
+
+msgid "The AP reported a signal on this radio. Pipit suggests the only configured WLAN. The association is unconfirmed."
+msgstr "AP 在此频段上报了信号。Pipit 据此推测客户端使用的是唯一已配置的无线网络。尚未确认关联。"
+
+msgid "The AP reported a signal on this radio. The WLAN and association are unknown."
+msgstr "AP 在此频段上报了信号。无线网络和关联状态未知。"
+
+msgid "AP reported no clients on this radio"
+msgstr "AP 报告此频段没有客户端"
+
+msgid "Signal observation expired"
+msgstr "信号观测已过期"
+
+msgid "Pipit stopped showing a signal observation. No client departure was confirmed."
+msgstr "Pipit 已停止显示这条信号观测记录。尚未确认客户端断开。"
