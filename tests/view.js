@@ -3471,8 +3471,12 @@ async function testAPSetup() {
 		// A hint is searchable but cannot grant catalog support or Modern.
 		const panelAP={...peers[0],model:'',driver:'probe',hardware:'3.0',
 			firmware:'1.0.9 Build 20200812 Rel.2603',discovery_model_hint:'TL-AP306I-PoE'};
-		await poll(status([panelAP]));
-		search.value='ap306i'; search.oninput();
+		const automatic={...panelAP,identity:'02:00:00:00:00:fe',name:'TL-AP306I-PoE-00FE',name_automatic:true};
+		await poll(status([automatic,{...automatic,identity:'02:00:00:00:00:aa',name:'TL-AP306I-PoE-00AA'}]));
+		search.value='ap306i-poe-00fe'; search.oninput();
+		assert.equal(rows().length,1);
+		assert(rows()[0].textContent.includes(automatic.name));
+		assert(rows()[0].textContent.includes(automatic.identity));
 		function checkModel(node) {
 			assert(node.textContent.includes('TL-AP306I-PoE'));
 			assert(!node.textContent.includes('(?)'));
@@ -3484,6 +3488,8 @@ async function testAPSetup() {
 		list.button('Details').click();
 		await new Promise(resolve=>setImmediate(resolve));
 		checkModel(modal.querySelector('.pipit-device-header'));
+		assert.equal(modal.querySelector('.pipit-device-header').textContent.split('TL-AP306I-PoE').length,2);
+		assert(modal.querySelector('.pipit-device-header').textContent.includes(automatic.name));
 		assert(modal.textContent.includes('Model source'));
 		assert(modal.textContent.includes('Inferred from discovery profile'));
 		checkPanelIcon(modal);
@@ -3496,9 +3502,23 @@ async function testAPSetup() {
 			assert.deepEqual(mode.children.map(n=>n.value),['probe','legacy']);
 			modal.button('Close').click();
 		}
-		await poll(status([{...panelAP,status:'adopted',name:'Hall'}]));
-		checkModel(home.querySelector('.pipit-topology'));
 		filter.value=''; filter.onchange();
+		await poll(status([{...automatic,status:'adopted'}]));
+		assert(home.querySelector('.pipit-topology').textContent.includes(automatic.name));
+		if (admin) {
+			list.button('Manage').click();
+			const alias=[...modal.walk()].find(n=>n.id==='pipit-field-alias');
+			assert.equal(alias.value,'');
+			assert.equal(alias.placeholder,automatic.name);
+			assert(modal.textContent.includes('Leave blank to use the model'));
+			modal.button('Close').click();
+		}
+		else assert(![...list.walk()].some(n=>n.tagName==='BUTTON' && n.textContent==='Manage'));
+		search.value='ap306i';search.oninput();
+		await poll(status([{...automatic,status:'adopted',name:'Hall',name_automatic:false}]));
+		assert(home.querySelector('.pipit-topology').textContent.includes('Hall'));
+		assert(!home.querySelector('.pipit-topology').textContent.includes(automatic.name));
+		checkModel(home.querySelector('.pipit-topology'));
 		checkModel(rows()[0]);
 		await new Promise(resolve=>setImmediate(resolve));
 		checkPanelIcon(home.querySelector('.pipit-topology'));

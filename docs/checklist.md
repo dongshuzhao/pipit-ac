@@ -50,7 +50,7 @@ Fill this in last. Apply the [five stage definitions](compatibility.md#recording
 
 ### Discovery and Probe
 
-For D01–D02, [check the setup guide and Pending prompt](testing.md#luci-discovery-and-list-checks). Keep adoption separate until J01.
+For D01–D02, [check the setup guide and Pending prompt](testing.md#luci-discovery-and-list-checks). Compare the [automatic name](openwrt.md#ap-names) privately against the model and MAC suffix. Keep adoption separate until J01.
 
 | ID | Action | Expected observation and measurement | Result / evidence |
 | --- | --- | --- | --- |

@@ -477,6 +477,8 @@ async function exercise(){
  assert.equal(checked.counters.discovery_requests,priorRequests);
  assert.equal(checked.devices.length,1);
  const discovered=await device();
+ assert.equal(discovered.name,discovered.model+'-0001');
+ assert.equal(discovered.name_automatic,true);
  assert.equal(discovered.hardware,'3.2');
  assert.equal(discovered.source_ip,host);
  assert.equal((await call('status')).ipv6,ipv6);
@@ -503,6 +505,9 @@ async function exercise(){
  if(driver==='probe'){
   const match=await pendingPanel();
   assert.equal(match.model,'');
+  assert.equal(match.name,'TL-AP306I-PoE-0001');
+  assert.equal(match.name_automatic,true);
+  assert(!JSON.stringify(require('../tools/lab').observer()(await call('status'))).includes(match.name));
   assert.equal(match.discovery_model_hint,panelName);
   assert.equal(match.hardware,'3.0');
   assert.equal(match.firmware,'1.0.9 Build 20200812 Rel.2603');
@@ -510,6 +515,9 @@ async function exercise(){
   assert.equal(match.ethernet_ports.count,null);
   assert((await call('adopt','modern')).error);
   assert((await call('preview','modern')).error);
+  const longModel='TL-'+'界'.repeat(42);
+  assert.equal((await pendingPanel({text:longModel})).name,longModel+'-0001');
+  assert.equal((await pendingPanel({text:longModel+'a'})).name,'AP-0001');
   const field=(k,b)=>Buffer.concat([Buffer.alloc(4),discoveryElement(k,b)]);
   const otherBuild=Buffer.from(panel.build);otherBuild[13]++;
   for(const opts of [{vendor:number32(1)},{code:number32(50732547)},{code:Buffer.alloc(3)},
@@ -522,6 +530,7 @@ async function exercise(){
    const ap=await pendingPanel(opts);
    assert.equal(ap.discovery_model_hint,undefined);
    assert.equal(ap.model,opts.text||'');
+   assert.equal(ap.name,(opts.text||'AP')+'-0001');
   }
  }
  const portProfiles=[
@@ -655,6 +664,8 @@ async function exercise(){
  if(driver==='probe'){
   assert.equal((await device()).discovery_model_hint,panelName);
   assert.equal(JSON.parse(readState()).devices[id].info.discovery_model_hint,panelName);
+  assert.equal(JSON.parse(readState()).devices[id].name,'');
+  assert.equal((await device()).name,panelName+'-0001');
   assert((await call('driver','modern')).error);
  }
  const offline=await request({method:'activity',identity:id});
@@ -680,6 +691,14 @@ async function exercise(){
  await delay(250);assert.equal(responses,1);
  assert((await call('firmware')).error);
  await failedWrites([['rename','Draft'],['forget',id],['driver','probe']]);
+ const automatic=(await device()).name;
+ assert(automatic.endsWith('-0001'));
+ assert((await call('rename','Private alias')).ok);
+ assert.equal((await device()).name_automatic,false);
+ assert((await call('rename','')).ok);
+ assert.equal((await device()).name,automatic);
+ assert.equal((await device()).name_automatic,true);
+ assert.equal(JSON.parse(readState()).devices[id].name,'');
  assert((await call('rename','Office')).ok);
  assert((await call('rename','a'.repeat(51))).error);
  if(driver!=='probe'){
@@ -694,6 +713,8 @@ async function exercise(){
  await stop();assert(!fs.readFileSync(dir+'/native.json','utf8').includes(wlan.key));
  config([{...main,discovery_only:1},...rows.slice(1)]);
  await start();assert.equal((await device()).capabilities,undefined);
+ assert.equal((await device()).name,'Office');
+ assert.equal((await device()).name_automatic,false);
  if(driver==='probe'){
   assert.equal((await device()).discovery_model_hint,panelName);
   assert((await call('preview','modern')).error);
@@ -701,6 +722,7 @@ async function exercise(){
  assert.equal((await device()).ap_group,localGroup);
  discover(report());await delay(200);
  assert.equal((await device()).discovery_model_hint,undefined);
+ assert.equal((await device()).name,'Office');
  assert.equal((await call('status')).counters.discovery_responses,0);
  assert((await call('reboot',id)).error);
  fs.writeFileSync(file,malformed);
@@ -838,6 +860,7 @@ async function exercise(){
    discover(report(),'TL-AP306I-PoE',0,other);
    await delay(150);
    assert((await call('adopt',driver==='probe'?'probe':'legacy',other)).ok);
+   assert.equal((await call('status')).devices.find(d=>d.identity===other).name,'TL-AP306I-PoE-00FE');
    const echo=Buffer.from('00104300000000000000000d55000300','hex');
    tls.stdin.write(echo);
    assert.equal((await take())[12],85);

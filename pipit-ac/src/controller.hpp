@@ -28,6 +28,26 @@ struct APSettings {
   string country, desired, name;
 };
 
+bool validLocalName(const string &s) {
+  return count_if(s.begin(), s.end(), [](unsigned char c) { return (c & 192) != 128; }) <= 50 &&
+         none_of(s.begin(), s.end(), [](unsigned char c) { return c < 32; });
+}
+
+// Derive a local label from the same model shown in status. Keep it out of
+// the saved alias, AP identity and driver checks. A later discovery can add
+// model information, and clearing a rename restores the current default.
+string defaultAPName(const J &info, const string &id) {
+  if (id.size() != 17) return {};
+  auto label = val(info, "model");
+  if (label.empty() && val(info, "discovery_model_hint") == panelHint)
+    label = panelHint;
+  auto suffix = id.substr(12, 2) + id.substr(15, 2);
+  for (auto &c : suffix) c = toupper(static_cast<unsigned char>(c));
+  if (label.empty()) return "AP-" + suffix;
+  label += "-" + suffix;
+  return validLocalName(label) ? label : "AP-" + suffix;
+}
+
 // Discovery is a short-lived routing hint, never a durable identity.
 struct DiscoveryAddress {
   sockaddr_storage address{};
@@ -516,7 +536,8 @@ struct Controller {
                 {"profiles", a.profiles},
                 {"connected", a.online()},
                 {"led", a.led},
-                {"name", a.name},
+                {"name", a.name.empty() ? defaultAPName(a.info, id) : a.name},
+                {"name_automatic", a.name.empty()},
                 {"default_led", a.desired},
                 {"radios", J::array()},
                 {"networks", J::array()},
@@ -1142,12 +1163,7 @@ struct Controller {
       return {{"ok", true}};
     }
     if (op == "rename" || op == "client_name") {
-      require(count_if(v.begin(), v.end(),
-                       [](unsigned char c) { return (c & 192) != 128; }) <=
-                      50 &&
-                  none_of(v.begin(), v.end(),
-                          [](unsigned char c) { return c < 32; }),
-              "Maximum 50 characters");
+      require(validLocalName(v), "Maximum 50 characters");
       if (op == "client_name") {
         require(clients.count(id) || aliases.count(id), "Unknown client");
         if ((aliases.count(id) ? aliases.at(id) : "") == v)

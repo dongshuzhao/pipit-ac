@@ -323,6 +323,8 @@ No reply substitutes for a read. An unchanged draft stops at `no_change`. An ori
 
 ### Discovery and radio profile fixtures
 
+Check [AP names](openwrt.md#ap-names) with `tests/native.js` and `tests/view.js`. Compare the Pending row, search, Details, Overview and headless status after adoption. Check a missing model, a confirmed name, a discovery hint, uppercase suffixes and a saved rename across rediscovery and restart. Clearing a custom name restores the automatic label. The lab snapshot includes only `name_source` (`automatic`, `manual` or `unknown`). Check that the label and its MAC suffix stay private.
+
 For D01, the native loopback test generates a [textless AP306I discovery](compatibility.md#ap306i-discovery-hint), checks Pending, Probe adoption, restart and rediscovery, and rejects Modern. Wrong product fields, changed builds, duplicate or malformed evidence and conflicting sources must not create a hint. In LuCI search for AP306I and compare Details with the printed label. The sanitized `snapshot` and `watch` summaries report `model_source` as `reported`, `inferred_discovery` or `unknown` without the model number. A discovery match cannot establish a successful handshake or Join.
 
 Run `make -j1 test` for generated element 81 reports, the controller preview and LuCI checks. The [model comparison](compatibility.md#protocol-findings-by-model) covers two XAP3000GI editions, XAP1800GI V1, XAP1807GC V1 and AP1200GI V3. For AP1200GI expect a client limit warning of 100 against 32 on 2.4 GHz and a radio warning of 128 against 50 on 5 GHz. An absent feature stays unknown. Check that the additional TX scale is separate. The element 118 advisory requires a matching build and disappears on a conflicting AP report or a different revision.

@@ -118,6 +118,12 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 - Forget, reboot and factory_reset require the AP identity again as the value. Reset may erase settings. Forgetting an AP cannot restore the previous configuration. Scheduled reboots use UTC and skip busy, offline and probe devices.
 - On failure inspect the error and slot results before reapplying. Reapply sends the desired settings again and retries removal of WLAN slots remembered from older configurations. Review the preview before managing an AP whose slots were changed outside Pipit. Reapply cannot restore the previous running configuration. Older APs may fail to negotiate DTLS with the host's OpenSSL policy.
 
+## AP names
+
+An unnamed AP appears in Pending, Overview and `pipit-ctl status` with its model, a hyphen and the last four MAC digits in uppercase, for example `TL-AP306I-PoE-00FE`. An [inferred model](compatibility.md#ap306i-discovery-hint) can supply the label. If the model is unknown or too long for the 50-character name limit, Pipit uses `AP-00FE`. The full MAC remains available to distinguish identical names.
+
+Set **Access points → Manage → Local name** and choose **Rename** to save a custom name on the controller. Clear it to restore automatic naming. Automatic names follow discovery and require no AP command or saved alias. Status marks them with `name_automatic`. Avoid sharing generated names in reports because they contain part of the MAC address.
+
 ## AP groups
 
 Open **Access points → Manage groups** as an administrator, even before adopting the first AP. Enter a name and choose **Create group**. Select an adopted AP, choose a destination and press **Move AP**. This also works for offline APs, Probe and saved adoptions in Discovery only. Pending APs appear in **Default** until adoption. The manager counts adopted APs. Select **Rename** to keep the same members or **Delete group** to return every member to **Default**. Choosing **Default** as the destination moves one AP back.

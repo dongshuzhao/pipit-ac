@@ -929,6 +929,11 @@ try {
     assert.equal(device.model_source,source);
     assert(!JSON.stringify(device).includes(secret));
   }
+  for(const [name_automatic,source] of [[true,'automatic'],[false,'manual'],[undefined,'unknown'],[secret,'unknown']]){
+    const device=observer()({...state,devices:[{...state.devices[0],name_automatic,name:secret+'-ABCD'}]}).devices[0];
+    assert.equal(device.name_source,source);
+    assert(!JSON.stringify(device).includes(secret) && !JSON.stringify(device).includes('ABCD'));
+  }
   state.devices[0].dtls = {attempts: 2, failures: 1, timeouts: 0,
     current: {state:'established',stage:'finished',client_version:'DTLSv1.2',elapsed_ms:30},
     last_failure: {attempt:1,state:'failed',stage:'certificate',reason:'certificate',

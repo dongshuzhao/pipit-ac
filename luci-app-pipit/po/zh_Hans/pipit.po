@@ -237,6 +237,9 @@ msgstr "收到的厂商元素（编号 × 数量）"
 msgid "Local name"
 msgstr "本地名称"
 
+msgid "Leave blank to use the model and the last four characters of the MAC address."
+msgstr "留空时使用型号和 MAC 地址的后四位作为名称。"
+
 msgid "Keep device setting"
 msgstr "保留设备设置"
 

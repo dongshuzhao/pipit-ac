@@ -370,6 +370,7 @@ function observer() {
       reload: pick(s.config_reload?.result, ['accepted','failed']),
       devices: s.devices.map(d => ({
         model_source: d.model ? 'reported' : d.discovery_model_hint ? 'inferred_discovery' : 'unknown',
+        name_source: typeof d.name_automatic==='boolean' ? (d.name_automatic?'automatic':'manual') : 'unknown',
         recent_unsaved_deletes: (Array.isArray(s.events) ? s.events : [])
           .filter(e => e?.identity === d.identity && e?.title === 'WLAN deletion acknowledged but not saved')
           .map(e => slot(e.slot)).filter(Boolean),

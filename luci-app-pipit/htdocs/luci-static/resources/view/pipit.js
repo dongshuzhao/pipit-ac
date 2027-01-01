@@ -670,6 +670,12 @@ function modelLabel(ap) {
 	return discoveryHint(ap) || catalog.displayModel(ap.model);
 }
 
+// An automatic name already contains the model. Keep the raw model
+// available for the reference, icon and search even when the name is short.
+function secondaryModel(ap) {
+	return ap.name_automatic && ap.name?.startsWith(iconModel(ap)+'-') ? '' : modelLabel(ap);
+}
+
 function apModel(ap, icon) {
 	return E('span', {class:'pipit-ap-model'}, [
 		apIcon(icon), text(modelLabel(ap) || _('Unknown'))
@@ -746,7 +752,7 @@ function deviceHeader(ap) {
 		E('div',{},[
 			E('strong',{},[text(ap.name || modelLabel(ap) || id)]),
 			text(' ('+state(ap)+')'),
-			E('div',{class:'description'},[text([ap.name && modelLabel(ap),(ap.name || modelLabel(ap)) && id,ap.source_ip].filter(Boolean).join(', '))])
+			E('div',{class:'description'},[text([ap.name && secondaryModel(ap),(ap.name || modelLabel(ap)) && id,ap.source_ip].filter(Boolean).join(', '))])
 		])
 	]);
 }
@@ -1281,8 +1287,10 @@ function manage(ap, data, refresh, openRadio, moveAssignments, ports) {
 	const adopted = !pending && !data.discovery_only;
 	const managed = adopted && ap.driver!=='probe';
 	if (adopted) {
-		const alias = textInput(ap.name || '',{maxlength:50});
-		controls.append(formRow('alias',_('Local name'),alias,null,[
+		const alias = textInput(ap.name_automatic ? '' : ap.name || '',
+			{maxlength:50,placeholder:ap.name_automatic ? ap.name : ''});
+		controls.append(formRow('alias',_('Local name'),alias,
+			_('Leave blank to use the model and the last four characters of the MAC address.'),[
 			actionButton(_('Rename'),()=>send('rename',alias.value.trim()))]));
 	}
 	if (managed) {
@@ -3523,12 +3531,12 @@ function editors(getStatus,goWireless,getVlanHints,edited) {
 	const label = id => {
 		const ap = find(id);
 		const duplicate = ap?.name && known.some(other=>other!==ap && other.name===ap.name);
-		return ap ? [policy.name(ap),modelLabel(ap),duplicate ? id.slice(-8) : ''].filter(Boolean).join(', ') +
+		return ap ? [policy.name(ap),secondaryModel(ap),duplicate ? id.slice(-8) : ''].filter(Boolean).join(', ') +
 			' ('+(getStatus().error?_('Unavailable'):state(ap))+')' : id+' ('+_('Unavailable')+')';
 	};
 	function targetLabel(id, ap=find(id)) {
 		if (!ap) return id+' ('+_('Unavailable')+')';
-		return [ap.name,modelLabel(ap),ap.source_ip,id].filter(Boolean).join(', ') +
+		return [ap.name,secondaryModel(ap),ap.source_ip,id].filter(Boolean).join(', ') +
 			' ('+(getStatus().error?_('Unavailable'):state(ap))+')';
 	}
 	const apHelp = _('Select an AP or enter its MAC or unique IP address and press Enter. Assignments use the MAC address.');
