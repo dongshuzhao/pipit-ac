@@ -868,6 +868,8 @@ The schedule fixture drives UTC minute values directly. It covers a busy Sunday 
 
 Run `make -j1 test-roaming` from a [full Linux checkout](build.md#native-linux). It also runs in `make -j1 test` and both Linux CI jobs. The fixture uses in-memory sessions, a fresh temporary directory and a 60-second execution limit. It requires no APs, packet captures or live sender.
 
+The fixture first connects each simulated AP to the controller using a normal OpenSSL peer. If the in-memory DTLS handshake fails before station simulation, check the controller build with `build/pipit-ac --check-dtls`. Both the offered and negotiated versions in this self-test should be `DTLSv1.2`. The controller requires at least DTLS 1.2. A successful self-test does not establish compatibility with a physical AP.
+
 [The script](../tests/roaming.js) supplies seven clients on three Ethernet FIT APs. A and C use the standard TL-XAP3000GI-PoE V1.0 1.0.13 Build 20211209 Rel.59759 profile. B uses 易展 V2.0 1.0.3 Build 20230209 Rel.37843. The [native fixture](../tests/roaming.hpp) completes the Modern provisioning queues and checks one confirmed WLAN group across three different slots. The profiles supply exact build metadata. AP Join flags, effective radio settings and client capabilities have no physical confirmation.
 
 Times are logical seconds. Serving signals enter through station reports. Neighbor signals, channel hints, load percentages, capacity limits, admission and client responses are invented. The [signal](#roaming) and [balancing](#multi-ap-balancing) rules are local test policy, never observed R5010 defaults.

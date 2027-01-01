@@ -62,11 +62,8 @@ Context serverContext(string dir, bool ephemeral = false) {
   string key = dir + "/pipit-ac.key", cert = dir + "/pipit-ac.crt";
   Context ctx(SSL_CTX_new(DTLS_server_method()), SSL_CTX_free);
   require(bool(ctx), "DTLS unavailable");
-  require(SSL_CTX_set_min_proto_version(ctx.get(), DTLS1_VERSION) &&
-              SSL_CTX_set_max_proto_version(ctx.get(), DTLS1_VERSION),
-          "Unable to configure DTLS protocol version");
-  require(SSL_CTX_set_cipher_list(ctx.get(), "DEFAULT@SECLEVEL=0"),
-          "Unable to configure DTLS cipher suites");
+  require(SSL_CTX_set_min_proto_version(ctx.get(), DTLS1_2_VERSION),
+          "Unable to set DTLS 1.2 minimum");
   if (ephemeral || (!fs::exists(key) && !fs::exists(cert))) {
     unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> p(EVP_RSA_gen(2048),
                                                      EVP_PKEY_free);

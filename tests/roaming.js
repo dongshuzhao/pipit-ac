@@ -35,6 +35,9 @@ const native=spawnSync(command,[...args,'roaming'],{
   input:JSON.stringify({builds,reports:timeline.map(([,batch])=>batch)}),
   encoding:'utf8',timeout:30000,maxBuffer:65536
 });
+// Report a setup failure separately without forwarding arbitrary fixture output.
+if (native.status!==0 && native.stderr?.trim()==='Recovery test failed: memory handshake')
+  assert.fail('In-memory DTLS handshake failed before station simulation');
 assert.equal(native.status,0,'In-memory station simulation failed');
 const snapshots=JSON.parse(native.stdout);
 assert.equal(snapshots.length,timeline.length);
