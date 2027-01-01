@@ -66,7 +66,7 @@ The direct build supplies a private libpipit-ssl.so.3 for targets whose system S
 
 The Probe harness runs `--check-dtls` and verifies recovery after a cipher mismatch and a client rejecting the test certificate. Set `PIPIT_TEST_DTLS_TIMEOUT=1` for an additional two-minute interrupted handshake test.
 
-The native harness uses temporary state and an OpenSSL DTLS 1.2 peer over loopback. It exercises discovery, adoption, persistence, probe safeguards, WLAN codecs, queue failure and recovery, station telemetry, replay and fragmentation. To exercise one static ARM64 build with QEMU, run
+The native harness uses temporary state and an OpenSSL DTLS 1.0 peer over loopback. The Probe run also checks that `dtls_version` `1.2` still negotiates DTLS 1.2. It exercises discovery, adoption, persistence, probe safeguards, WLAN codecs, queue failure and recovery, station telemetry, replay and fragmentation. To exercise one static ARM64 build with QEMU, run
 
 ```sh
 PIPIT_TEST_DRIVER=legacy node tests/native.js qemu-aarch64 build/pipit-ac-static

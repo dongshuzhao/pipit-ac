@@ -88,7 +88,7 @@ The examined 7AP uses an Airoha EN7563 target, 32-bit ARM, musl and a 5.4.55 ker
 
 ## Simulation results
 
-[The test harness](../tests/native.js) sends synthetic discovery data and exchanges real DTLS 1.2 packets over loopback. The discovery fixtures use synthetic board identities and firmware descriptors. The peer returns scripted results and does not emulate a radio.
+[The test harness](../tests/native.js) sends synthetic discovery data and exchanges real DTLS 1.0 packets over loopback, with a separate DTLS 1.2 selection check. The discovery fixtures use synthetic board identities and firmware descriptors. The peer returns scripted results and does not emulate a radio.
 
 | Mode | Discovery model string | Result | Scope |
 | --- | --- | --- | --- |

@@ -1730,7 +1730,7 @@ async function testRoaming(monitor) {
 	assert.equal(checkDeny(['02:00:00:00:00:AB']),true);
 	for(const invalid of [[Array(6).fill('01').join(':')],[Array(6).fill('00').join(':')],['02:00:00:00:00:AB','02:00:00:00:00:ab']])
 		assert.notEqual(checkDeny(invalid),true);
-	assert(['network','discovery_only','warn2','reboot_time'].every(k=>fields.includes(k)));
+	assert(['network','discovery_only','dtls_version','warn2','reboot_time'].every(k=>fields.includes(k)));
 	const oldAP = {...currentAP};
 	Object.assign(currentAP,wifi5,{capabilities:{hardware:wifi5.hardware,model_id:1649372156,source:'discovery',
 		radios:[{band_ghz:'2.4',max_ssids:8,max_stations:32,min_tx_power:1,max_tx_power:10,default_tx_power:10,

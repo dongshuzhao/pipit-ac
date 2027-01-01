@@ -43,7 +43,7 @@ Fill this in last. Apply the [five stage definitions](compatibility.md#recording
 | --- | --- | --- | --- |
 | H01 | Leave AP power off. Check cables, routes, DHCP and management access. | WAN unplugged, no home bridge, one lab DHCP server, wired SSH and switch UI reachable. | U |
 | H02 | Compare router target and APK architecture. Simulate the offline transaction. | Matching packages, no unresolved dependencies, removals or unintended upgrades. Record available overlay and RAM. | U |
-| H03 | Install reviewed packages. Run `pipit-ac --check-dtls` and the UCI check before starting. | Local DTLS 1.2 handshake established, UCI check succeeds, service initially disabled, no saved adoptions or unintended WLANs. Record storage delta. | U |
+| H03 | Install reviewed packages. Run `pipit-ac --check-dtls` and the UCI check before starting. | Local DTLS 1.0 handshake established, UCI check succeeds, service initially disabled, no saved adoptions or unintended WLANs. Record storage delta. | U |
 | H04 | Start on the isolated bridge in discovery-only mode. Compare CLI, ubus and LuCI. | Same passive state, no devices, zero replies. No restart loop. Start watcher and optional capture. | U |
 
 ## Baseline cases

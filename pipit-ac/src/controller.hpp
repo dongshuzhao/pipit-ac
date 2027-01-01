@@ -828,6 +828,7 @@ struct Controller {
   void reload(Config next, time_t wall = time(nullptr), long sampled = nowSec()) {
     const int current = Window::current(wall);
     require(cfg.ipv6 == next.ipv6, "Restart to change IPv6 transport");
+    require(cfg.dtlsVersion == next.dtlsVersion, "Restart to change DTLS version");
     require(cfg.device == next.device, "Restart to change device");
     map<string, Queue> work;
     map<string, shared_ptr<ReloadProgress>> progress;

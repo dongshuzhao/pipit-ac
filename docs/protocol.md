@@ -1,6 +1,6 @@
 # Protocol notes
 
-Pipit implements a subset of a vendor-specific CAPWAP control protocol. It listens on UDP 5246, identifies discovery packets by the board MAC and uses OpenSSL for DTLS sessions. It advertises a compatibility identity inherited from the upstream project. There is no general claim of interoperability with arbitrary CAPWAP equipment.
+Pipit implements a subset of a vendor-specific CAPWAP control protocol. It listens on UDP 5246, identifies discovery packets by the board MAC and uses OpenSSL for DTLS sessions. The default session protocol is DTLS 1.0. Configure `dtls_version` as `1.2` to pin DTLS 1.2 instead. Pipit advertises a compatibility identity inherited from the upstream project. There is no general claim of interoperability with arbitrary CAPWAP equipment.
 
 The [element index](elements.csv) consolidates observed registration names by namespace and ID. A vertical bar separates aliases. Outer element 37 carries vendor data. The same number in a different namespace can mean something else. A name in the index establishes neither a working implementation nor hardware support.
 

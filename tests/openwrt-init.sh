@@ -35,6 +35,7 @@ config_get() {
 	case "$3" in
 		interface) eval "$1=\$literal_device" ;;
 		network) eval "$1=\$logical_network" ;;
+		dtls_version) eval "$1=\${dtls_version_value:-1.0}" ;;
 		*) return 1 ;;
 	esac
 }
@@ -69,17 +70,17 @@ up=1
 expect '' start_service
 net_address=198.51.100.10
 expect 'instance main
-env PIPIT_DEVICE=br-test PIPIT_IPV4=198.51.100.10 PIPIT_IPV6=0' start_service
+env PIPIT_DEVICE=br-test PIPIT_IPV4=198.51.100.10 PIPIT_IPV6=0 PIPIT_DTLS_VERSION=1.0' start_service
 
 ACTION=ifupdate INTERFACE=lab registered=pipit
 net_address=198.51.100.11
 expect 'instance main
-env PIPIT_DEVICE=br-test PIPIT_IPV4=198.51.100.11 PIPIT_IPV6=0' event
+env PIPIT_DEVICE=br-test PIPIT_IPV4=198.51.100.11 PIPIT_IPV6=0 PIPIT_DTLS_VERSION=1.0' event
 net_address=
 expect '' event
 ACTION=ifup net_address=198.51.100.12 net_device=eth1
 expect 'instance main
-env PIPIT_DEVICE=eth1 PIPIT_IPV4=198.51.100.12 PIPIT_IPV6=0' event
+env PIPIT_DEVICE=eth1 PIPIT_IPV4=198.51.100.12 PIPIT_IPV6=0 PIPIT_DTLS_VERSION=1.0' event
 ACTION=ifdown up=0
 expect '' event
 ACTION=ifup up=1 registered=
@@ -91,8 +92,11 @@ expect '' event
 expect '' start_service
 enabled_value=1 logical_network=
 expect 'instance main
-env PIPIT_DEVICE=eth0 PIPIT_IPV4= PIPIT_IPV6=0' start_service
+env PIPIT_DEVICE=eth0 PIPIT_IPV4= PIPIT_IPV6=0 PIPIT_DTLS_VERSION=1.0' start_service
 ipv6_value=1
 expect 'instance main
-env PIPIT_DEVICE=eth0 PIPIT_IPV4= PIPIT_IPV6=1' start_service
+env PIPIT_DEVICE=eth0 PIPIT_IPV4= PIPIT_IPV6=1 PIPIT_DTLS_VERSION=1.0' start_service
+dtls_version_value=1.2
+expect 'instance main
+env PIPIT_DEVICE=eth0 PIPIT_IPV4= PIPIT_IPV6=1 PIPIT_DTLS_VERSION=1.2' start_service
 printf 'OpenWrt init and hotplug simulation passed\n'

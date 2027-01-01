@@ -58,12 +58,12 @@ void saveFile(string path, string data) {
   }
 }
 using Context = unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
-Context serverContext(string dir, bool ephemeral = false) {
+Context serverContext(string dir, bool ephemeral = false,
+                     string dtlsVersion = "1.0") {
   string key = dir + "/pipit-ac.key", cert = dir + "/pipit-ac.crt";
   Context ctx(SSL_CTX_new(DTLS_server_method()), SSL_CTX_free);
   require(bool(ctx), "DTLS unavailable");
-  require(SSL_CTX_set_min_proto_version(ctx.get(), DTLS1_2_VERSION),
-          "Unable to set DTLS 1.2 minimum");
+  configureDtlsContext(ctx.get(), dtlsVersion);
   if (ephemeral || (!fs::exists(key) && !fs::exists(cert))) {
     unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> p(EVP_RSA_gen(2048),
                                                      EVP_PKEY_free);
