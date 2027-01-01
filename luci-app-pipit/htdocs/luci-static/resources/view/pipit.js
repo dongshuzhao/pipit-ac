@@ -3982,6 +3982,10 @@ async function settings(getStatus, go, refresh, renderStatus) {
 		_('Listen without replying. Closes active sessions and suspends scheduled operations.'));
 	field(form.Flag,'ipv6',_('Listen on IPv6'),'0',null,
 		_('Also accept IPv6 unicast on the selected device. IPv4 is still required. Changing this restarts the controller.'));
+	const dtls = field(form.ListValue,'dtls_version',_('DTLS version'),'1.0',null,
+		_('DTLS 1.0 is the default for older access points. Select DTLS 1.2 for newer hardware. Changing this restarts the controller.'));
+	dtls.value('1.0',_('DTLS 1.0'));
+	dtls.value('1.2',_('DTLS 1.2'));
 	const network = field(form.ListValue,'network',_('OpenWrt network'),null,null,
 		_('Choose the logical interface for wired APs under Network → Interfaces, such as lan. Pipit follows its device and IPv4 address. Select “Use direct device” to enter a Linux device such as br-lan.'));
 	network.optional = true;

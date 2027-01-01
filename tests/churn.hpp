@@ -42,6 +42,11 @@ struct Peer {
   }
   void begin() {
     static Context context(SSL_CTX_new(DTLS_client_method()), SSL_CTX_free);
+    static const bool configured = [] {
+      configureDtlsContext(context.get(), "1.0");
+      return true;
+    }();
+    require(configured, "client DTLS version");
     client.reset(SSL_new(context.get()));
     require(bool(client), "client setup");
     SSL_set_connect_state(client.get());

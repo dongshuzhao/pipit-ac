@@ -6,7 +6,7 @@ Use a spare AP, an isolated interface with an IPv4 address and a separate manage
 
 Build and install [the packages](build.md) for your target. The controller runs without LuCI. The optional app appears under **Network → AP Controller**. If rpcd was already running when you installed the package, restart it to load the plugin.
 
-Run `pipit-ac --check-dtls` to exercise the installed binary offline. See the [DTLS guide](testing.md#diagnose-a-dtls-join) if the self-test or an AP handshake fails. Both read-only Details and Manage → Diagnostics show the latest handshake information.
+Run `pipit-ac --check-dtls` to exercise the installed binary offline. See the [DTLS guide](testing.md#diagnose-a-dtls-join) if the self-test or an AP handshake fails. Both read-only Details and Manage → Diagnostics show the latest handshake information. The default session protocol is [DTLS 1.0](#dtls-version).
 
 The package ships with the service disabled and discovery_only enabled. For an isolated lab bridge named br-lab, the corresponding UCI section in `/etc/config/pipit` is
 
@@ -15,6 +15,7 @@ config controller 'main'
     option enabled '1'
     option interface 'br-lab'
     option discovery_only '1'
+    option dtls_version '1.0'
     option grace '15'
     option retention '7'
 ```
@@ -447,6 +448,12 @@ In **Channel planner**, calculate a preview and check **TX level trial**. An arr
 The preview considers Modern APs whose measured, configured and proposed channels all agree. At least two distinct APs must share the channel. It suggests at most one reduction per band and channel, favoring the eligible AP with fewer clients. That AP must have at least 70% reported load and a configured level above 1. Every active station must be mapped. The radio needs at least one joined client and all its clients need signal samples at least −55 dBm and under 30 seconds old at collection. The existing join and measurement checks still apply.
 
 Status exposes the relative level in `radios[].configured_power` and the signal sample age in seconds in `stations[].signal_age`. A missing sample yields null. Uplink RSSI cannot establish downlink coverage, and the configured level does not measure radiated power. A dash means the planner has no trial to suggest.
+
+## DTLS version
+
+The controller defaults to DTLS 1.0 so older TP-Link APs that never receive a firmware update can join. Set `option dtls_version '1.2'` in the controller section, `"dtls_version":"1.2"` in standalone JSON, or **DTLS version** in LuCI when every adopted AP supports DTLS 1.2. Accepted values are `1.0` and `1.2`. Each mode pins that protocol version.
+
+OpenSSL 3 disables DTLS 1.0 at the default security level. Pipit lowers the DTLS 1.0 context to security level 0 and offers `DEFAULT@SECLEVEL=0`, which includes the RSA AES-SHA suites observed from stock APs such as `AES256-SHA`. DTLS 1.0 also disables Encrypt-then-MAC so delayed records from a previous session are discarded instead of closing the association. DTLS 1.2 keeps the library security defaults. Changing the version requires restarting the daemon. OpenWrt tracks it in the procd instance environment. Confirm that the target OpenSSL build still includes DTLS 1.0; some distributions compile it out.
 
 ## IPv6 unicast
 

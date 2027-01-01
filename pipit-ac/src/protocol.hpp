@@ -315,6 +315,7 @@ struct Config {
   int rebootDay = -1, rebootSecond = 0;
   int warn[2] = {-65, -70};
   bool monitor = false, discoveryOnly = false, ipv6 = false, persistHistory = false;
+  string dtlsVersion = "1.0";
   J settings(string ap, int r) const {
     auto d =
         radio.at("radio_entry").at(r - 1).at("radio_entry_" + to_string(r));
@@ -351,6 +352,9 @@ struct Config {
         ipv6 = number(val(r, "ipv6", "0"), 0, 1);
         persistHistory = number(val(r, "persist_history", "0"), 0, 1);
         discoveryOnly = number(val(r, "discovery_only", "0"), 0, 1);
+        dtlsVersion = val(r, "dtls_version", "1.0");
+        require(dtlsVersion == "1.0" || dtlsVersion == "1.2",
+                "Invalid DTLS version");
         deny = admissionList(r, "deny_mac");
         allow = admissionList(r, "allow_mac");
         monitor = number(val(r, "monitor", "0"), 0, 1);

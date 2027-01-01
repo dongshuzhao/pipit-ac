@@ -4,7 +4,7 @@
 // Public fields only. A review never contains a passphrase, its digest or
 // client admission lists. A staged private edit must also count after Save.
 const fields = {
-	controller:'enabled discovery_only network interface ipv6 grace retention persist_history monitor warn1 warn2 reboot day reboot_time',
+	controller:'enabled discovery_only network interface ipv6 dtls_version grace retention persist_history monitor warn1 warn2 reboot day reboot_time',
 	wlan:'profile aps slot slot_5g ssid enabled hidden vlan auth cipher max_sta rekey isolate schedule',
 	radio:'ap radio channel mode width power radio_max_sta airtime radio_isolate ofdma twt vhtmubfer beacon_intv dtim_period rssi_weak_kick rssi_weak_restrict rssi_weak_kick_val rssi_weak_restrict_val'
 };

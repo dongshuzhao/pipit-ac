@@ -4,6 +4,25 @@
 #include <chrono>
 #include <openssl/sslerr.h>
 
+// DTLS 1.0 is disabled at OpenSSL 3's default security level. Older APs also
+// offer RSA/SHA1 suites such as AES256-SHA, so 1.0 mode lowers the level.
+inline void configureDtlsContext(SSL_CTX *ctx, const string &version) {
+  require(version == "1.0" || version == "1.2", "Invalid DTLS version");
+  int proto = version == "1.2" ? DTLS1_2_VERSION : DTLS1_VERSION;
+  require(SSL_CTX_set_min_proto_version(ctx, proto) &&
+              SSL_CTX_set_max_proto_version(ctx, proto),
+          "Unable to configure DTLS protocol version");
+  if (version == "1.0") {
+    SSL_CTX_set_security_level(ctx, 0);
+    require(SSL_CTX_set_cipher_list(ctx, "DEFAULT@SECLEVEL=0"),
+            "Unable to configure DTLS 1.0 cipher suites");
+    // OpenSSL 3 DTLS 1.0 treats an Encrypt-then-MAC failure as fatal, which
+    // drops a live session when a delayed record from a previous epoch arrives.
+    // Older APs use MAC-then-encrypt suites such as AES256-SHA.
+    SSL_CTX_set_options(ctx, SSL_OP_NO_ENCRYPT_THEN_MAC);
+  }
+}
+
 // No OpenSSL error strings, peer identities or handshake bodies cross the API.
 struct Handshake {
   using Clock = chrono::steady_clock;

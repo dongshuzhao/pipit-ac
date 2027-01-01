@@ -7,7 +7,7 @@ These values describe Pipit 0.1.0. Software limits bound the controller's data s
 | Area | Specification |
 | --- | --- |
 | Runtime | Linux, C++17, OpenSSL 3 with DTLS, liblzma and bundled nlohmann/json |
-| Control transport | Vendor-specific CAPWAP on UDP 5246 on one Linux device. IPv4 required, optional IPv6 unicast |
+| Control transport | Vendor-specific CAPWAP on UDP 5246 on one Linux device. IPv4 required, optional IPv6 unicast. DTLS 1.0 by default, DTLS 1.2 selectable |
 | Configuration sources | Standalone JSON sections or OpenWrt UCI via ubus |
 | Local management | pipit-ctl and Unix socket at `/var/run/pipit/control` by default |
 | OpenWrt integration | pipit-ac package, procd service and ubus object named pipit, optional luci-app-pipit |

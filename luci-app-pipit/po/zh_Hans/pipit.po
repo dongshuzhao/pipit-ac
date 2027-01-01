@@ -1504,6 +1504,18 @@ msgstr "监听 IPv6"
 msgid "Also accept IPv6 unicast on the selected device. IPv4 is still required. Changing this restarts the controller."
 msgstr "同时在所选设备上接收 IPv6 单播。仍需 IPv4。更改此项将重启控制器。"
 
+msgid "DTLS version"
+msgstr "DTLS 版本"
+
+msgid "DTLS 1.0 is the default for older access points. Select DTLS 1.2 for newer hardware. Changing this restarts the controller."
+msgstr "默认使用 DTLS 1.0 以兼容较旧的接入点。较新硬件可选择 DTLS 1.2。更改此项将重启控制器。"
+
+msgid "DTLS 1.0"
+msgstr "DTLS 1.0"
+
+msgid "DTLS 1.2"
+msgstr "DTLS 1.2"
+
 msgid "Save AP traffic history"
 msgstr "保存接入点流量历史"
 

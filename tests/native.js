@@ -13,6 +13,11 @@ const file = dir+'/config.json', sock = dir+'/control';
 const exe=process.argv.slice(2);
 const driver=process.env.PIPIT_TEST_DRIVER||'modern';
 const main={type:'controller',interface:'lo',ipv6:+ipv6,persist_history:driver==='modern'?1:0,monitor:1,warn1:-70,grace:0};
+const dtlsClient=(version, extra=[])=>version==='1.2'
+ ? ['s_client','-dtls1_2',...extra]
+ : ['s_client','-dtls1','-cipher','DEFAULT@SECLEVEL=0',...extra];
+const dtlsRecord=version=>version==='1.2'?'DTLSv1.2':'DTLSv1';
+const dtlsHello=version=>version==='1.2'?'DTLSv1.2':'DTLSv1.0';
 const wlan={type:'wlan',slot:'radio1_wlan1',profile:'default',ssid:'Lab',key:'secret-for-test'};
 
 const id='02:00:00:00:00:01';
@@ -270,8 +275,8 @@ async function exercise(){
   assert.equal(self.status,0,self.stdout+self.stderr);
   const info=JSON.parse(self.stdout);
   assert.equal(info.state,'established');
-  assert.equal(info.version,'DTLSv1.2');
-  assert.equal(info.client_version,'DTLSv1.2');
+  assert.equal(info.version,'DTLSv1');
+  assert.equal(info.client_version,'DTLSv1.0');
   assert(info.cipher && info.elapsed_ms>=0);
  }
  config([...rows,wlan]);assert.equal(run('--config',file,'--check').status,1);
@@ -284,6 +289,7 @@ async function exercise(){
   ...['11@09:00-17:00','0@00:00-01:00','1@24:00-11:12','1@00:00-00:00','1@08:60-22:00']
    .map(schedule=>[main,{...wlan,schedule}]),
   [{...main,ipv6:2}],[{...main,persist_history:'invalid'}],
+  [{...main,dtls_version:'1.1'}],[{...main,dtls_version:'1'}],[{...main,dtls_version:1}],
   [main,{...wlan,deny_mac:[id,id]}],[main,{...wlan,allow_mac:'bad'}],
   [main,{...rf,mode:'bgn'}],[main,{...rf,power:11}],
   [main,{...rf,power:0}],[main,{...rf,width:160}],[main,{...rf,ap:id,width:160,channel:149}],
@@ -298,6 +304,11 @@ async function exercise(){
   config(bad);assert.equal(run('--config',file,'--check').status,1);
  }
  config(rows);assert.equal(run('--config',file,'--check').status,0);
+ config([{...main,dtls_version:'1.0'},...rows.slice(1)]);
+ assert.equal(run('--config',file,'--check').status,0);
+ config([{...main,dtls_version:'1.2'},...rows.slice(1)]);
+ assert.equal(run('--config',file,'--check').status,0);
+ config(rows);
  assert(JSON.parse(run('ctl','list').stdout).action);
  // Exercise the committed UCI adapter and rpcd call contract.
  const malformed='{"key":"private-marker-for-json-test';
@@ -695,6 +706,11 @@ async function exercise(){
  config(rows);server.kill('SIGHUP');await delay(350);
  assert.equal((await call('status')).config_reload.result,'accepted');
  assert.equal((await call('status')).discovery_only,false);
+ config([{...main,dtls_version:'1.2'},...rows.slice(1)]);
+ server.kill('SIGHUP');await delay(350);
+ assert.equal((await call('status')).config_reload.result,'failed');
+ config(rows);server.kill('SIGHUP');await delay(350);
+ assert.equal((await call('status')).config_reload.result,'accepted');
  assert.equal((await device()).ap_group,localGroup);
  if(driver!=='probe'){
  assert.deepEqual((await call('status')).devices[0].profiles,['default','guest']);
@@ -738,7 +754,7 @@ async function exercise(){
  const timedOut=driver==='probe' && process.env.PIPIT_TEST_DTLS_TIMEOUT==='1' ? 1 : 0;
  if(timedOut){
   dropFlight=true;
-  tls=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+proxy.address().port]);
+  tls=cp.spawn('openssl',[...dtlsClient('1.0',['-quiet']),'-connect','127.0.0.1:'+proxy.address().port]);
   for(let i=0;i<100 && (await device()).dtls?.current?.stage!=='certificate';i++)await delay(100);
   assert.equal((await device()).dtls.current.stage,'certificate');
   tls.kill();
@@ -753,7 +769,7 @@ async function exercise(){
  }
  if(driver==='probe'){
   // The server identity is RSA. A client offering only ECDSA cannot match it.
-  tls=cp.spawn('openssl',['s_client','-dtls1_2','-cipher','ECDHE-ECDSA-AES128-GCM-SHA256',
+  tls=cp.spawn('openssl',['s_client','-dtls1','-cipher','ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0',
     '-quiet','-connect','127.0.0.1:'+proxy.address().port]);
   for(let i=0;i<100 && tls.exitCode===null;i++)await delay(100);
   assert(tls.exitCode>0,'incompatible identity should be rejected');
@@ -762,7 +778,7 @@ async function exercise(){
   assert.equal(incompatible.last_failure.alert_from,'controller');
   // An independent client rejects our self-signed certificate. The reason
   // must remain visible after the failed session has been released.
-  tls=cp.spawn('openssl',['s_client','-dtls1_2','-verify_return_error','-quiet',
+  tls=cp.spawn('openssl',[...dtlsClient('1.0',['-verify_return_error','-quiet']),
     '-connect','127.0.0.1:'+proxy.address().port]);
   for(let i=0;i<100 && tls.exitCode===null;i++)await delay(100);
   assert(tls.exitCode>0,'untrusted certificate should be rejected');
@@ -774,10 +790,10 @@ async function exercise(){
   assert.equal(rejected.dtls.failures,2+timedOut);
   assert.equal(rejected.dtls.last_failure.reason,'certificate');
   assert.equal(rejected.dtls.last_failure.alert_from,'ap');
-  assert.equal(rejected.dtls.last_failure.client_version,'DTLSv1.2');
+  assert.equal(rejected.dtls.last_failure.client_version,'DTLSv1.0');
   assert.equal(rejected.dtls.last_failure.attempt,2+timedOut);
  }
- tls=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+proxy.address().port]);
+ tls=cp.spawn('openssl',[...dtlsClient('1.0',['-quiet']),'-connect','127.0.0.1:'+proxy.address().port]);
  let received=Buffer.alloc(0);
  tls.stdout.on('data',b=>received=Buffer.concat([received,b]));
  tls.stdin.on('error',()=>{});
@@ -794,12 +810,12 @@ async function exercise(){
  assert.equal((await device()).session,current.session,'replayed ClientHello replaced the live AP');
  assert.equal((await device()).connected,true);
  const transport=(await device()).transport;
- assert.equal(transport.version,'DTLSv1.2');
+ assert.equal(transport.version,'DTLSv1');
  assert(transport.cipher.length);
  assert(transport.cipher_id>0);
  const diagnostic=(await device()).dtls;
  assert.equal(diagnostic.current.state,'established');
- assert.equal(diagnostic.current.client_version,'DTLSv1.2');
+ assert.equal(diagnostic.current.client_version,'DTLSv1.0');
  assert.equal(diagnostic.current.stage,'finished');
  assert(diagnostic.current.elapsed_ms>=0);
  assert.equal(diagnostic.timeouts,timedOut);
@@ -833,7 +849,7 @@ async function exercise(){
     });
     discover(report(),'TL-AP306I-PoE',0,other,wire,'127.0.0.1');
     await once(wire,'message',{signal:AbortSignal.timeout(3000)});
-    client=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+relay.address().port]);
+    client=cp.spawn('openssl',[...dtlsClient('1.0',['-quiet']),'-connect','127.0.0.1:'+relay.address().port]);
     client.stdin.on('error',()=>{});
     client.stdout.on('data',p=>second=Buffer.concat([second,p]));
     client.stdin.write(Buffer.from('00104300000000000000000956000300','hex'));
@@ -1167,6 +1183,45 @@ async function exercise(){
      assert((await call(op,id)).error);
    await delay(250);assert.equal(pos,received.length);
    await concurrentPeer();
+   if(!ipv6){
+    if(tls){tls.kill();await once(tls,'close').catch(()=>{});tls=null;}
+    await stop();
+    const saved=fs.readFileSync(dir+'/native.json');
+    async function handshake(serverVersion, clientVersion){
+     config([{...main,dtls_version:serverVersion},...rows.slice(1)]);
+     fs.writeFileSync(dir+'/native.json',saved);
+     await start();
+     discover(report());await delay(200);
+     const child=cp.spawn('openssl',[...dtlsClient(clientVersion,['-quiet']),
+      '-connect','127.0.0.1:'+proxy.address().port]);
+     child.stdin.on('error',()=>{});
+     let buf=Buffer.alloc(0);
+     child.stdout.on('data',b=>buf=Buffer.concat([buf,b]));
+     child.stdin.write(Buffer.from('00104300000000000000000d05000300','hex'));
+     for(let i=0;i<60 && buf.length<16 && child.exitCode===null;i++)await delay(100);
+     const current=await device();
+     return {child,buf,current};
+    }
+    let selected=await handshake('1.2','1.2');
+    assert.equal(selected.current.connected,true);
+    assert.equal(selected.current.transport.version,'DTLSv1.2');
+    assert.equal(selected.current.dtls.current.client_version,'DTLSv1.2');
+    selected.child.kill();await once(selected.child,'close').catch(()=>{});
+    await stop();
+    selected=await handshake('1.2','1.0');
+    assert.equal(selected.current.connected,false);
+    selected.child.kill();
+    await stop();
+    selected=await handshake('1.0','1.2');
+    assert.equal(selected.current.connected,false);
+    selected.child.kill();
+    await stop();
+    selected=await handshake('1.0','1.0');
+    assert.equal(selected.current.connected,true);
+    assert.equal(selected.current.transport.version,dtlsRecord('1.0'));
+    assert.equal(selected.current.dtls.current.client_version,dtlsHello('1.0'));
+    selected.child.kill();
+   }
    await stop();console.log('Probe mode and discovery-only guard passed');return;
  }
  assert.equal((await call('status')).devices[0].apply_status,'pending');
@@ -2145,7 +2200,7 @@ async function exercise(){
   assert.equal((await device()).dtls,undefined);
   discover(report());await delay(150);
   received=Buffer.alloc(0);pos=0;
-  tls=cp.spawn('openssl',['s_client','-dtls1_2','-quiet','-connect','127.0.0.1:'+proxy.address().port]);
+  tls=cp.spawn('openssl',[...dtlsClient('1.0',['-quiet']),'-connect','127.0.0.1:'+proxy.address().port]);
   tls.stdin.on('error',()=>{});
   tls.stdout.on('data',b=>received=Buffer.concat([received,b]));
   tls.stdin.write(Buffer.from('00104300000000000000000906000300','hex'));
@@ -2292,7 +2347,7 @@ async function exercise(){
    await stop();
   }
  }
- console.log(driver,'Validation, CLI, discovery, adoption, profiles, persistence, reload, DTLS 1.2, echo, configuration and association passed');
+ console.log(driver,'Validation, CLI, discovery, adoption, profiles, persistence, reload, DTLS 1.0, echo, configuration and association passed');
 }
 const proxy=require('node:dgram').createSocket('udp4');
 exercise().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{

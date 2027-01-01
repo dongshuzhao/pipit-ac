@@ -9,6 +9,11 @@ inline Session &connectAP(Controller &ac, const string &id) {
   static auto server = serverContext("", true);
   static Context client(SSL_CTX_new(DTLS_client_method()), SSL_CTX_free);
   require(bool(client), "client context");
+  static const bool configured = [] {
+    configureDtlsContext(client.get(), "1.0");
+    return true;
+  }();
+  require(configured, "client DTLS version");
   auto &a = ac.aps.at(id);
   a.session = make_unique<Session>(server.get(), -1, sockaddr_storage{});
   auto &s = *a.session;
