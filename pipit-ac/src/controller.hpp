@@ -141,7 +141,7 @@ struct Client {
   string owner, ip, ip6, service;
   uint64_t generation = 0;
   int codec = 0, sampleRadio = 0;
-  bool reassociated = false, mapped = false;
+  bool reassociated = false, mapped = false, radioPresence = false;
   int64_t joinedMs = 0;
   J rssi, metrics;
   long metricsAt = 0;
@@ -152,6 +152,7 @@ struct Client {
   long movedAt = 0, seen5 = 0, signalAt = 0;
   unsigned moves = 0;
   bool confirmed() const { return heard && !left && generation && mapped; }
+  long lastSeen() const { return radioPresence ? signalAt : heard; }
 };
 struct Controller {
   Config cfg;
@@ -185,10 +186,13 @@ struct Controller {
     c.generation = 0;
   }
   J binding(const string &addr, const Client &c, const J &net) const {
-    return {{"source","capwap"}, {"ap",c.owner}, {"session",aps.at(c.owner).epoch},
-            {"generation",c.generation}, {"joined_ms",c.joinedMs}, {"mac",addr},
-            {"slot",c.service}, {"ssid",net.at("ssid")}, {"vlan",net.at("vlan")},
-            {"age",nowSec() - c.heard}};
+    const auto now = nowSec();
+    J row = {{"source","capwap"}, {"ap",c.owner}, {"session",aps.at(c.owner).epoch},
+             {"generation",c.generation}, {"joined_ms",c.joinedMs}, {"mac",addr},
+             {"slot",c.service}, {"ssid",net.at("ssid")}, {"vlan",net.at("vlan")},
+             {"age",now - c.heard}};
+    if (c.radioPresence) row["radio_presence_age"] = now - c.signalAt;
+    return row;
   }
   uint64_t generation = 0;
   int requests = 0, responses = 0;
@@ -728,6 +732,8 @@ struct Controller {
         sta["generation"] = c.generation;
         sta["mapped"] = c.mapped && !c.left;
         sta["age"] = sampled - c.heard;
+        if (c.radioPresence && c.confirmed())
+          sta["radio_presence_age"] = sampled - c.signalAt;
         sta["name"] = aliases.count(mac) ? aliases.at(mac) : "";
         sta["since"] = c.since;
         sta["weak"] = c.weak;
@@ -1286,10 +1292,16 @@ struct Controller {
         retire(addr, c, Log::Invalidated);
       }
   }
-  // A radio-only observation cannot refresh a binding, displace a slot
-  // report, decide admission or cause a move. A zero count ends only
-  // these observations. Nonempty lists may be partial.
-  void observeSignals(const string &id, const EventBatch::SignalList &list) {
+  void updateSignal(const string &addr, Client &c, int radio, const J &rssi) {
+    bool weak = cfg.monitor && radio >= 1 && radio <= 2 && rssi <= cfg.warn[radio - 1];
+    if (weak && !c.weak)
+      journal.add(Log::Weak, c.owner, addr, c.service).value = rssi.get<int>();
+    c.weak = weak;
+    c.rssi = rssi;
+    c.signalAt = nowSec();
+  }
+  // A zero count ends only radio observations. Nonempty lists may be partial.
+  void observeSignals(const string &id, const EventBatch::SignalList &list, bool clean) {
     if (list.rows.empty()) {
       for (auto it = clients.begin(); it != clients.end();) {
         auto &c = it->second;
@@ -1300,8 +1312,31 @@ struct Controller {
       }
       return;
     }
-    for (const auto &[addr, signal] : list.rows)
+    const auto &a = aps.at(id);
+    const auto &s = *a.session;
+    const long now = nowSec();
+    const bool track = clean && s.stationReports && s.reportsAfter && a.currentSession(now) &&
+                       s.phase == "run" && s.provisionResult == "confirmed" && !a.scheduleRetry &&
+                       a.adopted && a.driver == "legacy" && !cfg.discoveryOnly &&
+                       cfg.legacyReportAPs.count(id) && list.radio == 1 &&
+                       !(configReload.is_object() && configReload.at("result") == "failed");
+    for (const auto &[addr, signal] : list.rows) {
+      // The opted-in panel sends periodic radio samples between type 2 joins.
+      // Keep the slot timestamp, ownership and generation strictly join-driven.
+      auto it = track && signal >= -95 && signal < 0 ? clients.find(addr) : clients.end();
+      if (it != clients.end()) {
+        auto &c = it->second;
+        if (c.owner == id && c.confirmed() && c.codec == 2 &&
+            c.generation > *s.reportsAfter && c.service.compare(0, 7, "radio1_") == 0 &&
+            s.confirmedWlans.count(c.service) && a.managed.slots.count(c.service) &&
+            now >= c.lastSeen() && now - c.lastSeen() < 120) {
+          updateSignal(addr, c, list.radio, signal);
+          c.radioPresence = true;
+          continue;
+        }
+      }
       station(id, {Evidence::Sample, addr, list.radio, 0, signal, "", 51});
+    }
   }
   void station(const string &id, const StationEvent &e) {
     if (e.kind == Evidence::MultiLink) {
@@ -1410,15 +1445,9 @@ struct Controller {
       c.metrics = e.metrics;
       c.metricsAt = nowSec();
     }
-    if (!e.rssi.is_null()) {
-      bool weak = cfg.monitor && e.radio >= 1 && e.radio <= 2 &&
-                  e.rssi <= cfg.warn[e.radio - 1];
-      if (weak && !c.weak)
-        journal.add(Log::Weak, id, addr, service).value = e.rssi.get<int>();
-      c.weak = weak;
-      c.rssi = e.rssi;
-      c.signalAt = nowSec();
-    }
+    if (!e.rssi.is_null())
+      updateSignal(addr, c, e.radio, e.rssi);
+    c.radioPresence = false;
     c.heard = nowSec();
     c.left = 0;
     if (joining && c.mapped) {
@@ -1489,6 +1518,7 @@ struct Controller {
         // Require both live reports and explicit consent for this AP.
         // A saved discovery label or an earlier Join cannot enable it.
         const auto &hint = a.hints[a.latest];
+        s.reportsAfter.reset();
         s.stationReports = a.adopted && a.driver == "legacy" && !cfg.discoveryOnly &&
                            cfg.legacyReportAPs.count(id) && hint.panel && hint.fresh(sampled) &&
                            sameHost(hint.address, s.remote) && panelJoin(s.joinReport);
@@ -1503,8 +1533,11 @@ struct Controller {
         }
       }
       s.phase = t == 3 ? "join" : t == 5 ? "configure" : "change_state";
+      const auto errors = s.sendErrors;
       s.sendControl(t == 11 ? msg(12, x)
                             : handshakeReply(t, x, ip, a.driver != "modern", s.stationReports));
+      if (t == 5 && s.stationReports && !s.reportsAfter && s.sendErrors == errors)
+        s.reportsAfter = generation;
       return;
     }
     if (t != 9 && t != 13)
@@ -1610,7 +1643,8 @@ struct Controller {
       station(id, e);
     if (s.started && s.configured && a.driver != "probe")
       for (const auto &list : batch.signals)
-        observeSignals(id, list);
+        observeSignals(id, list, !batch.rejected && !batch.declined &&
+                                 (!cfg.scheduled || a.minute == minute));
     s.sendControl(out);
     s.remember(m, out, move(decisions), generation);
     if (!s.started) {
@@ -1815,13 +1849,13 @@ struct Controller {
     }
     for (auto it = clients.begin(); it != clients.end();) {
       auto &c = it->second;
-      if (c.heard && !c.left && now - c.heard >= 120) {
+      if (c.heard && !c.left && now - c.lastSeen() >= 120) {
         if (c.sampleRadio) {
           journal.add(Log::SignalExpired, c.owner, it->first);
           it = clients.erase(it);
           continue;
         }
-        c.left = c.heard + 120;
+        c.left = c.lastSeen() + 120;
         retire(it->first, c, Log::Expired);
       }
       if (c.heard && c.left && now - c.left >= cfg.grace) {

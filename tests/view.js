@@ -2852,7 +2852,22 @@ async function testRadioSamples() {
 	await poll.fn();
 	assert(!clients.textContent.includes(ssid));
 	ap.networks.pop();
+	const presence={mac,slot,ssid,element:2,evidence:'join',mapped:true,generation:3,
+		rssi:-52,age:157,signal_age:4,radio_presence_age:4};
+	const explained='The AP reported this client on the same radio. The WLAN comes from the last association report.';
+	for (const change of [{},{mapped:false},{radio_presence_age:null},{radio_presence_age:-1}]) {
+		ap.stations=[{...presence,...change}];
+		await poll.fn();
+		clients.button('Details').click();
+		assert.equal(modal.textContent.includes(explained),!Object.keys(change).length);
+		if (!Object.keys(change).length) {
+			assert.match(modal.textContent,/join, 2, 157s/);
+			assert.match(modal.textContent,/Seconds since radio report4/);
+		}
+		modal.button('Close').click();
+	}
 	for (const lang of ['zh_Hans','zh_Hant']) {
+		ap.stations=[client];
 		const po=fs.readFileSync('luci-app-pipit/po/'+lang+'/pipit.po','utf8');
 		dialogLanguage=new Map([...po.matchAll(/^msgid "(.+)"\nmsgstr "(.+)"$/gm)].map(m=>[m[1],m[2]]));
 		const tr=key=>dialogLanguage.get(key);
@@ -2861,6 +2876,12 @@ async function testRadioSamples() {
 		assert(pane.textContent.includes(tr('Inferred WLAN')));
 		pane.button(tr('Details')).click();
 		assert(modal.textContent.includes(tr('The AP reported a signal on this radio. Pipit suggests the only configured WLAN. The association is unconfirmed.')));
+		modal.button(tr('Close')).click();
+		ap.stations=[presence];
+		await polls.at(-1).fn();
+		pane.button(tr('Details')).click();
+		assert(tr(explained) && modal.textContent.includes(tr(explained)));
+		assert(modal.textContent.includes(tr('Seconds since radio report')+'4'));
 		modal.button(tr('Close')).click();
 		const history=new Function('baseclass','_',fs.readFileSync(resourceRoot+'pipit/journal.js','utf8'))({extend:v=>v},tr);
 		for (const code of ['client.sample','client.signal_end','client.signal_expired'])

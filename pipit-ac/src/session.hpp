@@ -176,6 +176,8 @@ struct Session {
   J provisionFailure;
   J joinReport, statistics;
   bool stationReports = false;
+  // Only joins after requesting association reports qualify for radio liveness.
+  std::optional<uint64_t> reportsAfter;
   // A descriptor change also retires the previous Join's profile comparison.
   std::optional<PortReport> joinPorts;
   // Reserved for independent, verified observations only. No current

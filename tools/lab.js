@@ -431,6 +431,9 @@ function observer() {
         })),
         stations: d.stations.map(c => ({
           signal_age: number(c.signal_age), moves: number(c.movement?.count), previous_slot: slot(c.movement?.slot),
+          ...(c.evidence==='join' && c.element===2 && c.mapped===true &&
+              Number.isSafeInteger(c.radio_presence_age) && c.radio_presence_age>=0 ?
+            {radio_presence_age:c.radio_presence_age,slot_report_age:number(c.age)} : {}),
           last_move: lastMove(d,c), alternative_slot: slot(c.alternative_slot),
           client: alias(clients, c.mac), slot: slot(c.slot), mapped: c.mapped === true,
           ...(c.element===51 && c.evidence==='sample' && c.mapped===false && !c.slot ?

@@ -411,6 +411,8 @@ The controller list `legacy_report_aps` is empty by default. For an authorized t
 
 Loading the list sends no immediate command. Pipit checks it on the next Join under Legacy, together with the [exact live profile](protocol.md#legacy-association-reporting). Probe and Modern never request it. Removing the entry and reloading prevents further requests. The AP may retain the setting in RAM even after a controller rollback. Follow the [two-WLAN check](testing.md#two-wlan-association-check) and arrange a manual power cycle with the operator if recovery requires it.
 
+On this panel, **Clients → Details** shows the age of a radio report separately when it keeps a confirmed client visible. The WLAN comes from the last association. A radio report cannot identify a change between WLANs on the same band. Check the client itself if the network is in doubt.
+
 ## Experimental client admission
 
 In **Controller → Client admission**, add a client MAC to decline new single-link associations on managed APs. The controller section accepts repeated UCI entries such as `list deny_mac '02:00:00:00:00:ab'`. Standalone JSON accepts a `deny_mac` array. Use at most 256 unique unicast addresses. Remove an entry and apply to stop declining requests. No AP reprovisioning is required for this change.

@@ -2856,3 +2856,9 @@ msgstr "信号观测已过期"
 
 msgid "Pipit stopped showing a signal observation. No client departure was confirmed."
 msgstr "Pipit 已停止显示这条信号观测记录。尚未确认客户端断开。"
+
+msgid "Seconds since radio report"
+msgstr "距上次无线信号报告的秒数"
+
+msgid "The AP reported this client on the same radio. The WLAN comes from the last association report."
+msgstr "AP 在同一射频上检测到了此客户端。无线网络信息来自上次关联报告。"

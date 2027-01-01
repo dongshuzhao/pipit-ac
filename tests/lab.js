@@ -1057,6 +1057,14 @@ try {
   assert.equal(snapshotDevice.reconciliation[1].action,null);
   assert.deepEqual(snapshotDevice.power_levels,[6,null]);
   assert.equal(snapshotDevice.stations[0].signal_age,7);
+  const presence=extra=>observer()({...state,devices:[{...state.devices[0],stations:[{
+    element:2,mac:secret,ssid:secret,evidence:'join',slot:'radio1_wlan1',mapped:true,
+    age:157,radio_presence_age:3,...extra}]}]}).devices[0].stations[0];
+  assert.equal(presence().radio_presence_age,3);
+  assert.equal(presence().slot_report_age,157);
+  for (const change of [{mapped:false},{element:51},{evidence:'left'},{radio_presence_age:secret}])
+    assert(!('radio_presence_age' in presence(change)));
+  assert(!JSON.stringify(presence({age:secret})).includes(secret));
   const radioSample=(radio,hint)=>observer()({...state,devices:[{...state.devices[0],stations:[{
     element:51,mac:secret,ssid:secret,name:secret,evidence:'sample',slot:'',mapped:false,
     reported_radio:radio,slot_hint:hint}]}]}).devices[0].stations[0];

@@ -1993,6 +1993,8 @@ const candidate = (ap,s)=>ap.connected && ap.configured && s.evidence==='join' &
 
 function movementContent(data,a,s,details=false,hostname='') {
 	const m=s.movement, names=apNames(data.devices);
+	const presence=details && s.evidence==='join' && s.mapped && s.element===2 &&
+		Number.isSafeInteger(s.radio_presence_age) && s.radio_presence_age>=0;
 	const rows=[[_('Access point'),names(a)],[_('Band'),clientBandName(s)]];
 	if (details || s.rssi!=null) rows.push([_('Latest signal'),clientSignal(s)]);
 	if (details) {
@@ -2004,6 +2006,7 @@ function movementContent(data,a,s,details=false,hostname='') {
 		const hint=hintedNetwork(a,s);
 		rows.push([hint ? _('Inferred WLAN') : 'SSID',hint?.ssid || s.ssid || null],['VLAN',s.vlan===0 || s.vlan==='0' ? _('0 (Untagged)') : s.vlan],[_('First seen on AP'),s.since ? new Date(1000*s.since).toLocaleString() : null],
 			[_('Evidence'),evidence || null],[_('Retry / loss (%)'),Number.isFinite(metrics?.retry_pct) && Number.isFinite(metrics?.loss_pct) ? metrics.retry_pct+' / '+metrics.loss_pct : null]);
+		if (presence) rows.push([_('Seconds since radio report'),s.radio_presence_age]);
 	}
 	if (m) {
 		const previous=data.devices.find(other=>other.identity===m.ap);
@@ -2011,6 +2014,8 @@ function movementContent(data,a,s,details=false,hostname='') {
 			[_('Previous band'),band(m.slot)],[_('Previous slot'),m.slot],[_('Seconds since last move'),m.age]);
 	}
 	const content=[table([details ? _('Client') : _('Client movement'),s.name||s.mac],rows)];
+	if (presence)
+		content.push(E('p',{class:'description'},[text(_('The AP reported this client on the same radio. The WLAN comes from the last association report.'))]));
 	if (radioSample(s))
 		content.push(E('p',{class:'description'},[text(hintedNetwork(a,s) ?
 			_('The AP reported a signal on this radio. Pipit suggests the only configured WLAN. The association is unconfirmed.') :

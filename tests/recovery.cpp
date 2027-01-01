@@ -1171,12 +1171,27 @@ void dispatchTypes(const string &path, const string &driver) {
     p.drain(false);
   };
   p.drain(false);
+  string joinReport;
+  if (driver == "legacy") {
+    // The native suite covers exact discovery matching. Start this fixture
+    // with its matching address hint and supply independent synthetic Join data.
+    ac.cfg.legacyReportAPs.insert(id);
+    ap.rememberAddress(s.remote, nowSec(), true);
+    auto radio = hexbin("00040000");
+    for (int limit : {7, 256, 22, 3})
+      radio += byte1(radio.size() / 4) + byte1(2) + be(limit);
+    auto panel = hexbin("01000300") + word(0x2a126218) + word(0) + word(1) +
+                 byte1(7) + byte1(radio.size()) + radio;
+    joinReport = tlv(37, word(0x12345678) + be(81) + tlv(81, panel));
+  }
   for (int type : {3,5,11}) {
-    auto frame = msg(type,type,type==11 ? tlv(32,hexbin("010100")) : "");
+    auto frame = msg(type,type,type==11 ? tlv(32,hexbin("010100")) : type==3 ? joinReport : "");
     auto phase = s.phase;
     send(collision(frame,9));
     check(quiet(p) && s.phase==phase && s.observedRadios.empty(),"onboarding");
     valid(frame);
+    check(s.reportsAfter.has_value() == (driver == "legacy" && type != 3),
+          "report request boundary");
     require(s.phase==(type==3 ? "join" : type==5 ? "configure" : "change_state"),
             "valid onboarding failed");
   }
@@ -1226,6 +1241,61 @@ void dispatchTypes(const string &path, const string &driver) {
     valid(event);
     check(!reading().contains("reported_radio"), "join supersedes signal");
     require(ac.associations().at("associations").size()==1,"missing live binding");
+    auto &row = ac.clients.at(client);
+    const auto seq = ac.sequence, owner = row.generation;
+    row.heard = nowSec() - 100;
+    const auto heard = row.heard;
+    signal(25, 2);
+    check(!row.radioPresence && row.heard == heard, "other radio renewed a binding");
+    signal(26);
+    if (driver == "legacy") {
+      auto binding = ac.associations()["associations"].at(0);
+      check(row.radioPresence && row.heard == heard && row.rssi == -54 &&
+            binding.at("radio_presence_age") < 5 && binding.at("age") >= 100 &&
+            reading().at("radio_presence_age") < 5 && reading().at("element") == 2 &&
+            row.generation == owner && !row.moves && ac.sequence == seq, "radio presence");
+      // Advance the original slot report past expiry. Only a fresh, separate
+      // radio observation should keep the same generation alive.
+      row.heard = nowSec() - 149;
+      row.signalAt = nowSec() - 29;
+      const auto recent = row.signalAt;
+      signal(26); // identical retry
+      valid(msg(9,27,tlv(51,byte1(1)+word(0))));
+      valid(msg(9,28,tlv(51,byte1(1)+word(1)+rawmac(client)+byte1(-96))));
+      s.confirmedWlans.clear();
+      signal(29);
+      s.confirmedWlans = confirmed;
+      ac.tick();
+      check(row.confirmed() && row.signalAt == recent && ac.sequence == seq,
+            "empty, invalid, unconfirmed or duplicate report renewed a binding");
+      signal(30);
+      check(row.signalAt > recent && row.generation == owner && ac.sequence == seq,
+            "periodic presence lost");
+      row.signalAt = nowSec() - 120;
+      signal(31);
+      ac.tick();
+      check(!row.confirmed() && ac.associations()["associations"].empty(),
+            "late report revived an expired binding");
+      auto joinAgain = [&](int n) {
+        auto frame = event;
+        frame[12] = n;
+        valid(frame);
+        check(row.confirmed() && !row.radioPresence, "fresh join retained radio presence");
+      };
+      joinAgain(32);
+      signal(33);
+      valid(msg(9,34,tlv(37,word(0x12345678)+be(3)+tlv(3,be(257)+rawmac(client)))));
+      signal(35);
+      check(!row.confirmed() && ac.associations()["associations"].empty(),
+            "radio observation revived a departure");
+      joinAgain(36);
+      ac.cfg.legacyReportAPs.clear();
+      signal(37);
+      check(!row.radioPresence, "opt-out ignored");
+    } else {
+      check(!row.radioPresence && row.heard == heard && row.rssi == -48,
+            "unexpected radio presence");
+    }
     ac.call({{"method","led"},{"identity",id},{"value","on"}});
     require(!s.q.empty(),"missing pending command");
   }
