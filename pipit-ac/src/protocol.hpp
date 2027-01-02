@@ -91,16 +91,19 @@ string discovery(int id, string ip) {
          hexbin("04180005000000002f04180005010000003f") + tlv(10, ip + be(4)) +
          tlv(5, byte1(0) + model + byte1(0));
 }
-// One label-matched discovery profile. Never substitute it for reported
-// model text, element 81, a firmware database ID or a capability.
+// Label-matched discovery profiles. The board model number is a product
+// field, not necessarily the database ID. Keep reported text separate.
 constexpr auto panelHint = "TL-AP306I-PoE";
+constexpr auto xap1800Hint = "TL-XAP1800GI-PoE";
+constexpr auto xap1800Build = "1.0.11 Build 20220704 Rel.57012";
+constexpr unsigned xap1800Board = 0x01976d4d;
 // Return the current packet match separately. Saved display text cannot
 // substitute for discovery evidence on a new connection.
 pair<J, bool> parseAP(const string &s) {
   require(s.size() >= 21 && s[0] == 0 && (u(s, 1) >> 3) == 2 && wide(s, 8) == 1);
   J d = {{"model", ""}, {"hardware", ""}, {"firmware", ""}};
   bool candidate = num(s, 13) == s.size() - 13;
-  unsigned boards = 0, models = 0, descriptors = 0, hardware = 0, builds = 0;
+  unsigned boards = 0, models = 0, descriptors = 0, hardware = 0, builds = 0, modelCode = 0;
   unsigned vendor0 = 0, vendor26 = 0;
   for (auto &[t, v] : fields(s, 21)) {
     if (t == 38) {
@@ -112,7 +115,8 @@ pair<J, bool> parseAP(const string &s) {
       for (auto &[k, b] : fields(v, 4)) {
         if (k == 0) {
           ++models;
-          candidate &= b.size() == 4 && wide(b, 0) == 0x2a126218;
+          if (b.size() == 4) modelCode = wide(b, 0);
+          else candidate = false;
         }
         if (k == 4) {
           require(b.size() == 6 && !(u(b, 0) & 1) && b != string(6, 0),
@@ -165,12 +169,16 @@ pair<J, bool> parseAP(const string &s) {
       candidate &= p == v.size();
     }
   }
-  const bool panel = candidate && boards == 1 && models == 1 && descriptors == 1 &&
-                     hardware == 1 && builds == 1 && vendor0 == 1 && vendor26 == 1 &&
-                     d["model"] == "" && d["hardware"] == "3.0" &&
+  const bool textless = candidate && boards == 1 && models == 1 && descriptors == 1 &&
+                        hardware == 1 && builds == 1 && vendor0 == 1 && vendor26 == 1 &&
+                        d["model"] == "";
+  const bool panel = textless && modelCode == 0x2a126218 && d["hardware"] == "3.0" &&
                      d["firmware"] == "1.0.9 Build 20200812 Rel.2603";
   if (panel)
     d["discovery_model_hint"] = panelHint;
+  else if (textless && modelCode == xap1800Board && d["hardware"] == "1.0" &&
+           d["firmware"] == xap1800Build)
+    d["discovery_model_hint"] = xap1800Hint;
   require(d.contains("base_mac"), "Missing board MAC");
   d["identity"] = d["base_mac"];
   return {move(d), panel};

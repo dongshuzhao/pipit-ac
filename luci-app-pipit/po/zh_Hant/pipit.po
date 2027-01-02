@@ -21,11 +21,11 @@ msgstr "新增 AP"
 msgid "Review pending APs"
 msgstr "檢視待接管的 AP"
 
-msgid "If your AP has a FIT/FAT switch, set it to FIT (managed mode) before connecting power. Follow the printed label."
-msgstr "若 AP 有 FIT/FAT 開關，請在通電前依機身標示切換至 FIT（受管模式）。"
+msgid "If your AP has a FAT/FIT switch, set it to FIT (managed mode) before connecting power. Follow the printed label."
+msgstr "若 AP 有 FAT/FIT 開關，請在通電前依機身標示切換至 FIT（受管模式）。"
 
-msgid "FIT/FAT switch set to FIT (managed mode)"
-msgstr "FIT/FAT 開關已切換至 FIT（受管模式）"
+msgid "FAT/FIT switch set to FIT (managed mode)"
+msgstr "FAT/FIT 開關已切換至 FIT（受管模式）"
 
 msgid "Connect the AP uplink by Ethernet to a router LAN port or a switch port on the same network as the controller."
 msgstr "用網路線將 AP 上行埠接到路由器的 LAN 埠或交換器連接埠，確保與控制器在同一網路。"

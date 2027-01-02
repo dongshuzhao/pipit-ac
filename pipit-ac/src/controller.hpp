@@ -39,8 +39,10 @@ bool validLocalName(const string &s) {
 string defaultAPName(const J &info, const string &id) {
   if (id.size() != 17) return {};
   auto label = val(info, "model");
-  if (label.empty() && val(info, "discovery_model_hint") == panelHint)
-    label = panelHint;
+  if (label.empty()) {
+    const auto hint = val(info, "discovery_model_hint");
+    if (hint == panelHint || hint == xap1800Hint) label = hint;
+  }
   auto suffix = id.substr(12, 2) + id.substr(15, 2);
   for (auto &c : suffix) c = toupper(static_cast<unsigned char>(c));
   if (label.empty()) return "AP-" + suffix;
@@ -533,6 +535,13 @@ struct Controller {
       const auto &report = capabilities(a);
       if (!report.is_null())
         d["capabilities"] = report;
+      // A current report can contradict the inferred name. It cannot
+      // supply the missing discovery profile or authorize a driver.
+      if (val(d, "discovery_model_hint") == xap1800Hint &&
+          (!val(d, "model").empty() || val(d, "hardware") != "1.0" ||
+           val(d, "firmware") != xap1800Build ||
+           (!report.is_null() && !matchesXap1800Report(report))))
+        d.erase("discovery_model_hint");
       d.update({{"status", a.adopted ? "adopted" : "pending"},
                 {"ap_group", apGroups.group(id)},
                 {"driver", a.driver},
@@ -540,7 +549,7 @@ struct Controller {
                 {"profiles", a.profiles},
                 {"connected", a.online()},
                 {"led", a.led},
-                {"name", a.name.empty() ? defaultAPName(a.info, id) : a.name},
+                {"name", a.name.empty() ? defaultAPName(d, id) : a.name},
                 {"name_automatic", a.name.empty()},
                 {"default_led", a.desired},
                 {"radios", J::array()},

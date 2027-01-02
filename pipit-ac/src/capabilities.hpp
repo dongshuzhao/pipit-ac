@@ -207,6 +207,16 @@ bool panelJoin(const J &report) {
   return radios.size() == 1 && radios.at(0).at("band_ghz") == "2.4";
 }
 
+// Compare only with the display profile for this exact build. A matching
+// Join alone does not establish the model, edition or command support.
+bool matchesXap1800Report(const J &report) {
+  if (val(report, "source") != "join" || val(report, "hardware") != "1.0" ||
+      report.at("model_id") != 26701133)
+    return false;
+  const auto &radios = report.at("radios");
+  return radios.size() == 2 && radios.at(0).at("band_ghz") != radios.at(1).at("band_ghz");
+}
+
 // CAPWAP Radio Operational State reported in a Change State Event Request.
 J readRadioState(const string &message) {
   J radios = J::array();

@@ -492,7 +492,11 @@ async function exercise(){
  [1,0,9,2020].forEach((n,i)=>panel.build.writeUInt16BE(n,i*2));
  panel.build[8]=8;panel.build[9]=12;panel.build.writeUInt16BE(2603,12);
  const panelName='TL-AP306I-PoE';
- async function pendingPanel(opts={}){
+ const xapHint={revision:1,code:number32(26701133),build:Buffer.alloc(14)};
+ [1,0,11,2022].forEach((n,i)=>xapHint.build.writeUInt16BE(n,i*2));
+ xapHint.build[8]=7;xapHint.build[9]=4;xapHint.build.writeUInt16BE(57012,12);
+ const xapName='TL-XAP1800GI-PoE';
+ async function pendingTextless(opts={}){
   const before=(await call('status')).counters.discovery_requests;
   discover(opts.extra,opts.text,opts.revision||3,id,udp,host,1,{...panel,...opts});
   for(let i=0;i<50;i++){
@@ -500,10 +504,10 @@ async function exercise(){
    if(state.counters.discovery_requests>before)return state.devices[0];
    await delay(10);
   }
-  assert.fail('Missing synthetic panel discovery');
+  assert.fail('Missing synthetic discovery');
  }
  if(driver==='probe'){
-  const match=await pendingPanel();
+  const match=await pendingTextless();
   assert.equal(match.model,'');
   assert.equal(match.name,'TL-AP306I-PoE-0001');
   assert.equal(match.name_automatic,true);
@@ -516,8 +520,8 @@ async function exercise(){
   assert((await call('adopt','modern')).error);
   assert((await call('preview','modern')).error);
   const longModel='TL-'+'界'.repeat(42);
-  assert.equal((await pendingPanel({text:longModel})).name,longModel+'-0001');
-  assert.equal((await pendingPanel({text:longModel+'a'})).name,'AP-0001');
+  assert.equal((await pendingTextless({text:longModel})).name,longModel+'-0001');
+  assert.equal((await pendingTextless({text:longModel+'a'})).name,'AP-0001');
   const field=(k,b)=>Buffer.concat([Buffer.alloc(4),discoveryElement(k,b)]);
   const otherBuild=Buffer.from(panel.build);otherBuild[13]++;
   for(const opts of [{vendor:number32(1)},{code:number32(50732547)},{code:Buffer.alloc(3)},
@@ -527,9 +531,30 @@ async function exercise(){
     {descriptor:[field(1,panel.build)]},{descriptor:[Buffer.from([1])]},
     {extra:report()},{extra:discoveryElement(37,Buffer.alloc(6))},
     {text:'TL-Other'},{text:panelName}]){
-   const ap=await pendingPanel(opts);
+   const ap=await pendingTextless(opts);
    assert.equal(ap.discovery_model_hint,undefined);
    assert.equal(ap.model,opts.text||'');
+   assert.equal(ap.name,(opts.text||'AP')+'-0001');
+  }
+  const pending=await pendingTextless(xapHint);
+  assert.equal(pending.model,'');
+  assert.equal(pending.discovery_model_hint,xapName);
+  assert.equal(pending.name,xapName+'-0001');
+  assert.equal(pending.firmware,'1.0.11 Build 20220704 Rel.57012');
+  assert.equal(pending.capabilities,undefined);
+  assert.equal(pending.ethernet_ports.count,null);
+  assert.equal(pending.roaming_join,undefined);
+  assert.equal((await call('preview','modern')).driver,'modern');
+  const summary=require('../tools/lab').observer()(await call('status'));
+  assert.equal(summary.devices[0].model_source,'inferred_discovery');
+  assert(!JSON.stringify(summary).includes(xapName));
+  const changed=Buffer.from(xapHint.build);changed[13]--;
+  for(const opts of [{vendor:number32(1)},{code:panel.code},{code:Buffer.alloc(3)},
+    {revision:2},{build:changed},{build:panel.build},{board:[discoveryElement(0,xapHint.code)]},
+    {extra:report()},{descriptor:[field(1,xapHint.build)]},{extra:build(pending.firmware)},
+    {text:xapName},{text:'TL-Other'}]){
+   const ap=await pendingTextless({...xapHint,...opts});
+   assert.equal(ap.discovery_model_hint,undefined);
    assert.equal(ap.name,(opts.text||'AP')+'-0001');
   }
  }
@@ -659,7 +684,7 @@ async function exercise(){
  assert((await request({method:'group_create',value:123})).error);
  await failedWrites([['adopt',driver]]);
  assert.deepEqual(JSON.parse(readState() || '{"devices":{}}').devices,{});
- if(driver==='probe')assert.equal((await pendingPanel()).discovery_model_hint,panelName);
+ if(driver==='probe')assert.equal((await pendingTextless()).discovery_model_hint,panelName);
  assert((await call('adopt')).ok);
  if(driver==='probe'){
   assert.equal((await device()).discovery_model_hint,panelName);
@@ -681,11 +706,11 @@ async function exercise(){
  if(driver!=='probe')assert((await call('driver',driver)).ok);
  if(driver==='modern'){
   // A later matching discovery must fail validation before a Modern reply.
-  await pendingPanel();
+  await pendingTextless();
   assert.equal((await call('status')).counters.discovery_responses,0);
  }
  if(driver==='probe'){
-  assert.equal((await pendingPanel()).discovery_model_hint,panelName);
+  assert.equal((await pendingTextless()).discovery_model_hint,panelName);
   assert((await call('driver','modern')).error);
  }else discover(report());
  await delay(250);assert.equal(responses,1);
@@ -1174,7 +1199,7 @@ async function exercise(){
    }
    assert.fail('Missing reporting policy reload');
   }
-  if(driver!=='modern')await pendingPanel();
+  if(driver!=='modern')await pendingTextless();
   await sendJoin(joined);
   const plain=await configReply();
   assert(!plain.includes(switches));
@@ -1201,11 +1226,11 @@ async function exercise(){
    const otherBuild=Buffer.from(panel.build);otherBuild[13]++;
    for(const opts of [{build:otherBuild},{code:number32(50732547)},
      {board:[discoveryElement(0,panel.code)]},{extra:report()}]){
-    await pendingPanel(opts);
+    await pendingTextless(opts);
     assert.deepEqual(await configReply(),plain);
     await sendJoin(joined);
     assert.deepEqual(await configReply(),plain);
-    await pendingPanel();
+    await pendingTextless();
     assert.deepEqual(await configReply(),plain); // No reuse of a stale Join.
     await sendJoin(joined);
     assert.deepEqual(await configReply(),expected);
@@ -1215,6 +1240,25 @@ async function exercise(){
   assert.deepEqual(await configReply(),plain);
   await select([id]);
   assert.deepEqual(await configReply(),plain); // Re-enabling also needs a fresh Join.
+  if(driver==='probe'){
+   const profile={id:26701133,revision:1,version:0,slots:8,clients:[128,128],power:[19,18],ax:true,wpa3:true};
+   await pendingTextless(xapHint);
+   const sameBand=profileReport(profile);
+   sameBand[32]=1; // Two 5 GHz radio reports conflict with this profile.
+   for(const body of [joined,sameBand,profileReport({...profile,revision:2}),profileReport({...profile,id:1323088867})]){
+    await sendJoin(body);
+    const ap=await device();
+    assert.equal(ap.capabilities.source,'join');
+    assert.equal(ap.discovery_model_hint,undefined);
+    assert.equal(ap.name,'Office'); // Keep the saved alias through conflicting evidence.
+    assert.equal(ap.name_automatic,false);
+   }
+   await sendJoin(profileReport(profile));
+   assert.equal((await device()).discovery_model_hint,xapName);
+   assert.equal((await device()).name,'Office');
+   assert.deepEqual(await configReply(),plain);
+   assert.equal((await pendingTextless({...xapHint,code:number32(1)})).discovery_model_hint,undefined);
+  }
   await select([]);
   config(rows);
   discover(report());await delay(100);

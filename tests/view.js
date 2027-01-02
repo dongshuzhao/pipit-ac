@@ -3456,12 +3456,12 @@ async function testAPSetup() {
 		assert.equal(modalTitle,'Add new AP');
 		const guide=modal, steps=guide.querySelector('ol').children;
 		assert.equal(steps.length,3);
-		assert.match(steps[0].textContent,/FIT\/FAT.*FIT \(managed mode\).*before connecting power.*printed label/);
+		assert.match(steps[0].textContent,/FAT\/FIT.*FIT \(managed mode\).*before connecting power.*printed label/);
 		assert.match(steps[1].textContent,/uplink.*Ethernet.*router LAN port.*switch port.*same network.*controller/);
 		assert.match(steps[2].textContent,/compatible PoE.*power supply.*power.*Ethernet link/);
 		const img=steps[0].querySelector('img');
 		assert.equal(img.src,'/luci-static/resources/pipit/fit-switch.svg');
-		assert.match(img.alt,/set to FIT/);
+		assert.match(img.alt,/FAT\/FIT switch set to FIT/);
 		assert.deepEqual([img.width,img.height],[168,72]);
 		assert.equal(img.parentNode.class,'pipit-fit-switch');
 		assert(!guide.button('Adopt AP') && review(guide).hidden);
@@ -3553,6 +3553,34 @@ async function testAPSetup() {
 				modal.button('Close').click();
 			}
 			if (!change.model) assert([...list.walk()].some(n=>n.class==='pipit-ap-icon pipit-ap-icon-generic'));
+		}
+		// A textless XAP has its own exact discovery profile. Its icon
+		// and plain label do not grant catalog details or panel policy.
+		const xap={...panelAP,hardware:'1.0',firmware:'1.0.11 Build 20220704 Rel.57012',
+			discovery_model_hint:'TL-XAP1800GI-PoE'};
+		await poll(status([xap,panelAP]));
+		search.value='xap1800gi'; search.oninput();
+		assert.equal(rows().length,1);
+		assert.equal(list.querySelector('.pipit-ap-model').textContent,xap.discovery_model_hint);
+		assert([...list.walk()].some(n=>n.class==='pipit-ap-icon' && n.style?.includes('wall-edge.svg')));
+		list.button('Details').click();
+		await new Promise(resolve=>setImmediate(resolve));
+		assert(modal.textContent.includes('Inferred from discovery profile'));
+		assert(!modal.textContent.includes('Hardware reference'));
+		modal.button('Close').click();
+		if (admin) {
+			list.button('Manage').click();
+			const mode=[...modal.walk()].find(n=>n.id==='pipit-field-driver');
+			assert.equal(mode.value,'probe');
+			assert.deepEqual(mode.children.map(n=>n.value),['probe','legacy','modern']);
+			modal.button('Close').click();
+		}
+		else assert(!list.button('Manage'));
+		search.value=''; search.oninput();
+		for (const change of [{firmware:'1.0.9 Build 20211202 Rel.58279'},{hardware:'2.0'},
+			{discovery_model_hint:'TL-AP306I-PoE'},{model:'TL-Other'}]) {
+			await poll(status([{...xap,...change}]));
+			assert.equal(list.querySelector('.pipit-ap-model').textContent,change.model || 'Unknown');
 		}
 		filter.value='pending'; filter.onchange();
 		// Keep an unrelated filter, search, pagination and native tab badge
@@ -3661,15 +3689,15 @@ async function testAPSetup() {
 	assert.match(svg,/viewBox="0 0 168 72"/);
 	assert.match(svg,/text-anchor="middle"/);
 	const labels=[...svg.matchAll(/<text x="(\d+)" y="(\d+)">(FIT|FAT)<\/text>/g)];
-	assert.deepEqual(labels.map(m=>m[3]),['FIT','FAT']);
+	assert.deepEqual(labels.map(m=>m[3]),['FAT','FIT']);
 	const rectangles=[...svg.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"[^>]*>/g)];
 	assert.equal(rectangles.length,2);
 	const [rail,slider]=rectangles;
 	assert.match(rail[0],/fill="none" stroke="currentColor"/);
 	assert.match(slider[0],/fill="currentColor"/);
 	assert(labels.every(m=>Number(m[2])<Number(rail[2])));
-	assert.equal(Number(slider[1])+Number(slider[3])/2,Number(labels[0][1]));
-	assert(Number(slider[1])+Number(slider[3])<Number(labels[1][1]));
+	assert.equal(Number(slider[1])+Number(slider[3])/2,Number(labels[1][1]));
+	assert(Number(slider[1])>Number(labels[0][1]));
 	assert(!/<(?:path|filter|linearGradient|radialGradient|pattern|style)\b|#[0-9a-f]{3,8}/i.test(svg));
 	const css=fs.readFileSync(resourceRoot+'pipit/dashboard.css','utf8');
 	assert.match(css,/\.pipit-fit-switch\s*\{[^}]*inline-size:\s*min\(100%, 168px\);/);

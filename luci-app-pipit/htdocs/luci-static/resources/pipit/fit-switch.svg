@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="168" height="72" viewBox="0 0 168 72"
      role="img" aria-labelledby="switch-title switch-detail">
-  <title id="switch-title">FIT/FAT switch set to FIT</title>
+  <title id="switch-title">FAT/FIT switch set to FIT</title>
   <desc id="switch-detail">The slider sits under FIT, the managed mode.</desc>
   <g fill="currentColor" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="bold">
-    <text x="43" y="22">FIT</text>
-    <text x="125" y="22">FAT</text>
+    <text x="43" y="22">FAT</text>
+    <text x="125" y="22">FIT</text>
   </g>
   <rect x="2" y="31" width="164" height="39" rx="4" fill="none" stroke="currentColor" stroke-width="3"/>
-  <rect x="7" y="36" width="72" height="29" rx="2" fill="currentColor"/>
+  <rect x="89" y="36" width="72" height="29" rx="2" fill="currentColor"/>
 </svg>

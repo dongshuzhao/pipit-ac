@@ -191,10 +191,10 @@ function apSetup(admin, review, openSettings) {
 		dialog.update();
 		const steps = E('ol',{class:'pipit-setup-steps'},[
 			E('li',{},[
-				text(_('If your AP has a FIT/FAT switch, set it to FIT (managed mode) before connecting power. Follow the printed label.')),
+				text(_('If your AP has a FAT/FIT switch, set it to FIT (managed mode) before connecting power. Follow the printed label.')),
 				E('span',{class:'pipit-fit-switch'},[
 					E('img',{src:L.resource('pipit/fit-switch.svg'),width:168,height:72,
-						alt:_('FIT/FAT switch set to FIT (managed mode)')})
+						alt:_('FAT/FIT switch set to FIT (managed mode)')})
 				])
 			]),
 			E('li',{},[text(_('Connect the AP uplink by Ethernet to a router LAN port or a switch port on the same network as the controller.'))]),
@@ -657,9 +657,13 @@ function previewWarning(w) {
 
 // Presentation only. Catalog and capability lookups always take raw model text.
 function discoveryHint(ap) {
-	return !ap.model && ap.discovery_model_hint==='TL-AP306I-PoE' &&
-		ap.hardware==='3.0' && ap.firmware==='1.0.9 Build 20200812 Rel.2603' ?
-		ap.discovery_model_hint : '';
+	if (ap.model) return '';
+	const hint=ap.discovery_model_hint;
+	if (hint==='TL-AP306I-PoE' && ap.hardware==='3.0' && ap.firmware==='1.0.9 Build 20200812 Rel.2603')
+		return hint;
+	if (hint==='TL-XAP1800GI-PoE' && ap.hardware==='1.0' && ap.firmware==='1.0.11 Build 20220704 Rel.57012')
+		return hint;
+	return '';
 }
 // Decoration only. Hardware reference and eligibility still use the reported model.
 function iconModel(ap) {
@@ -1229,7 +1233,7 @@ function manage(ap, data, refresh, openRadio, moveAssignments, ports) {
 		await refresh();
 	}
 	const modes = [['probe', _('Probe (no provisioning)')], ['legacy', _('Legacy (2.4 GHz, 4 slots)')]];
-	if (!discoveryHint(ap) && !(ap.model || '').includes('TL-AP306I-PoE'))
+	if (discoveryHint(ap)!=='TL-AP306I-PoE' && !(ap.model || '').includes('TL-AP306I-PoE'))
 		modes.push(['modern', _('Modern (dual band)')]);
 	const driver = select(modes, pending ? 'probe' : ap.driver || 'probe');
 	const modeTitle = pending ? _('Adopt AP') : _('Change mode');

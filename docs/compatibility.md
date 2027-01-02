@@ -27,9 +27,15 @@ Pipit requires a single matching board and model field, a single descriptor with
 
 The hint blocks Modern like the reported AP306I name. It confers no capability, hardware reference, port count or driver approval. The firmware row above covers a different build. The initial 1.0.9 Probe attempt encountered a DTLS version mismatch and provided no Join or provisioning evidence. Check [client observations](testing.md#single-wlan-client-check) separately from AP discovery and provisioning. The [optional reporting path](protocol.md#legacy-association-reporting) additionally requires an explicit AP selection and current Join evidence. It does not extend to 1.0.6 or to other Legacy builds.
 
+### XAP1800GI discovery hint
+
+For TL-XAP1800GI-PoE V1.0 the display profile requires **1.0.11 Build 20220704 Rel.57012** and board model number `0x01976d4d` under vendor `0x12345678`. It uses the same strict checks for a single board field, descriptor and vendor subtypes as the AP306I profile. Here the numeric value coincides with product ID 26701133. This coincidence does not establish a general mapping between the two fields.
+
+The label comes from one matched unit. Pipit suppresses it if the current Join report contradicts the product, revision or two-band profile. A Join report alone cannot generate it. The name and wall icon do not identify an edition, enable a driver, or establish support for the Modern wireless template. The older 1.0.9 build has separate firmware evidence. Check the printed model before adoption.
+
 ### Passive transport observations
 
-The [TL-XAP1800GI-PoE V1.0 report](reports/tl-xap1800gi-poe.md#stock-controller-observations) records two captures with a stock controller on **1.0.11 Build 20220704 Rel.57012**. The 1.0.9 image above is older. Neither the handler table nor the roaming path has been verified on 1.0.11. The cold start negotiated DTLS 1.0 on UDP 5246. All five Pipit stages remain untested for this AP.
+The [TL-XAP1800GI-PoE V1.0 report](reports/tl-xap1800gi-poe.md#stock-controller-observations) records two captures with a stock controller on **1.0.11 Build 20220704 Rel.57012**. The 1.0.9 image above is older. Neither the handler table nor the roaming path has been verified on 1.0.11. The cold start negotiated DTLS 1.0 on UDP 5246. Those stock observations provide no Pipit stage results.
 
 ## AP specifications from firmware
 

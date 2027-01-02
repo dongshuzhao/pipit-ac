@@ -40,7 +40,7 @@ Configurations that select a Linux device directly still need a restart after an
 
 ## Add a wired AP in LuCI
 
-Open **Overview → Add new AP** for a short wiring guide. It works before the first AP appears. If the AP has a FIT/FAT switch, follow the printed label and set it to **FIT** (managed mode) before connecting power, including PoE. Connect the Ethernet uplink to a LAN port on the router or a switch port on the controller network. Check the link and use compatible PoE or the AP’s supported supply.
+Open **Overview → Add new AP** for a short wiring guide. It works before the first AP appears. If the AP has a FAT/FIT switch, follow the printed label and set it to **FIT** (managed mode) before connecting power, including PoE. Connect the Ethernet uplink to a LAN port on the router or a switch port on the controller network. Check the link and use compatible PoE or the AP’s supported supply.
 
 When discovery finds an AP, **Review pending APs** on Overview or in the guide opens **Access points** on the first page of **Pending** and clears the old search. Compare the AP with its label. A read-only user can inspect **Details** and ask an administrator to adopt it. If the controller is stopped or in **Discovery only**, an administrator can open **Controller** to review settings. The guide never enables the controller, changes modes or adopts a device.
 
@@ -120,7 +120,7 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 
 ## AP names
 
-An unnamed AP appears in Pending, Overview and `pipit-ctl status` with its model, a hyphen and the last four MAC digits in uppercase, for example `TL-AP306I-PoE-00FE`. An [inferred model](compatibility.md#ap306i-discovery-hint) can supply the label. If the model is unknown or too long for the 50-character name limit, Pipit uses `AP-00FE`. The full MAC remains available to distinguish identical names.
+An unnamed AP appears in Pending, Overview and `pipit-ctl status` with its model, a hyphen and the last four MAC digits in uppercase, for example `TL-AP306I-PoE-00FE`. An exact discovery match for the [AP306I](compatibility.md#ap306i-discovery-hint) or [XAP1800GI](compatibility.md#xap1800gi-discovery-hint) can supply the label. Check **Details → Overview → Model source** to distinguish it from AP-reported text. If the model is unknown or too long for the 50-character name limit, Pipit uses `AP-00FE`. The full MAC remains available to distinguish identical names.
 
 Set **Access points → Manage → Local name** and choose **Rename** to save a custom name on the controller. Clear it to restore automatic naming. Automatic names follow discovery and require no AP command or saved alias. Status marks them with `name_automatic`. Avoid sharing generated names in reports because they contain part of the MAC address.
 
