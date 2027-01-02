@@ -446,7 +446,7 @@ function overview(notice, details, setup) {
 			dom.content(traffic,[]);
 			return;
 		}
-		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.groupLabel,a.source_ip,a.awaiting_discovery,a.connected,a.model,discoveryHint(a),a.networks,a.driver,a.radios,
+		const next = JSON.stringify(adopted.map(a=>[a.identity,a.displayName,a.groupLabel,a.source_ip,a.awaiting_discovery,a.connected,iconModel(a),a.networks,a.driver,a.radios,
 			a.stations.map(s=>[s.slot,s.mac,s.name,s.ssid,s.reported_radio,hintedNetwork(a,s)?.slot])]));
 		if (next!==signature) {
 			drawMap(adopted);
@@ -665,13 +665,25 @@ function discoveryHint(ap) {
 		return hint;
 	return '';
 }
-// Decoration only. Hardware reference and eligibility still use the reported model.
+// Decoration only. Preserve old status support. Keep capability checks and
+// assignment eligibility on the original discovery fields.
 function iconModel(ap) {
+	if (ap.model_source === 'conflict') return '';
+	if (ap.model_source === 'join_apdb' || ap.model_source === 'discovery_apdb')
+		return ap.display_model || '';
 	return ap.model || discoveryHint(ap);
 }
 
 function modelLabel(ap) {
-	return discoveryHint(ap) || catalog.displayModel(ap.model);
+	return catalog.displayModel(iconModel(ap));
+}
+
+function modelSource(ap) {
+	if (ap.model_source === 'join_apdb') return _('Reported by the AP during Join');
+	if (ap.model_source === 'discovery_apdb') return _('AP database report during discovery');
+	if (ap.model_source === 'conflict') return _('Conflicting evidence');
+	if (ap.model) return _('Reported by the AP during discovery');
+	return discoveryHint(ap) ? _('Inferred from discovery profile') : '';
 }
 
 // An automatic name already contains the model. Keep the raw model
@@ -994,12 +1006,17 @@ function showDetails(ap, initial, log) {
 	const events = log.link;
 	const details = E('div',{class:'pipit-dialog'},[deviceHeader(ap)]);
 	const general = E('div');
+	const source = modelSource(ap);
 	const versions = [
-		...(discoveryHint(ap) ? [[_('Model source'), _('Inferred from discovery profile')]] : []),
+		...(source ? [[_('Model source'), source]] : []),
 		...(ap.hardware ? [[_('Hardware revision'), ap.hardware]] : []),
 		...(ap.firmware ? [[_('Reported firmware'), ap.firmware]] : [])
 	];
 	if (versions.length) general.append(table([_('Device information'), _('Value')],versions));
+	if (ap.model_conflict)
+		general.append(E('p',{class:'alert-message warning'},[text(_('Reports disagree about the AP model or hardware revision.'))]));
+	if (ap.invalid_model_name)
+		general.append(E('p',{class:'description'},[text(_('The AP sent an invalid or duplicate product name. Check the printed label.'))]));
 	if (catalog.needsTemplateCheck(ap))
 		general.append(E('p',{class:'alert-message warning'},[text(templateWarning)]));
 	const report = reportedCapabilities(ap);
@@ -2380,7 +2397,7 @@ function roamingDiagnostics(loading,log,selectedCount,choose) {
 			const keys = features.filter(k=>selected[k]);
 			const rows = [
 				[_('Access point'),...review.map(({label,ap})=>withDetail(label,
-					[catalog.displayModel(ap.model),ap.hardware && 'V'+ap.hardware].filter(Boolean).join(' ')))],
+					[modelLabel(ap),ap.hardware && 'V'+ap.hardware].filter(Boolean).join(' ')))],
 				[_('Network name (SSID)'),...review.map(end=>withDetail(end.ssid,'VLAN '+end.vlan))],
 				[_('Configured security'),...review.map(end=>securityLabel(end.w))],
 				[_('Join product and revision (81)'),...peers.map(({ap})=>{
@@ -2405,8 +2422,8 @@ function roamingDiagnostics(loading,log,selectedCount,choose) {
 		[['exact',_('Exact inventory match')],['related',_('Related build only')],['conflict',_('Conflicting evidence')]],
 		_('AP or model'),_('No connected access points.'),({peers,selected})=>peers.map(p=>{
 			const {ap,name,result} = p;
-			return {key:ap.identity,ap,search:[name,ap.model,ap.firmware],tags:[result.kind,...(result.differences?.length || result.reviewFT?['conflict']:[])],
-				cells:()=>[lines([name,catalog.displayModel(ap.model),ap.hardware && 'V'+ap.hardware]),guidance(p,selected),
+			return {key:ap.identity,ap,search:[name,ap.model,modelLabel(ap),ap.firmware],tags:[result.kind,...(result.differences?.length || result.reviewFT?['conflict']:[])],
+				cells:()=>[lines([name,modelLabel(ap),ap.hardware && 'V'+ap.hardware]),guidance(p,selected),
 					joinCell(result),firmwareCell(result,ap),hardware(result.profile)]};
 		}),{groupColumn:2},flagHelp,true);
 	const pairs = listing('roaming-pairs',_('Two-AP WLAN check'),
@@ -2438,7 +2455,7 @@ function roamingDiagnostics(loading,log,selectedCount,choose) {
 		return listing('roaming-'+element,trigger ? triggerTitle : rrmTitle,
 			[_('Access point'),...observationHeaders(trigger),''],[],_('AP or model'),_('No matching entries'),
 			items=>items.map(({ap,name,key,r})=>({
-				key:ap.identity+'/'+key,ap,search:[name,ap.model,ap.identity],
+				key:ap.identity+'/'+key,ap,search:[name,ap.model,modelLabel(ap),ap.identity],
 				cells:()=>[name,...observationCells(r),button(_('Details'),()=>showDetails(ap,'observations',log))]
 			})),{groupColumn:1},'',true);
 	}
@@ -3598,8 +3615,9 @@ function editors(getStatus,goWireless,getVlanHints,edited) {
 			query.oninput = () => {
 				const needle = query.value.trim().toLowerCase();
 				nodes.forEach((n,i)=>{
-					const raw = byId.get(keys[i])?.model || '';
-					n.hidden = !n.textContent.toLowerCase().includes(needle) && !raw.toLowerCase().includes(needle);
+					const ap = byId.get(keys[i]);
+					n.hidden = !n.textContent.toLowerCase().includes(needle) &&
+						!(ap && [ap.model,modelLabel(ap)].some(m=>m?.toLowerCase().includes(needle)));
 				});
 				// Only a unique reported IP may resolve to an AP. Persist its MAC.
 				const status = getStatus();

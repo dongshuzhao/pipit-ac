@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "protocol.hpp"
+#include <string_view>
 
 // AP database reports use counted byte-sized TLVs inside a regular vendor TLV.
 template <class Visit>
@@ -119,13 +120,63 @@ J ethernetPorts(J join, J discovery, J firmware, bool mismatch) {
           {"supported_modes", nullptr}, {"observed_mode", nullptr}, {"vlan", nullptr}};
 }
 
-J capabilityReport(const string &v, PortReport &ports) {
+// Device attribute 1 is the AP database product name. It is optional,
+// independent of the radio limits, and never an operator-assigned alias.
+// Accept a complete product label only, never a substring of another field.
+struct ReportedModel {
+  string name;
+  bool invalid = false;
+
+  static bool valid(string_view s) {
+    if (s.size() > 64 || s.compare(0, 3, "TL-") != 0) return false;
+    auto ap = s.find("AP", 3);
+    if (ap == string_view::npos || ap > 8 || ap + 2 >= s.size() ||
+        s[ap + 2] < '0' || s[ap + 2] > '9') return false;
+    constexpr string_view power = "非标PoE";
+    for (size_t i = 3; i < s.size();) {
+      auto c = s[i];
+      if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+          (c >= '0' && c <= '9') || (i > ap + 2 && (c == '-' || c == '/'))) {
+        ++i;
+        continue;
+      }
+      if (i < ap + 3) return false;
+      if (s[i - 1] == '-' && s.substr(i, power.size()) == power) {
+        i += power.size();
+        continue;
+      }
+      auto suffix = s.substr(i + (c == ' '));
+      return suffix == "易展版" || suffix == "标准版" ||
+             suffix == "易展Turbo版" || suffix == "易展 Turbo版";
+    }
+    return s.back() != '-' && s.back() != '/';
+  }
+
+  // Compare the same two spellings as LuCI, preserving edition suffixes.
+  static string comparable(string s) {
+    s.erase(remove(s.begin(), s.end(), ' '), s.end());
+    for (char &c : s) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+    if (s == "TL-XAP1807GC-POEDC") return "TL-XAP1807GC-POE/DC";
+    return s;
+  }
+
+  void add(const string &s) {
+    if (invalid || !name.empty() || !valid(s)) {
+      name.clear();
+      invalid = true;
+    } else name = s;
+  }
+};
+
+J capabilityReport(const string &v, PortReport &ports, ReportedModel &modelName) {
   require(v.size() >= 16 && u(v, 0) <= 1);
   J report = {{"version", u(v, 0)}, {"vendor", u(v, 1)},
               {"hardware", to_string(u(v, 2)) + "." + to_string(u(v, 3))},
               {"model_id", wide(v, 4)}, {"radios", J::array()}};
   attributes(v, 16, u(v, 15), [&](unsigned k, const string &b) {
-    if (k == 4) {
+    if (k == 1 && u(v, 1) == 0) {
+      modelName.add(b);
+    } else if (k == 4) {
       ports.add(b);
     } else if (k == 7) {
       auto &radios = report["radios"];
@@ -137,7 +188,7 @@ J capabilityReport(const string &v, PortReport &ports) {
       require(b.size() == 1 && !report.contains(key));
       report[key] = u(b, 0) != 0;
     }
-    // Ignore names, hardware IDs and unrecognized extensions.
+    // Ignore other strings, hardware IDs and unrecognized extensions.
   });
   require(!report["radios"].empty());
   return report;
@@ -174,8 +225,10 @@ RoamingJoin readRoamingJoin(const string &m) {
 }
 
 // Optional telemetry must never interrupt the handshake.
-J readCapabilities(const string &m, size_t start, unsigned &invalid, PortReport &ports) {
+J readCapabilities(const string &m, size_t start, unsigned &invalid, PortReport &ports,
+                   ReportedModel &modelName) {
   ports = {};
+  modelName = {};
   J result;
   try {
     for (auto &[t, b] : fields(m, start)) {
@@ -183,13 +236,14 @@ J readCapabilities(const string &m, size_t start, unsigned &invalid, PortReport 
           num(b, 6) != 81)
         continue;
       require(result.is_null() && b.size() >= 10 && num(b, 8) == b.size() - 10);
-      result = capabilityReport(b.substr(10), ports);
+      result = capabilityReport(b.substr(10), ports, modelName);
       result["source"] = start == 21 ? "discovery" : "join";
     }
   } catch (const runtime_error &) {
     // The second element 81 invalidates the whole observation. A bad
     // device attribute alone leaves the independent radio limits usable.
     ports.state = result.is_null() ? PortReport::Invalid : PortReport::Duplicate;
+    modelName = {};
     ++invalid;
     return nullptr;
   }

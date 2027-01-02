@@ -924,9 +924,15 @@ try {
   require("./lab-restore")(run,secret,xapBuilds);
   require("./lab-reconcile")(run,secret);
   for (const [fields,source] of [[{},'unknown'],[{discovery_model_hint:secret},'inferred_discovery'],
-    [{model:secret,discovery_model_hint:secret},'reported']]) {
-    const device=observer()({...state,devices:[{...state.devices[0],...fields}]}).devices[0];
+    [{model:secret,discovery_model_hint:secret},'reported'],
+    [{model_source:'join_apdb',discovery_model_hint:secret},'join_apdb'],
+    [{model_source:'discovery_apdb'},'discovery_apdb'],
+    [{model_source:'conflict',model_conflict:true},'conflict'],
+    [{model_source:secret,invalid_model_name:true},'unknown']]) {
+    const device=observer()({...state,devices:[{...state.devices[0],display_model:secret,...fields}]}).devices[0];
     assert.equal(device.model_source,source);
+    assert.equal(device.model_conflict,fields.model_conflict===true);
+    assert.equal(device.invalid_model_name,fields.invalid_model_name===true);
     assert(!JSON.stringify(device).includes(secret));
   }
   for(const [name_automatic,source] of [[true,'automatic'],[false,'manual'],[undefined,'unknown'],[secret,'unknown']]){

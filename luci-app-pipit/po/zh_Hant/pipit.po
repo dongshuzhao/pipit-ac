@@ -117,6 +117,18 @@ msgstr "型號來源"
 msgid "Inferred from discovery profile"
 msgstr "依探索資訊比對推斷"
 
+msgid "Reported by the AP during Join"
+msgstr "AP 在加入時回報"
+
+msgid "AP database report during discovery"
+msgstr "探索時 AP 回報的裝置資料庫"
+
+msgid "Reported by the AP during discovery"
+msgstr "AP 在探索時回報"
+
+msgid "The AP sent an invalid or duplicate product name. Check the printed label."
+msgstr "AP 回報的產品名稱無效或重複。請核對機身標籤。"
+
 msgid "Hardware revision"
 msgstr "硬體版本"
 

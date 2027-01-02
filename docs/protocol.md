@@ -54,6 +54,14 @@ The latest complete Join Request (control type 3) replaces the session’s optio
 
 For compatibility previews, `devices[].networks[]` also includes the configured numeric `auth` alongside `security`. For PSK (1), auth 1 selects WPA, 2 selects WPA2 and 3 selects automatic mode. Mixed PSK/SAE (4) uses auth 3. These are configuration codes, separate from an AP driver’s WPA mode and AKM mask. No key is included.
 
+### AP product names
+
+[WTP Board Data](https://www.rfc-editor.org/rfc/rfc5415.html#section-4.6.40) carries a model number. On the reviewed textless discovery profiles this is a four-byte value. It cannot generally be converted to a catalog name. A separate optional field in vendor report 81 can supply actual product text.
+
+On the two [XAP3000GI firmware builds](compatibility.md#access-points), the AP database reader consumes `ap_name`. When present, the writer emits device attribute 1 with a one-byte length and the string bytes. On TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n the Discovery and Join handlers read that attribute into the same field as the database product name, bounded at 64 bytes. Radio attribute 1 is a slot limit. Pipit accepts a single bounded TP-Link AP model label in a valid vendor-zero report, including the supported UTF-8 edition suffixes. It ignores other strings, nested names, arbitrary binary data and hardware identifiers. An invalid or duplicate name alone leaves valid radio limits usable.
+
+In status, `model` retains the original discovery text. `display_model` and `model_source` describe the operator-facing label. Existing discovery text (`reported`) takes precedence. When absent, a current Join name (`join_apdb`) or fresh discovery report (`discovery_apdb`) can supply it. A matching discovery profile (`inferred_discovery`) is a fallback. An unresolved conflict gives `conflict` and no new label. Missing evidence gives `unknown`. Check `model_conflict` and `invalid_model_name` for disagreements and rejected names. A new Join replaces the preceding report, including an omission. These report names are volatile and never select a driver, change the saved local name or qualify the AP for configuration.
+
 ### Ethernet access VLAN preview
 
 The ordinary TL-R5010PE-EN V1.0 1.0.5 Build 250528 Rel.58934n selection uses subtype 48 for one front jack (one 32-bit value) and subtype 67 for two to four (four 16-bit slots). These are record shapes. A count alone cannot identify the jack order or authorize a write. The [planner](../pipit-ac/src/ethernet.hpp) compares logical values only. It has no wire encoder or sender.

@@ -120,9 +120,11 @@ Preview displays the full join plan without keys. To apply legacy settings to th
 
 ## AP names
 
-An unnamed AP appears in Pending, Overview and `pipit-ctl status` with its model, a hyphen and the last four MAC digits in uppercase, for example `TL-AP306I-PoE-00FE`. An exact discovery match for the [AP306I](compatibility.md#ap306i-discovery-hint) or [XAP1800GI](compatibility.md#xap1800gi-discovery-hint) can supply the label. Check **Details → Overview → Model source** to distinguish it from AP-reported text. If the model is unknown or too long for the 50-character name limit, Pipit uses `AP-00FE`. The full MAC remains available to distinguish identical names.
+An unnamed AP appears in Pending, Overview and `pipit-ctl status` with its model, a hyphen and the last four MAC digits in uppercase, for example `TL-AP306I-PoE-00FE`. If the model is unknown or too long for the 50-character name limit, Pipit uses `AP-00FE`. The full MAC remains available to distinguish identical names.
 
-Set **Access points → Manage → Local name** and choose **Rename** to save a custom name on the controller. Clear it to restore automatic naming. Automatic names follow discovery and require no AP command or saved alias. Status marks them with `name_automatic`. Avoid sharing generated names in reports because they contain part of the MAC address.
+**Details → Overview → Model source** explains the label. An AP that sends only a number during discovery may report its product name when it joins. Pipit reads [the AP's own database report](protocol.md#ap-product-names) without requiring a catalog entry. An exact discovery match for the [AP306I](compatibility.md#ap306i-discovery-hint) or [XAP1800GI](compatibility.md#xap1800gi-discovery-hint) can supply a fallback. If reports disagree, check the printed label before selecting a driver. A displayed name or an icon establishes no hardware capability.
+
+Set **Access points → Manage → Local name** and choose **Rename** to save a custom name on the controller. Clear it to restore automatic naming. Automatic names follow the current display model and require no AP command or saved alias. Status marks them with `name_automatic`. Avoid sharing generated names in reports because they contain part of the MAC address.
 
 ## AP groups
 

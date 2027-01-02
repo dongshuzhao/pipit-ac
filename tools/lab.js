@@ -369,7 +369,11 @@ function observer() {
       requests: s.counters.discovery_requests, replies: s.counters.discovery_responses,
       reload: pick(s.config_reload?.result, ['accepted','failed']),
       devices: s.devices.map(d => ({
-        model_source: d.model ? 'reported' : d.discovery_model_hint ? 'inferred_discovery' : 'unknown',
+        model_source: d.model_source == null ?
+          (d.model ? 'reported' : d.discovery_model_hint ? 'inferred_discovery' : 'unknown') :
+          pick(d.model_source,['reported','join_apdb','discovery_apdb','inferred_discovery','conflict']) || 'unknown',
+        model_conflict: d.model_conflict === true,
+        invalid_model_name: d.invalid_model_name === true,
         name_source: typeof d.name_automatic==='boolean' ? (d.name_automatic?'automatic':'manual') : 'unknown',
         recent_unsaved_deletes: (Array.isArray(s.events) ? s.events : [])
           .filter(e => e?.identity === d.identity && e?.title === 'WLAN deletion acknowledged but not saved')

@@ -97,9 +97,14 @@ constexpr auto panelHint = "TL-AP306I-PoE";
 constexpr auto xap1800Hint = "TL-XAP1800GI-PoE";
 constexpr auto xap1800Build = "1.0.11 Build 20220704 Rel.57012";
 constexpr unsigned xap1800Board = 0x01976d4d;
-// Return the current packet match separately. Saved display text cannot
-// substitute for discovery evidence on a new connection.
-pair<J, bool> parseAP(const string &s) {
+// Neither a saved label nor a previous board observation can qualify a
+// new connection. Keep the current packet's evidence separate.
+struct Discovery {
+  J info;
+  bool panel;
+  uint32_t board;
+};
+Discovery parseAP(const string &s) {
   require(s.size() >= 21 && s[0] == 0 && (u(s, 1) >> 3) == 2 && wide(s, 8) == 1);
   J d = {{"model", ""}, {"hardware", ""}, {"firmware", ""}};
   bool candidate = num(s, 13) == s.size() - 13;
@@ -136,7 +141,10 @@ pair<J, bool> parseAP(const string &s) {
       else if (num(v, 6) == 0) ++vendor0;
       else if (num(v, 6) == 26) ++vendor26;
       else candidate = false;
-      if (v.size() >= 8 && wide(v, 0) == 0x12345678 && num(v, 6) == 81)
+      // Only the structured reader may interpret an AP database report.
+      // In particular, do not find "TL-" in an unrelated attribute or
+      // promote a name from a malformed or foreign report to driver input.
+      if (v.size() >= 8 && num(v, 6) == 81)
         continue;
       auto p = v.find("TL-");
       if (p != string::npos) {
@@ -181,7 +189,7 @@ pair<J, bool> parseAP(const string &s) {
     d["discovery_model_hint"] = xap1800Hint;
   require(d.contains("base_mac"), "Missing board MAC");
   d["identity"] = d["base_mac"];
-  return {move(d), panel};
+  return {move(d), panel, boards == 1 && models == 1 ? modelCode : 0};
 }
 string patch(string m, string ip, string country = "") {
   size_t p = 16;

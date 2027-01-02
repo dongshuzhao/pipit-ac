@@ -31,7 +31,7 @@ The hint blocks Modern like the reported AP306I name. It confers no capability, 
 
 For TL-XAP1800GI-PoE V1.0 the display profile requires **1.0.11 Build 20220704 Rel.57012** and board model number `0x01976d4d` under vendor `0x12345678`. It uses the same strict checks for a single board field, descriptor and vendor subtypes as the AP306I profile. Here the numeric value coincides with product ID 26701133. This coincidence does not establish a general mapping between the two fields.
 
-The label comes from one matched unit. Pipit suppresses it if the current Join report contradicts the product, revision or two-band profile. A Join report alone cannot generate it. The name and wall icon do not identify an edition, enable a driver, or establish support for the Modern wireless template. The older 1.0.9 build has separate firmware evidence. Check the printed model before adoption.
+The discovery hint comes from one matched unit. Pipit suppresses it if the current Join report contradicts the product, revision or two-band profile. A Join report can separately supply an [AP-reported product name](protocol.md#ap-product-names). The name and wall icon do not identify an edition, enable a driver, or establish support for the Modern wireless template. The older 1.0.9 build has separate firmware evidence. Check the printed model before adoption.
 
 ### Passive transport observations
 

@@ -3549,7 +3549,8 @@ async function testAPSetup() {
 			assert.equal(list.querySelector('.pipit-ap-model').textContent,change.model || 'Unknown');
 			if (change.model==='TL-AP306I-PoE') {
 				list.button('Details').click();
-				assert(!modal.textContent.includes('Model source'));
+				assert(modal.textContent.includes('Reported by the AP during discovery'));
+				assert(!modal.textContent.includes('Inferred from discovery profile'));
 				modal.button('Close').click();
 			}
 			if (!change.model) assert([...list.walk()].some(n=>n.class==='pipit-ap-icon pipit-ap-icon-generic'));
@@ -3582,6 +3583,41 @@ async function testAPSetup() {
 			await poll(status([{...xap,...change}]));
 			assert.equal(list.querySelector('.pipit-ap-model').textContent,change.model || 'Unknown');
 		}
+		// Reported text can arrive after adoption. Re-render even when an
+		// alias, the session, and the original discovery model stay the same.
+		const reportedAP={...xap,status:'adopted',connected:true,name:'Lobby',name_automatic:false,
+			model_source:'join_apdb',display_model:'TL-XAP1800GI-PoE'};
+		await poll(status([reportedAP]));
+		const mapText=()=>home.querySelector('.pipit-topology').textContent;
+		assert(mapText().includes('Lobby') && mapText().includes(reportedAP.display_model));
+		list.button('Details').click();
+		assert(modal.textContent.includes('Reported by the AP during Join'));
+		assert(!modal.textContent.includes('Inferred from discovery profile'));
+		assert(!modal.textContent.includes('Hardware reference'));
+		modal.button('Close').click();
+		const different={...reportedAP,display_model:'TL-XAP2468GI-PoE',discovery_model_hint:undefined};
+		await poll(status([different]));
+		assert(mapText().includes(different.display_model));
+		assert(!mapText().includes(reportedAP.display_model));
+		search.value='2468';search.oninput();
+		assert.equal(rows().length,1);
+		assert.equal(list.querySelector('.pipit-ap-model').textContent,different.display_model);
+		search.value='';search.oninput();
+		await poll(status([{...different,model_source:'conflict',model_conflict:true,display_model:''}]));
+		assert.equal(list.querySelector('.pipit-ap-model').textContent,'Unknown');
+		assert(!mapText().includes(different.display_model));
+		list.button('Details').click();
+		assert(modal.textContent.includes('Reports disagree about the AP model or hardware revision.'));
+		modal.button('Close').click();
+		await poll(status([{...different,status:'pending',connected:false,model_source:'discovery_apdb'}]));
+		list.button('Details').click();
+		assert(modal.textContent.includes('AP database report during discovery'));
+		modal.button('Close').click();
+		await poll(status([{...different,model_source:'unknown',display_model:'',invalid_model_name:true}]));
+		assert.equal(list.querySelector('.pipit-ap-model').textContent,'Unknown');
+		list.button('Details').click();
+		assert(modal.textContent.includes('The AP sent an invalid or duplicate product name.'));
+		modal.button('Close').click();
 		filter.value='pending'; filter.onchange();
 		// Keep an unrelated filter, search, pagination and native tab badge
 		// on discovery. Only an explicit shortcut opens page one of Pending.

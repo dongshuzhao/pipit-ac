@@ -179,6 +179,7 @@ struct Session {
   unsigned sendErrors = 0;
   J provisionFailure;
   J joinReport, statistics;
+  ReportedModel joinModel;
   PanelReports panelReports = PanelReports::None;
   // Require an actual station join after this session's configuration response.
   std::optional<uint64_t> reportsAfter;

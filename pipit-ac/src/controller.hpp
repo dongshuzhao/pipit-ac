@@ -36,13 +36,8 @@ bool validLocalName(const string &s) {
 // Derive a local label from the same model shown in status. Keep it out of
 // the saved alias, AP identity and driver checks. A later discovery can add
 // model information, and clearing a rename restores the current default.
-string defaultAPName(const J &info, const string &id) {
+string defaultAPName(string label, const string &id) {
   if (id.size() != 17) return {};
-  auto label = val(info, "model");
-  if (label.empty()) {
-    const auto hint = val(info, "discovery_model_hint");
-    if (hint == panelHint || hint == xap1800Hint) label = hint;
-  }
   auto suffix = id.substr(12, 2) + id.substr(15, 2);
   for (auto &c : suffix) c = toupper(static_cast<unsigned char>(c));
   if (label.empty()) return "AP-" + suffix;
@@ -77,6 +72,8 @@ struct AP : APSettings {
     return (session && sameHost(session->remote, remote)) || discovered(remote, now);
   }
   J info, discoveryReport;
+  ReportedModel discoveryModel;
+  uint32_t discoveryBoard = 0;
   PortReport discoveryPorts;
   int minute = Window::current(time(nullptr));
   long scheduleRetry = 0;
@@ -111,6 +108,43 @@ struct AP : APSettings {
   APActivity::State management(long now, bool passive) const {
     if (passive) return APActivity::Unknown;
     return currentSession(now) && session->started ? APActivity::Connected : APActivity::Offline;
+  }
+  // Resolve the display label in the status copy only. No database name
+  // enters the saved discovery record, driver checks or firmware matching.
+  void describeModel(J &d, long now, bool passive) const {
+    const bool live = !passive && adopted && currentSession(now);
+    const bool fresh = hints[latest].fresh(now);
+    const auto *join = live && !session->joinReport.is_null() ? &session->joinReport : nullptr;
+    const auto *discovery = fresh && !discoveryReport.is_null() ? &discoveryReport : nullptr;
+    const auto raw = val(info, "model");
+    const auto hardware = val(info, "hardware");
+    auto hint = val(info, "discovery_model_hint");
+    bool conflict = hint == xap1800Hint && join && !matchesXap1800Report(*join);
+    if (!raw.empty() || conflict || (hint != panelHint && hint != xap1800Hint) ||
+        (hint == xap1800Hint && (hardware != "1.0" || val(info, "firmware") != xap1800Build || discovery))) {
+      hint.clear();
+      d.erase("discovery_model_hint");
+    }
+    const string fromJoin = join ? session->joinModel.name : "";
+    const string fromDiscovery = discovery ? discoveryModel.name : "";
+    const auto &reported = fromJoin.empty() ? fromDiscovery : fromJoin;
+    if (!reported.empty()) {
+      const auto label = ReportedModel::comparable(reported);
+      for (const auto &name : {raw, hint, fromDiscovery})
+        if (!name.empty() && ReportedModel::comparable(name) != label) conflict = true;
+      for (auto report : {join, discovery})
+        if (report && !hardware.empty() && val(*report, "hardware") != hardware) conflict = true;
+      if (join && discovery && (join->at("model_id") != discovery->at("model_id") ||
+          join->at("hardware") != discovery->at("hardware"))) conflict = true;
+    }
+    if (conflict) d["model_conflict"] = true;
+    if ((join && session->joinModel.invalid) || (discovery && discoveryModel.invalid))
+      d["invalid_model_name"] = true;
+    const string label = !raw.empty() ? raw : conflict ? "" : !reported.empty() ? reported : hint;
+    d["display_model"] = label;
+    d["model_source"] = !raw.empty() ? "reported" : conflict ? "conflict" :
+        !fromJoin.empty() ? "join_apdb" : !fromDiscovery.empty() ? "discovery_apdb" :
+        !hint.empty() ? "inferred_discovery" : "unknown";
   }
   J portInventory(long sampled, bool passive) const {
     const bool fresh = hints[latest].fresh(sampled);
@@ -535,13 +569,7 @@ struct Controller {
       const auto &report = capabilities(a);
       if (!report.is_null())
         d["capabilities"] = report;
-      // A current report can contradict the inferred name. It cannot
-      // supply the missing discovery profile or authorize a driver.
-      if (val(d, "discovery_model_hint") == xap1800Hint &&
-          (!val(d, "model").empty() || val(d, "hardware") != "1.0" ||
-           val(d, "firmware") != xap1800Build ||
-           (!report.is_null() && !matchesXap1800Report(report))))
-        d.erase("discovery_model_hint");
+      a.describeModel(d, sampled, cfg.discoveryOnly);
       d.update({{"status", a.adopted ? "adopted" : "pending"},
                 {"ap_group", apGroups.group(id)},
                 {"driver", a.driver},
@@ -549,7 +577,7 @@ struct Controller {
                 {"profiles", a.profiles},
                 {"connected", a.online()},
                 {"led", a.led},
-                {"name", a.name.empty() ? defaultAPName(d, id) : a.name},
+                {"name", a.name.empty() ? defaultAPName(val(d, "display_model"), id) : a.name},
                 {"name_automatic", a.name.empty()},
                 {"default_led", a.desired},
                 {"radios", J::array()},
@@ -1527,7 +1555,7 @@ struct Controller {
         s.multiLinkRequests.clear();
         s.roamingJoin = readRoamingJoin(m);
         s.portBaseline.reset();
-        s.joinReport = readCapabilities(m, 16, a.invalidReports, s.joinPorts.emplace());
+        s.joinReport = readCapabilities(m, 16, a.invalidReports, s.joinPorts.emplace(), s.joinModel);
         // Match both live reports. A saved label or an earlier Join cannot
         // qualify the panel. Only explicit selection enables a request.
         const auto &hint = a.hints[a.latest];
@@ -1686,7 +1714,7 @@ struct Controller {
   void packet(int fd, SSL_CTX *ctx, string m, sockaddr_storage remote) {
     long now = nowSec();
     if (m.size() >= 21 && m[0] == 0 && wide(m, 8) == 1) {
-      auto [d, panel] = parseAP(m);
+      auto [d, panel, board] = parseAP(m);
       string id = d["identity"];
       requests++;
       if (!aps.count(id) && aps.size() >= 512)
@@ -1704,8 +1732,11 @@ struct Controller {
           if (val(a.info, key) != val(d, key)) {
             a.session->joinPorts.reset();
             a.session->portBaseline.reset();
+            a.session->joinModel = {};
           }
-      a.discoveryReport = readCapabilities(m, 21, a.invalidReports, a.discoveryPorts);
+      if (a.session && a.discoveryBoard != board) a.session->joinModel = {};
+      a.discoveryBoard = board;
+      a.discoveryReport = readCapabilities(m, 21, a.invalidReports, a.discoveryPorts, a.discoveryModel);
       if (a.session && !panel) a.session->clearPanelReports();
       a.info = d;
       a.rememberAddress(remote, now, panel);

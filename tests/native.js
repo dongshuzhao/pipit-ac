@@ -220,6 +220,14 @@ function reportEnvelope(payload) {
  envelope.writeUInt16BE(payload.length+10,2);envelope.writeUInt16BE(payload.length,12);
  return Buffer.concat([envelope,payload]);
 }
+function products(frame,...attributes) {
+ const payload=Buffer.from(frame.subarray(14));
+ payload[15]+=attributes.length;
+ return reportEnvelope(Buffer.concat([payload,...attributes.map(([k,value])=>{
+  const b=Buffer.from(value);
+  return Buffer.concat([Buffer.from([k,b.length]),b]);
+ })]));
+}
 // Generate reports from selected declarations, not from captured packets.
 // An omitted flag is deliberately distinct from an explicit false.
 function profileReport({id,revision,version,slots,clients,power,streams,ax,wpa3,wide,alternate}) {
@@ -496,6 +504,10 @@ async function exercise(){
  [1,0,11,2022].forEach((n,i)=>xapHint.build.writeUInt16BE(n,i*2));
  xapHint.build[8]=7;xapHint.build[9]=4;xapHint.build.writeUInt16BE(57012,12);
  const xapName='TL-XAP1800GI-PoE';
+ const sampleName='TL-XAP2468GI-PoE';
+ const sampleReport=(version=1)=>profileReport({id:0x12340056,revision:1,version,slots:8,
+   clients:[80,80],power:[17,17],ax:true});
+ const sampleDiscovery={revision:1,code:number32(0x12340056),build:xapHint.build};
  async function pendingTextless(opts={}){
   const before=(await call('status')).counters.discovery_requests;
   discover(opts.extra,opts.text,opts.revision||3,id,udp,host,1,{...panel,...opts});
@@ -513,6 +525,8 @@ async function exercise(){
   assert.equal(match.name_automatic,true);
   assert(!JSON.stringify(require('../tools/lab').observer()(await call('status'))).includes(match.name));
   assert.equal(match.discovery_model_hint,panelName);
+  assert.equal(match.model_source,'inferred_discovery');
+  assert.equal(match.display_model,panelName);
   assert.equal(match.hardware,'3.0');
   assert.equal(match.firmware,'1.0.9 Build 20200812 Rel.2603');
   assert.equal(match.capabilities,undefined);
@@ -522,6 +536,56 @@ async function exercise(){
   const longModel='TL-'+'界'.repeat(42);
   assert.equal((await pendingTextless({text:longModel})).name,longModel+'-0001');
   assert.equal((await pendingTextless({text:longModel+'a'})).name,'AP-0001');
+  // A new model can supply its own name without a catalog row, profile
+  // exception, serial, hardware ID, or an invented discovery label.
+  for(const [version,name] of [[0,sampleName],[1,sampleName+'易展版'],[1,'TL-HDAP4300GC-非标PoE/DC']]){
+   const before=(await call('status')).counters.discovery_responses;
+   const value=products(sampleReport(version),[1,name],[9,'TL-AP9999-Private']);
+   const p=await pendingTextless({...sampleDiscovery,extra:value});
+   assert.equal(p.model,'');
+   assert.equal(p.display_model,name);
+   assert.equal(p.model_source,'discovery_apdb');
+   assert.equal(p.name,name+'-0001');
+   assert.equal(p.discovery_model_hint,undefined);
+   assert.equal(p.capabilities.source,'discovery');
+   assert(!JSON.stringify(p).includes('Private'));
+   const s=await call('status');
+   assert.equal(s.counters.discovery_responses,before);
+   const summary=require('../tools/lab').observer()(s);
+   assert.equal(summary.devices[0].model_source,'discovery_apdb');
+   assert(!JSON.stringify(summary).includes(name));
+  }
+  for(const attrs of [[[1,'']],[[1,'garage']],[[1,'TL-AP1\0trailing']],
+       [[1,Buffer.concat([Buffer.from(sampleName),Buffer.from([255])])]],
+       [[1,sampleName+'<html>']],[[1,sampleName+'A'.repeat(64)]],
+       [[1,sampleName],[1,sampleName]],[[1,sampleName],[1,xapName]]]){
+   const p=await pendingTextless({...sampleDiscovery,extra:products(sampleReport(),...attrs)});
+   assert.equal(p.display_model,'');
+   assert.equal(p.invalid_model_name,true);
+   assert.equal(p.model_source,'unknown');
+   assert.equal(p.name,'AP-0001');
+   assert.equal(p.capabilities.radios.length,2);
+  }
+  const named=products(sampleReport(),[1,sampleName]);
+  const foreign=Buffer.from(named); foreign[4]^=1;
+  const otherVendor=Buffer.from(named);otherVendor[15]=1;
+  for(const extra of [Buffer.concat([named,named]),foreign,otherVendor,
+        products(sampleReport(),[9,sampleName]),sampleReport()]){
+   const p=await pendingTextless({...sampleDiscovery,extra});
+   assert.equal(p.model,'');
+   assert.equal(p.display_model,'');
+   assert.equal(p.name,'AP-0001');
+   assert.equal(p.model_source,'unknown');
+  }
+  const conflicting=await pendingTextless({...sampleDiscovery,text:xapName,extra:named});
+  assert.equal(conflicting.model,xapName);
+  assert.equal(conflicting.model_conflict,true);
+  assert.equal(conflicting.display_model,xapName);
+  const alias=await pendingTextless({...sampleDiscovery,text:'TL-XAP1807GC-PoEDC',
+   extra:products(sampleReport(),[1,'TL-XAP1807GC-PoE/DC'])});
+  assert.equal(alias.model_conflict,undefined);
+  assert.equal(alias.model_source,'reported');
+  assert.equal(alias.model,'TL-XAP1807GC-PoEDC');
   const field=(k,b)=>Buffer.concat([Buffer.alloc(4),discoveryElement(k,b)]);
   const otherBuild=Buffer.from(panel.build);otherBuild[13]++;
   for(const opts of [{vendor:number32(1)},{code:number32(50732547)},{code:Buffer.alloc(3)},
@@ -592,6 +656,8 @@ async function exercise(){
  }
  discover(portReport([0]));await delay(100);
  assert.equal((await device()).ethernet_ports.discovery,0);
+ const priorInvalid=(await device()).invalid_capabilities;
+ assert.equal(priorInvalid,driver==='probe'?1:0); // Repeated named report above.
  const badCount=report(),badLen=report(),duplicate=report();
  badCount[29]++;
  badLen[12]=1;
@@ -602,7 +668,7 @@ async function exercise(){
  assert.equal((await device()).ethernet_ports.discovery,'invalid');
  discover(Buffer.concat([report(),report()]));
  await delay(250);
- assert.equal((await device()).invalid_capabilities,6);
+ assert.equal((await device()).invalid_capabilities,priorInvalid+6);
  assert.equal((await device()).ethernet_ports.discovery,'duplicate');
  assert.equal((await device()).capabilities,undefined);
  if(driver==='modern'){
@@ -1258,6 +1324,54 @@ async function exercise(){
    assert.equal((await device()).name,'Office');
    assert.deepEqual(await configReply(),plain);
    assert.equal((await pendingTextless({...xapHint,code:number32(1)})).discovery_model_hint,undefined);
+   await pendingTextless(sampleDiscovery);
+   const named=products(sampleReport(),[1,sampleName]);
+   await sendJoin(named);
+   const reportedName=await device();
+   assert.equal(reportedName.model,'');
+   assert.equal(reportedName.model_source,'join_apdb');
+   assert.equal(reportedName.display_model,sampleName);
+   assert.equal(reportedName.name,'Office');
+   assert.equal(reportedName.name_automatic,false);
+   assert.deepEqual(await configReply(),plain);
+   assert((await call('rename','')).ok);
+   assert.equal((await device()).name,sampleName+'-0001');
+   assert(!readState().includes(sampleName));
+   assert((await call('rename','Office')).ok);
+   assert.deepEqual((await call('preview','probe')).commands,[]);
+   const sanitized=require('../tools/lab').observer()(await call('status'));
+   assert.equal(sanitized.devices[0].model_source,'join_apdb');
+   assert(!JSON.stringify(sanitized).includes(sampleName));
+   for(const body of [sampleReport(),Buffer.alloc(0),Buffer.concat([named,named]),
+       products(named,[1,xapName])]){
+    await sendJoin(named);
+    await sendJoin(body);
+    const next=await device();
+    assert.equal(next.display_model,'');
+    assert.equal(next.name,'Office');
+   }
+   await sendJoin(named);
+   const changed=Buffer.from(sampleDiscovery.build);changed[13]--;
+   assert.equal((await pendingTextless({...sampleDiscovery,build:changed})).display_model,'');
+   await pendingTextless(sampleDiscovery);
+   await sendJoin(named);
+   assert.equal((await pendingTextless({...sampleDiscovery,code:number32(123)})).display_model,'');
+   await pendingTextless({...sampleDiscovery,extra:named});
+   await sendJoin(products(profileReport(profile),[1,sampleName]));
+   assert.equal((await device()).model_source,'conflict'); // Different reported product IDs.
+   await sendJoin(products(sampleReport(),[1,xapName]));
+   const clash=await device();
+   assert.equal(clash.model_source,'conflict');
+   assert.equal(clash.model_conflict,true);
+   assert.equal(clash.display_model,'');
+   await sendJoin(named);
+   assert.equal((await device()).model_source,'join_apdb');
+   await sendJoin(Buffer.alloc(0));
+   assert.equal((await device()).model_source,'discovery_apdb');
+   await pendingTextless(xapHint);
+   await sendJoin(products(profileReport(profile),[1,xapName]));
+   assert.equal((await device()).model_source,'join_apdb');
+   assert.equal((await device()).display_model,xapName);
   }
   await select([]);
   config(rows);
