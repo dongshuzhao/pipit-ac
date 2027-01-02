@@ -117,6 +117,9 @@ msgstr "型號來源"
 msgid "Inferred from discovery profile"
 msgstr "依探索資訊比對推斷"
 
+msgid "Inferred from current Join profile"
+msgstr "依 AP 本次加入時回報的資訊推斷"
+
 msgid "Reported by the AP during Join"
 msgstr "AP 在加入時回報"
 

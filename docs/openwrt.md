@@ -126,6 +126,8 @@ An unnamed AP appears in Pending, Overview and `pipit-ctl status` with its model
 
 Set **Access points → Manage → Local name** and choose **Rename** to save a custom name on the controller. Clear it to restore automatic naming. Automatic names follow the current display model and require no AP command or saved alias. Status marks them with `name_automatic`. Avoid sharing generated names in reports because they contain part of the MAC address.
 
+When an older controller omits the model source, LuCI can show **Inferred from current Join profile** for the [XAP1800GI V1 on 1.0.11](compatibility.md#xap1800gi-discovery-hint). This only affects the displayed model, icon and automatic name. The controller's status can still show a generic name. LuCI drops this hint when a new status no longer matches, and respects an explicit unknown or conflict from newer controllers.
+
 ## AP groups
 
 Open **Access points → Manage groups** as an administrator, even before adopting the first AP. Enter a name and choose **Create group**. Select an adopted AP, choose a destination and press **Move AP**. This also works for offline APs, Probe and saved adoptions in Discovery only. Pending APs appear in **Default** until adoption. The manager counts adopted APs. Select **Rename** to keep the same members or **Delete group** to return every member to **Default**. Choosing **Default** as the destination moves one AP back.

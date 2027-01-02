@@ -656,12 +656,41 @@ function previewWarning(w) {
 }
 
 // Presentation only. Catalog and capability lookups always take raw model text.
+const xap1800 = 'TL-XAP1800GI-PoE', xap1800Build = '1.0.11 Build 20220704 Rel.57012';
+const joinLabel = Symbol('Join display hint');
+
+// Older controllers discard the product string in report 81. Use the
+// observed Join profile for this one build, only in a fresh view copy.
+// Never fill in a newer controller's explicit unknown or conflict.
+function withJoinLabels(data) {
+	if (data.discovery_only!==false || data.stale || data.devices.length>512 ||
+		!data.devices.some(a=>a.firmware===xap1800Build && a.model_source===undefined) ||
+		!profiles.sessionContext(data)) return data;
+	const ages = profiles.sessionAges?.(data);
+	if (!ages || new Set(data.devices.map(a=>a.identity)).size!==data.devices.length) return data;
+	return {...data,devices:data.devices.map(ap=>{
+		if (!ap.identity || typeof ap.identity!=='string' || ap.model!=='' ||
+			ap.discovery_model_hint!==undefined || ap.model_source!==undefined ||
+			ap.display_model!==undefined || ap.model_conflict || ap.invalid_model_name ||
+			ap.hardware!=='1.0' || ap.firmware!==xap1800Build || ap.invalid_capabilities!==0 ||
+			ap.phase!=='run' || ap.awaiting_discovery || !Number.isSafeInteger(ap.session) || ap.session<1) return ap;
+		const age = ages.get(ap.identity), product = profiles.joinProduct(ap), c = ap.capabilities;
+		if (!Number.isInteger(age) || age<0 || age>120 || product?.product!==26701133 ||
+			product.revision!==ap.hardware || c.version!==1 || c.vendor!==0 ||
+			!Array.isArray(c.radios) || c.radios.length!==2 ||
+			!['2.4','5'].every(b=>c.radios.some(r=>r?.band_ghz===b && r.max_ssids===8 && r.max_stations===128))) return ap;
+		const name = ap.name_automatic===true && /^AP-[A-F0-9]{4}$/.test(ap.name) ?
+			xap1800+ap.name.slice(2) : ap.name;
+		return {...ap,name,[joinLabel]:xap1800};
+	})};
+}
+
 function discoveryHint(ap) {
 	if (ap.model) return '';
 	const hint=ap.discovery_model_hint;
 	if (hint==='TL-AP306I-PoE' && ap.hardware==='3.0' && ap.firmware==='1.0.9 Build 20200812 Rel.2603')
 		return hint;
-	if (hint==='TL-XAP1800GI-PoE' && ap.hardware==='1.0' && ap.firmware==='1.0.11 Build 20220704 Rel.57012')
+	if (hint===xap1800 && ap.hardware==='1.0' && ap.firmware===xap1800Build)
 		return hint;
 	return '';
 }
@@ -671,7 +700,7 @@ function iconModel(ap) {
 	if (ap.model_source === 'conflict') return '';
 	if (ap.model_source === 'join_apdb' || ap.model_source === 'discovery_apdb')
 		return ap.display_model || '';
-	return ap.model || discoveryHint(ap);
+	return ap.model || discoveryHint(ap) || ap[joinLabel] || '';
 }
 
 function modelLabel(ap) {
@@ -683,6 +712,7 @@ function modelSource(ap) {
 	if (ap.model_source === 'discovery_apdb') return _('AP database report during discovery');
 	if (ap.model_source === 'conflict') return _('Conflicting evidence');
 	if (ap.model) return _('Reported by the AP during discovery');
+	if (ap[joinLabel]) return _('Inferred from current Join profile');
 	return discoveryHint(ap) ? _('Inferred from discovery profile') : '';
 }
 
@@ -4335,7 +4365,7 @@ return view.extend({
 			}
 			const error = payload?.error || (!Array.isArray(payload?.devices) ||
 				!Array.isArray(payload?.events) ? _('Unexpected status response') : null);
-			const data = error ? {error, devices:[], events:[]} : payload;
+			const data = error ? {error, devices:[], events:[]} : withJoinLabels(payload);
 			expired = false;
 			renderStatus(data);
 			current = data;

@@ -3583,6 +3583,55 @@ async function testAPSetup() {
 			await poll(status([{...xap,...change}]));
 			assert.equal(list.querySelector('.pipit-ap-model').textContent,change.model || 'Unknown');
 		}
+		// The old status API has the numeric Join profile, but no product text.
+		// Keep the inference inside this view. A newer controller owns the result.
+		const older={...xap,identity:'02:00:00:00:00:cd',status:'adopted',connected:true,phase:'run',session:7,
+			discovery_model_hint:undefined,name:'AP-00CD',name_automatic:true,invalid_capabilities:0,
+			capabilities:{source:'join',vendor:0,version:1,hardware:'1.0',model_id:26701133,
+				radios:['5','2.4'].map(band_ghz=>({band_ghz,max_ssids:8,max_stations:128}))}};
+		const olderSession={identity:older.identity,idle_seconds:17};
+		const oldStatus=(changes={},report={},data={})=>({...status([{...older,...changes,
+			capabilities:{...older.capabilities,...report}}]),instance:'test',sessions:[olderSession],...data});
+		const oldPayload=oldStatus();
+		await poll(oldPayload);
+		const oldLabel='TL-XAP1800GI-PoE-00CD';
+		assert.equal(oldPayload.devices[0].name,older.name);
+		assert.equal(oldPayload.devices[0].model,'');
+		assert.equal(oldPayload.devices[0].model_source,undefined);
+		assert.equal(list.querySelector('.pipit-ap-model').textContent,xap.discovery_model_hint);
+		assert(home.querySelector('.pipit-topology').textContent.includes(oldLabel));
+		assert([...list.walk()].some(n=>n.class==='pipit-ap-icon' && n.style?.includes('wall-edge.svg')));
+		assert(!list.textContent.includes('Inferred from current Join profile'));
+		search.value=oldLabel.toLowerCase();search.oninput();
+		assert.equal(rows().length,1);
+		list.button('Details').click();
+		await new Promise(resolve=>setImmediate(resolve));
+		assert(modal.textContent.includes('Inferred from current Join profile'));
+		assert(!modal.textContent.includes('Reported by the AP during Join'));
+		assert(!modal.textContent.includes('Hardware reference'));
+		modal.button('Close').click();
+		search.value='';search.oninput();
+		await poll(oldStatus({name_automatic:false}));
+		assert(!list.textContent.includes(oldLabel));
+		assert(list.textContent.includes(older.name));
+		for (const changes of [
+			[{status:'pending'}],[{connected:false}],[{phase:'joining'}],[{session:0}],[{awaiting_discovery:true}],
+			[{invalid_capabilities:1}],[{model_source:'unknown'}],[{model_source:'conflict'}],[{model_conflict:true}],
+			[{hardware:'2.0'}],[{firmware:'1.0.9 Build 20211202 Rel.58279'}],
+			[{}, {source:'discovery'}],[{}, {vendor:1}],[{}, {version:0}],[{}, {model_id:1}],[{}, {hardware:'1.1'}],
+			[{}, {radios:[]}],[{}, {radios:[older.capabilities.radios[0],older.capabilities.radios[0]]}],
+			[{}, {radios:older.capabilities.radios.map(r=>({...r,max_stations:64}))}],
+			[{},{},{discovery_only:true}],[{},{},{sessions:[]}],[{},{},{sessions:[{...olderSession,idle_seconds:121}]}],
+			[{},{},{sessions:[olderSession,olderSession]}],[{},{},{sessions:[{...olderSession,identity:'another'}]}]
+		]) {
+			await poll(oldStatus(...changes));
+			assert.equal(list.querySelector('.pipit-ap-model').textContent,'Unknown');
+			assert(!list.textContent.includes(oldLabel));
+		}
+		await poll(oldStatus({model:'TL-Other'}));
+		assert.equal(list.querySelector('.pipit-ap-model').textContent,'TL-Other');
+		await poll(oldStatus({model_source:'join_apdb',display_model:'TL-XAP2468GI-PoE'}));
+		assert.equal(list.querySelector('.pipit-ap-model').textContent,'TL-XAP2468GI-PoE');
 		// Reported text can arrive after adoption. Re-render even when an
 		// alias, the session, and the original discovery model stay the same.
 		const reportedAP={...xap,status:'adopted',connected:true,name:'Lobby',name_automatic:false,

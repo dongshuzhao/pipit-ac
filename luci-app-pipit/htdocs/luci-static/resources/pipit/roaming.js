@@ -344,7 +344,7 @@ function scopeSlots(ap,claim,session,result) {
 	return slots;
 }
 
-const api = {createIndex,compare,joinProduct,networks,security,featurePath,preflight,confirmedSlot,sessionContext,sharedScope};
+const api = {createIndex,compare,joinProduct,networks,security,featurePath,preflight,confirmedSlot,sessionContext,sessionAges,sharedScope};
 if (typeof baseclass==='undefined') {
 	module.exports = {...api,btmProfile,recipientEvidence,validSlot};
 } else {
